@@ -1,6 +1,7 @@
 import { useEffect, type ComponentType } from "react";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { LazyMotion, domAnimation } from "motion/react";
+import { Analytics } from "@vercel/analytics/react";
 import { Header } from "./sections/Header";
 import { Footer } from "./sections/Footer";
 import GradualBlur from "@/components/GradualBlur";
@@ -48,6 +49,7 @@ export default function App({
         </main>
         <Footer />
         <GradualBlur target="page" position="bottom" height="4.5rem" strength={1.6} layers={6} curve="bezier" autoHide zIndex={30} />
+        <Analytics />
       </Tooltip.Provider>
     </LazyMotion>
   );
