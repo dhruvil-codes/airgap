@@ -3,6 +3,7 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { LazyMotion, domAnimation } from "motion/react";
 import { Analytics } from "@vercel/analytics/react";
 import { Header } from "./sections/Header";
+import { LaunchBanner } from "./sections/LaunchBanner";
 import { Footer } from "./sections/Footer";
 import GradualBlur from "@/components/GradualBlur";
 import { scrollToTarget } from "./smooth";
@@ -43,6 +44,7 @@ export default function App({
         <a className="skip" href="#main">
           Skip to content
         </a>
+        <LaunchBanner />
         <Header />
         <main id="main">
           <Page />

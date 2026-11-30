@@ -168,8 +168,14 @@
         ]
       }
     </script>
+    <script>
+      try {
+        if (localStorage.getItem("airgap:ph-launch-banner:dismissed") === "1") document.documentElement.setAttribute("data-ph-dismissed", "");
+      } catch (e) {}
+    </script>
     <noscript>
       <style>
+        .ph-banner { display: none; }
         /* Prerendered sections start hidden for their entrance animation; show them when scripts are off. */
         #root [style*="opacity:0"] { opacity: 1 !important; transform: none !important; filter: none !important; }
       </style>
