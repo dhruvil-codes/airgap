@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Read,
+    io::{BufRead, BufReader, Read, Write},
     path::{Component, Path},
     process::{Command, Stdio},
 };
@@ -212,16 +212,18 @@ fn load_git_ref(git_ref: &str) -> Result<Snapshot> {
         matches!(tree.len(), 40 | 64) && tree.bytes().all(|byte| byte.is_ascii_hexdigit()),
         "git returned an invalid tree id"
     );
-    let entries = git(&["ls-tree", "-r", tree])?;
-    let mut files_in_tree = 0usize;
+    let entries = git(&["ls-tree", "-r", "-z", tree])?;
+    let mut blobs = Vec::new();
     for entry in entries
-        .split(|byte| *byte == b'\n')
+        .split(|byte| *byte == 0)
         .filter(|line| !line.is_empty())
     {
-        let metadata = entry
-            .split(|byte| *byte == b'\t')
-            .next()
-            .unwrap_or_default();
+        let separator = entry
+            .iter()
+            .position(|byte| *byte == b'\t')
+            .context("git returned an invalid tree entry")?;
+        let (metadata, path) = entry.split_at(separator);
+        let path = &path[1..];
         let fields = metadata
             .split(|byte| *byte == b' ')
             .filter(|field| !field.is_empty())
@@ -229,31 +231,22 @@ fn load_git_ref(git_ref: &str) -> Result<Snapshot> {
         ensure!(fields.len() == 3, "git returned an invalid tree entry");
         ensure!(fields[1] != b"commit", "git snapshot contains a submodule");
         ensure!(fields[0] != b"120000", "git snapshot contains a symlink");
-        if fields[1] == b"blob" {
-            files_in_tree += 1;
-            ensure!(
-                files_in_tree <= MAX_FILES,
-                "maximum 2000 files per snapshot"
-            );
+        ensure!(
+            matches!(fields[0], b"100644" | b"100755") && fields[1] == b"blob",
+            "git snapshot contains an unsupported entry"
+        );
+        ensure!(
+            matches!(fields[2].len(), 40 | 64) && fields[2].iter().all(u8::is_ascii_hexdigit),
+            "git returned an invalid blob id"
+        );
+        let path = archive_path_bytes(path).context("invalid path in git tree")?;
+        if mandatory_excluded(Path::new(&path)) {
+            continue;
         }
+        ensure!(blobs.len() < MAX_FILES, "maximum 2000 files per snapshot");
+        blobs.push((fields[2].to_vec(), path));
     }
-    let mut child = Command::new("git")
-        .args(["archive", "--format=tar", tree])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .spawn()
-        .context("could not run git archive")?;
-    let stdout = child
-        .stdout
-        .take()
-        .context("git archive stdout unavailable")?;
-    let files = read_git_archive(stdout);
-    let status = child.wait().context("could not wait for git archive")?;
-    let files = files?;
-    ensure!(status.success(), "git archive failed");
-    Snapshot::new(files)
+    read_git_blobs(&blobs)
 }
 
 fn git(args: &[&str]) -> Result<Vec<u8>> {
@@ -271,51 +264,71 @@ fn git(args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn read_git_archive(stdout: impl Read) -> Result<Files> {
-    let mut archive = tar::Archive::new(stdout);
+fn read_git_blobs(blobs: &[(Vec<u8>, String)]) -> Result<Snapshot> {
+    let mut child = Command::new("git")
+        .args(["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .spawn()
+        .context("could not run git cat-file")?;
+    let mut input = child
+        .stdin
+        .take()
+        .context("git cat-file stdin unavailable")?;
+    let mut output = BufReader::new(
+        child
+            .stdout
+            .take()
+            .context("git cat-file stdout unavailable")?,
+    );
+    for (oid, _) in blobs {
+        input.write_all(oid)?;
+        input.write_all(b"\n")?;
+    }
+    input.flush()?;
+    drop(input);
     let mut files = Files::new();
     let mut total_bytes = 0usize;
-    for entry in archive.entries().context("invalid git archive")? {
-        let mut entry = entry.context("invalid git archive entry")?;
-        let kind = entry.header().entry_type();
-        let mode = entry.header().mode().context("invalid git entry mode")?;
+    for (expected_oid, path) in blobs {
+        let mut header = Vec::new();
+        output
+            .by_ref()
+            .take(256)
+            .read_until(b'\n', &mut header)
+            .context("cannot read git blob header")?;
+        let fields = header.split(|byte| *byte == b' ').collect::<Vec<_>>();
+        ensure!(fields.len() == 3, "git returned an invalid blob header");
         ensure!(
-            mode & 0o170000 != 0o160000,
-            "git snapshot contains a submodule; refusing the whole snapshot"
+            fields[0] == expected_oid && fields[1] == b"blob",
+            "git returned the wrong object"
         );
+        let size = std::str::from_utf8(fields[2])?
+            .trim_end()
+            .parse::<u64>()
+            .context("invalid git blob size")?;
         ensure!(
-            !matches!(kind, tar::EntryType::Symlink | tar::EntryType::Link),
-            "git snapshot contains a symlink; refusing the whole snapshot"
-        );
-        if !kind.is_file() {
-            continue;
-        }
-        let path = entry.path().context("invalid path in git archive")?;
-        let path = archive_path(&path).context("invalid path in git archive")?;
-        if mandatory_excluded(Path::new(&path)) {
-            continue;
-        }
-        ensure!(
-            entry.size() <= MAX_DISCOVERED_FILE_BYTES,
+            size <= MAX_DISCOVERED_FILE_BYTES,
             "git snapshot contains a file over the 1 MiB limit"
         );
-        ensure!(files.len() < MAX_FILES, "maximum 2000 files per snapshot");
-        let mut bytes = Vec::with_capacity(entry.size() as usize);
-        entry
-            .by_ref()
-            .take(MAX_DISCOVERED_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .context("cannot read git archive entry")?;
+        let mut bytes = vec![0; size as usize];
+        output.read_exact(&mut bytes)?;
+        let mut newline = [0];
+        output.read_exact(&mut newline)?;
+        ensure!(newline == *b"\n", "invalid git blob separator");
         let Ok(content) = String::from_utf8(bytes) else {
             continue;
         };
-        total_bytes = checked_snapshot_size(total_bytes, &path, &content)?;
+        total_bytes = checked_snapshot_size(total_bytes, path, &content)?;
         ensure!(
-            files.insert(path, content).is_none(),
-            "duplicate git archive path"
+            files.insert(path.clone(), content).is_none(),
+            "duplicate git tree path"
         );
     }
-    Ok(files)
+    let status = child.wait().context("could not wait for git cat-file")?;
+    ensure!(status.success(), "git cat-file failed");
+    Snapshot::new(files)
 }
 
 fn checked_snapshot_size(total: usize, path: &str, content: &str) -> Result<usize> {
@@ -361,6 +374,11 @@ fn validate_source_path(value: &str) -> Result<()> {
         "snapshot dir contains a control character"
     );
     Ok(())
+}
+
+fn archive_path_bytes(path: &[u8]) -> Option<String> {
+    let path = std::str::from_utf8(path).ok()?;
+    archive_path(Path::new(path))
 }
 
 fn archive_path(path: &Path) -> Option<String> {

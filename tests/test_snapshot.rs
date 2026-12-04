@@ -180,17 +180,28 @@ fn directory_global_excludes_are_honored_without_overriding_sensitive_rules() {
     write(temp.path(), "global.tmp", "ignored\n");
     write(temp.path(), ".env", "SECRET=value\n");
     write(home.path(), ".config/git/ignore", "*.tmp\n");
+    write(
+        home.path(),
+        "gitconfig",
+        "[core]\nexcludesFile = ~/.config/git/ignore\n",
+    );
     in_dir(temp.path(), || {
         let previous_home = std::env::var_os("HOME");
         let previous_profile = std::env::var_os("USERPROFILE");
         let previous_config = std::env::var_os("GIT_CONFIG_GLOBAL");
+        let previous_xdg = std::env::var_os("XDG_CONFIG_HOME");
         std::env::set_var("HOME", home.path());
         std::env::set_var("USERPROFILE", home.path());
         std::env::set_var("GIT_CONFIG_GLOBAL", home.path().join("gitconfig"));
+        std::env::remove_var("XDG_CONFIG_HOME");
         let snapshot = resolve(None, Some("."), None).unwrap();
-        std::env::remove_var("GIT_CONFIG_GLOBAL");
         if let Some(value) = previous_config {
             std::env::set_var("GIT_CONFIG_GLOBAL", value);
+        } else {
+            std::env::remove_var("GIT_CONFIG_GLOBAL");
+        }
+        if let Some(value) = previous_xdg {
+            std::env::set_var("XDG_CONFIG_HOME", value);
         }
         if let Some(value) = previous_home {
             std::env::set_var("HOME", value);
@@ -263,11 +274,21 @@ fn git_ref_ignores_dirty_worktree_attributes() {
     let root = temp.path();
     git(root, &["init", "-q"]);
     write(root, "src/lib.rs", "pub fn committed() {}\n");
+    write(root, "version.txt", "$Format:%H$\n");
+    write(
+        root,
+        ".gitattributes",
+        "src/** export-ignore\nversion.txt export-subst\n",
+    );
     commit(root);
     write(root, ".gitattributes", "src/** export-ignore\n");
     in_dir(root, || {
         let snapshot = resolve(None, None, Some("HEAD")).unwrap();
-        assert_eq!(snapshot.file_paths, ["src/lib.rs"]);
+        assert_eq!(
+            snapshot.file_paths,
+            [".gitattributes", "src/lib.rs", "version.txt"]
+        );
+        assert_eq!(snapshot.files["version.txt"], "$Format:%H$\n");
     });
 }
 
