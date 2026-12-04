@@ -170,7 +170,11 @@ impl Airgap {
         let scope = self.scope(&extensions);
         let settings = scope.settings();
         let environment = request.image.clone().unwrap_or_else(|| {
-            detect_image(request.files.as_ref().unwrap_or(&Default::default())).into()
+            if request.dir.is_some() || request.git_ref.is_some() {
+                "auto".into()
+            } else {
+                detect_image(request.files.as_ref().unwrap_or(&Default::default())).into()
+            }
         });
         summarized(
             async {

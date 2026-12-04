@@ -110,6 +110,8 @@ fn load_directory(dir: &str) -> Result<Snapshot> {
         "!.aws",
         "!.docker",
         "!.kube",
+        "!node_modules",
+        "!target",
         "!.env",
         "!.env.*",
         "!*.tfstate",
@@ -263,7 +265,7 @@ fn git(args: &[&str]) -> Result<Vec<u8>> {
         .stderr(Stdio::null())
         .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
-        .context("could not run git rev-parse")?;
+        .context("could not run git")?;
     ensure!(
         output.status.success(),
         "git_ref is not a valid committed tree in the server working directory"
@@ -422,7 +424,15 @@ fn mandatory_excluded(path: &Path) -> bool {
     if components.iter().any(|part| {
         matches!(
             part.as_str(),
-            ".git" | ".airgap" | ".ssh" | ".gnupg" | ".aws" | ".docker" | ".kube"
+            ".git"
+                | ".airgap"
+                | ".ssh"
+                | ".gnupg"
+                | ".aws"
+                | ".docker"
+                | ".kube"
+                | "node_modules"
+                | "target"
         )
     }) || components
         .windows(2)

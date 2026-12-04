@@ -127,6 +127,18 @@ fn directory_honors_gitignore_and_always_excludes_sensitive_files() {
     write(root, "keys/id_ed25519.pub", "private\n");
     write(root, "credentials.json", "{}\n");
     write(root, ".ssh/config", "private\n");
+    write(root, ".npmrc", "//registry.npmjs.org/:_authToken=x\n");
+    write(root, ".pypirc", "[pypi]\n");
+    write(root, ".netrc", "machine example.com\n");
+    write(root, ".aws/credentials", "[default]\n");
+    write(root, ".docker/config.json", "{}\n");
+    write(root, "node_modules/pkg/index.js", "module.exports = 1;\n");
+    write(root, "target/debug/build.txt", "artifact\n");
+    write(
+        root,
+        "nested/node_modules/pkg/index.js",
+        "module.exports = 1;\n",
+    );
     write(root, "binary.bin", [0, 159, 146, 150]);
     write(
         root,
@@ -261,6 +273,10 @@ fn git_ref_reads_committed_tree_and_skips_sensitive_and_invalid_files() {
     write(root, "main.tfstate.backup", "{}\n");
     write(root, "key.pem", "private\n");
     write(root, "credentials.json", "{}\n");
+    write(root, ".npmrc", "//registry.npmjs.org/:_authToken=x\n");
+    write(root, ".docker/config.json", "{}\n");
+    write(root, "node_modules/pkg/index.js", "module.exports = 1;\n");
+    write(root, "target/debug/build.txt", "artifact\n");
     write(root, "binary.dat", [0, 159, 146, 150]);
     commit(root);
     write(root, "src/lib.rs", "pub fn dirty() {}\n");
@@ -473,6 +489,7 @@ fn source_loader_has_no_network_or_provider_dependency() {
         stdout_truncated: false,
         stderr_truncated: false,
         cleanup_warning: None,
+        sandbox_note: None,
     };
     let output = serde_json::to_value(RunResult {
         execution,
