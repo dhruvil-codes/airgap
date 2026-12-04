@@ -12,10 +12,11 @@ use crate::{
         agentbox::{detect_image, validate_files, AgentBox, Files},
         http_client,
     },
+    tools::{sandbox::resolve, snapshot::Snapshot},
 };
 
 pub const HELP: &str =
-    "Usage: airgap exec [--file PATH]... [--image IMAGE] [--timeout SECS] -- COMMAND...
+    "Usage: airgap exec [--file PATH]... | [--dir DIR] | [--git-ref REF] [--image IMAGE] [--timeout SECS] -- COMMAND...
 
 Runs COMMAND with sh -c from /workspace in a fresh GMI AgentBox microVM and deletes the VM
 afterwards, so nothing runs on this machine. Words after -- are joined with spaces; quote the
@@ -23,16 +24,24 @@ command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
 
   -f, --file PATH     upload a UTF-8 file, relative to the current directory, to the same path
                       under /workspace (repeatable; 2000 files and 8 MiB in total)
+      --dir DIR       upload the UTF-8 files below DIR, relative to the current directory,
+                      honoring .gitignore and skipping .env*, keys, credentials, *.tfstate,
+                      .git/, .ssh/, .aws/, .docker/, node_modules/ and target/ (1 MiB per file)
+      --git-ref REF   upload the committed tree of REF from the repository in the current
+                      directory; uncommitted changes are never read. Same exclusions as --dir
+                      --file, --dir and --git-ref cannot be combined
       --image IMAGE   container image; default picks Node.js, Python or Rust from the files
       --timeout SECS  command timeout, 1..1800 (default 120)
 
 Output is redacted before it is printed. Exits with the command's exit code, or 1 when it was
 killed or the run failed. Requires GMI_AGENTBOX_API_KEY (or GMI_API_KEY). The VM has outbound
-internet, and the files you pass are sent to GMI Cloud.";
+internet, and the uploaded files are sent to the sandbox provider.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ExecArgs {
     pub files: Vec<String>,
+    pub dir: Option<String>,
+    pub git_ref: Option<String>,
     pub image: Option<String>,
     pub timeout_secs: u64,
     pub command: String,
@@ -42,6 +51,8 @@ pub struct ExecArgs {
 pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
     let mut parsed = ExecArgs {
         files: Vec::new(),
+        dir: None,
+        git_ref: None,
         image: None,
         timeout_secs: 120,
         command: String::new(),
@@ -53,6 +64,14 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
             "-f" | "--file" => parsed
                 .files
                 .push(args.next().context("--file needs a path")?.clone()),
+            "--dir" => {
+                ensure!(parsed.dir.is_none(), "--dir can be given only once");
+                parsed.dir = Some(args.next().context("--dir needs a directory")?.clone());
+            }
+            "--git-ref" => {
+                ensure!(parsed.git_ref.is_none(), "--git-ref can be given only once");
+                parsed.git_ref = Some(args.next().context("--git-ref needs a revision")?.clone());
+            }
             "--image" => parsed.image = Some(args.next().context("--image needs a value")?.clone()),
             "--timeout" => {
                 parsed.timeout_secs = args
@@ -74,6 +93,13 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
     ensure!(
         !parsed.command.trim().is_empty(),
         "missing command; usage: airgap exec [options] -- COMMAND"
+    );
+    ensure!(
+        usize::from(!parsed.files.is_empty())
+            + usize::from(parsed.dir.is_some())
+            + usize::from(parsed.git_ref.is_some())
+            <= 1,
+        "use only one of --file, --dir or --git-ref"
     );
     Ok(Some(parsed))
 }
@@ -111,12 +137,22 @@ pub fn load_files(root: &Path, paths: &[String]) -> Result<Files> {
     Ok(files)
 }
 
+/// Resolves the upload for `airgap exec`: named files, a directory walk or a committed Git tree,
+/// all relative to the current directory.
+pub fn load_snapshot(parsed: &ExecArgs) -> Result<Snapshot> {
+    if parsed.dir.is_none() && parsed.git_ref.is_none() {
+        return Snapshot::new(load_files(&std::env::current_dir()?, &parsed.files)?);
+    }
+    resolve(None, parsed.dir.as_deref(), parsed.git_ref.as_deref())
+}
+
 pub fn run(args: &[String]) -> Result<i32> {
     let Some(parsed) = parse(args)? else {
         println!("{HELP}");
         return Ok(0);
     };
-    let files = load_files(&std::env::current_dir()?, &parsed.files)?;
+    let snapshot = load_snapshot(&parsed)?;
+    let files = snapshot.files;
     let config = Config::discover()?;
     config
         .compute_ready()
@@ -128,7 +164,7 @@ pub fn run(args: &[String]) -> Result<i32> {
     eprintln!(
         "airgap: running in {}; {} file(s) uploaded",
         config.describe_sandbox(&image),
-        files.len()
+        snapshot.file_count
     );
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -202,6 +238,16 @@ mod tests {
         assert_eq!(parsed.timeout_secs, 300);
         assert_eq!(parsed.command, "npm ci && npm test");
         assert!(parse(&args(&["--help"])).unwrap().is_none());
+
+        let parsed = parse(&args(&["--dir", "src", "--", "ls"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.dir.as_deref(), Some("src"));
+        assert!(parsed.files.is_empty() && parsed.git_ref.is_none());
+        let parsed = parse(&args(&["--git-ref", "HEAD~1", "--", "ls"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(parsed.git_ref.as_deref(), Some("HEAD~1"));
     }
 
     #[test]
@@ -213,6 +259,12 @@ mod tests {
             &["--timeout", "abc", "--", "ls"],
             &["ls"],
             &["--file"],
+            &["--dir"],
+            &["--git-ref"],
+            &["--dir", "a", "--dir", "b", "--", "ls"],
+            &["--file", "a", "--dir", ".", "--", "ls"],
+            &["--file", "a", "--git-ref", "HEAD", "--", "ls"],
+            &["--dir", ".", "--git-ref", "HEAD", "--", "ls"],
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }

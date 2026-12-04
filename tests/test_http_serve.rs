@@ -464,6 +464,55 @@ async fn cors_and_origin_protection_enforced() {
 }
 
 #[tokio::test]
+async fn remote_tenants_cannot_read_local_snapshot_sources() {
+    let options = ServeOptions {
+        auth_keys: vec!["tenant-token".into()],
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(test_config(), options).await;
+    let (sid, _) = srv.initialize(Some("tenant-token"), &[]).await;
+    for (id, name, arguments) in [
+        (
+            2,
+            "airgap_sandbox_run",
+            json!({"command": "true", "dir": "."}),
+        ),
+        (
+            3,
+            "airgap_sandbox_run",
+            json!({"command": "true", "git_ref": "HEAD"}),
+        ),
+        (
+            4,
+            "airgap_verify_patch",
+            json!({"diff": "diff --git a/x b/x", "test_command": "true", "dir": "."}),
+        ),
+        (
+            5,
+            "airgap_verify_patch",
+            json!({"diff": "diff --git a/x b/x", "test_command": "true", "git_ref": "HEAD"}),
+        ),
+    ] {
+        let response = srv
+            .rpc(
+                &sid,
+                Some("tenant-token"),
+                &[],
+                id,
+                "tools/call",
+                json!({"name": name, "arguments": arguments}),
+            )
+            .await;
+        assert_eq!(response["result"]["isError"], true);
+        assert!(response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("only to local stdio callers"));
+    }
+    srv.stop().await;
+}
+
+#[tokio::test]
 async fn multi_tenant_runtime_config_byok_and_slot_isolation() {
     let mock_gmi = MockServer::start().await;
 
