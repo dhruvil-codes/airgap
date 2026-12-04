@@ -5,7 +5,7 @@ import { GUIDE_META, guidePath } from "../guides/meta";
 export const SITE = {
   name: "airgap",
   origin: "https://www.useairgap.dev",
-  version: "0.2.0",
+  version: "0.3.0",
   license: "MIT OR Apache-2.0",
   repo: "https://github.com/dhruvil-codes/airgap",
   author: { name: "Dhruvil Mistry", url: "https://github.com/dhruvil-codes" },
@@ -186,6 +186,7 @@ export const INSTALL_COMMANDS = [
 
 export const CLIENT_SETUP = [
   { client: "claude-code", label: "Claude Code", command: "airgap setup --claude --yes", writes: [".mcp.json", "~/.claude.json", "CLAUDE.md"] },
+  { client: "claude-code-plugin", label: "Claude Code plugin", command: "claude plugin marketplace add dhruvil-codes/airgap; claude plugin install airgap@useairgap", writes: ["Claude Code plugin settings (asks for the GMI keys)"] },
   { client: "cursor", label: "Cursor", command: "airgap setup --cursor --yes", writes: [".cursor/mcp.json", "~/.cursor/mcp.json", ".cursorrules"] },
   { client: "vscode", label: "VS Code", command: "airgap setup --vscode --yes", writes: [".vscode/mcp.json", ".mcp.json", ".github/copilot-instructions.md"] },
   { client: "factory-droid", label: "Factory Droid", command: "airgap setup --droid --yes", writes: [".factory/mcp.json", "~/.factory/mcp.json", "AGENTS.md"] },

@@ -474,6 +474,7 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "supply-chain-hardening": SupplyChain,
   "secret-scrubbing": Entropy,
   "team-playbook": Playbook,
+  "agent-install": Playbook,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

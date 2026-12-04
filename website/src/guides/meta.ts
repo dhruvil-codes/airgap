@@ -16,6 +16,13 @@ export const GUIDE_GROUPS: { id: GuideGroup; title: string; lead: string }[] = [
 
 export const GUIDE_META: GuideMeta[] = [
   {
+    slug: "agent-install",
+    group: "walkthroughs",
+    title: "Install airgap with your agent",
+    card: "Paste one prompt. Your agent installs, registers and checks airgap.",
+    summary: "A copy-paste prompt for Claude Code, Cursor, VS Code, Factory Droid or Windsurf that installs airgap, registers it, keeps GMI keys out of chat and git, and checks every tool.",
+  },
+  {
     slug: "verify-pr",
     group: "walkthroughs",
     title: "Verify a pull request",

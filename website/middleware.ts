@@ -6,6 +6,7 @@ export const config = {
     "/",
     "/docs",
     "/guides",
+    "/guides/agent-install",
     "/guides/verify-pr",
     "/guides/verify-patch",
     "/guides/run",

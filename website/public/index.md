@@ -1,7 +1,7 @@
 ---
 title: airgap
 description: Run your coding agent's installs, builds and tests in disposable Linux microVMs, not on your machine.
-version: 0.2.0
+version: 0.3.0
 license: MIT OR Apache-2.0
 repository: https://github.com/dhruvil-codes/airgap
 url: https://www.useairgap.dev/

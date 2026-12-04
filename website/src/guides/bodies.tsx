@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { LINKS, at } from "../content";
 import { Cmd, DocTable, Prompt } from "../pages/DocLayout";
+import { AGENT_INSTALL_PROMPT } from "./install-prompt";
 import { guidePath } from "./meta";
 
 const c = (s: string) => <code>{s}</code>;
@@ -27,6 +28,83 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     ),
   },
   {
+    id: "agent-install",
+    title: "Install airgap with your agent",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> Paste the prompt below into Claude Code, Cursor, VS Code, Factory Droid or Windsurf.
+          The agent installs airgap 0.3.0 or newer, registers it with that client, has you add the GMI Cloud keys in your
+          own terminal so they never pass through the chat, runs {c("airgap doctor")}, and checks the tools with a free
+          redaction call. Expect about five minutes.
+        </p>
+
+        <h3>How to use</h3>
+        <ol>
+          <li>
+            <strong>Open the repository you work in</strong> with your coding agent. Setup writes routing rules into that
+            repository, so the agent there knows to use airgap.
+          </li>
+          <li>
+            <strong>Paste the prompt.</strong> The agent stops to ask before running the remote installer script, before
+            asking about keys, and before the one paid check.
+          </li>
+          <li>
+            <strong>Add your keys when it asks</strong>, by running the command it gives you in your own terminal. Skip
+            this step to start with the local tools only.
+          </li>
+          <li>
+            <strong>Reload your client</strong> when the agent asks, so it picks up the new MCP server.
+          </li>
+        </ol>
+
+        <h3>The prompt</h3>
+        <p>Everything in this block is the prompt.</p>
+        <Cmd>{AGENT_INSTALL_PROMPT}</Cmd>
+
+        <h3>What you get</h3>
+        <ul>
+          <li>airgap installed through {c("npx -y airgap-mcp")} or the standalone binary, with its SHA-256 checksum verified.</li>
+          <li>
+            The MCP server registered for your client, and routing rules in {c("CLAUDE.md")}, {c("AGENTS.md")},{" "}
+            {c(".cursorrules")} or {c(".github/copilot-instructions.md")}.
+          </li>
+          <li>GMI keys stored only in user-level client configs, never in the chat or in files tracked by git.</li>
+          <li>A doctor run, a check that all 8 tools are listed, and a free {c("airgap_redact_secrets")} smoke test.</li>
+          <li>A short report of what was installed, what works, and what is left for you to do.</li>
+        </ul>
+
+        <h3>Why does the agent not take my keys in the chat?</h3>
+        <p>
+          Anything typed into the chat is sent to the model provider and can end up in transcripts and logs. The prompt has
+          you run {c("airgap setup")} with the keys set in your own terminal. Setup writes them only to user-level configs
+          such as {c("~/.claude.json")}, {c("~/.cursor/mcp.json")} or {c("~/.factory/mcp.json")}, and removes keys it finds
+          in workspace files.
+        </p>
+
+        <h3>Can I install it without GMI Cloud keys?</h3>
+        <p>
+          Yes. {c("airgap_redact_secrets")}, {c("airgap_audit_supply")} and {c("airgap_configure")} run locally and need
+          no keys. The sandbox tools, {c("airgap_verify_pr")}, {c("airgap_verify_patch")}, {c("airgap_sandbox_run")} and{" "}
+          {c("airgap_audit_repo")}, need {c("GMI_AGENTBOX_API_KEY")}. Injection scans and repository audits need{" "}
+          {c("GMI_MAAS_API_KEY")}.
+        </p>
+
+        <h3>Does it cost anything?</h3>
+        <p>
+          airgap is free and open source. GMI Cloud bills sandbox time and inference to your own account. The prompt makes
+          only one billable call, a short {c("uname -a")} in a sandbox, and only after you say OK.
+        </p>
+
+        <h3>Does this stop my agent from using its own terminal?</h3>
+        <p>
+          No. Routing rules make the agent prefer airgap, but registering an MCP server does not disable the agent's other
+          tools. See <a href={at(guidePath("team-playbook"))}>The zero-trust MCP playbook</a> for client permission settings
+          that make host commands ask first.
+        </p>
+      </>
+    ),
+  },  {
     id: "verify-pr",
     title: "Verify a pull request",
     body: (

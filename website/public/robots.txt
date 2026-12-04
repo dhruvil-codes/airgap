@@ -1,6 +1,17 @@
 # airgap: https://www.useairgap.dev
 # Search engines, AI search, AI assistants and agents acting for a user may all crawl and read this site.
+# AI crawlers are named in the same group as everyone else, so they get exactly the same rules.
 User-agent: *
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: GPTBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: ClaudeBot
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+User-agent: Applebot-Extended
 Allow: /
 Content-Signal: search=yes, ai-input=yes
 
@@ -9,6 +20,7 @@ Sitemap: https://www.useairgap.dev/sitemap.xml
 # Machine-readable resources for AI agents:
 #   https://www.useairgap.dev/llms.txt
 #   https://www.useairgap.dev/llms-full.txt
+#   https://www.useairgap.dev/guides/agent-install.md (copy-paste install prompt for coding agents)
 #   https://www.useairgap.dev/index.md (every page has a .md twin)
 #   https://www.useairgap.dev/openapi.json
 #   https://www.useairgap.dev/.well-known/mcp.json
