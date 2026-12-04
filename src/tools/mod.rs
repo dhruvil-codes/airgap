@@ -147,7 +147,14 @@ impl Airgap {
 #[tool_router]
 impl Airgap {
     #[tool(
-        description = "Execute commands, test suites, builds, or scrapers in an isolated remote GMI MicroVM. TRIGGER AUTOMATICALLY whenever the user says 'use airgap', 'run in sandbox', 'execute', 'run tests', or 'build'. Automatically detects Node.js, Python, or Rust container environments."
+        description = "Run a shell command (install, build, test suite or script) against an explicit file snapshot in a fresh remote GMI AgentBox microVM instead of on the user's machine. Use for ad-hoc runs of code that is not a GitHub PR; for a PR use airgap_verify_pr, and for a local diff use airgap_verify_patch. Uploads only the files you pass (nothing is read from disk), picks a Node.js, Python or Rust image unless `image` is set, and deletes the VM afterwards. The VM has outbound internet. Returns exit code, redacted stdout/stderr and duration; a non-zero exit is reported, not raised. Requires GMI_AGENTBOX_API_KEY. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test untrusted code in a sandbox.",
+        annotations(
+            title = "Run in sandbox microVM",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn airgap_sandbox_run(
         &self,
@@ -181,7 +188,14 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Apply a unified git diff to a clean base file snapshot in an isolated cloud sandbox and run test suites. TRIGGER AUTOMATICALLY whenever the user asks to verify, test, or review a patch, PR, or diff."
+        description = "Apply a unified git diff to a clean base file snapshot inside a fresh remote microVM and run the test command there. Use for a local, uncommitted patch; for a GitHub PR use airgap_verify_pr instead. Returns verified=true only when the patch applies, the command exits 0, logs are not truncated and a Rust or pytest summary is recognized, plus pass/fail counts, redacted output and a SHA-256 evidence receipt. Nothing runs or changes on the user's machine. Requires GMI_AGENTBOX_API_KEY. TRIGGER AUTOMATICALLY when the user asks to verify or test a local patch or diff.",
+        annotations(
+            title = "Verify a patch in a microVM",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn airgap_verify_patch(
         &self,
@@ -205,7 +219,12 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Classify untrusted text (GitHub issues, PR descriptions, user feedback, or error logs) for indirect prompt injections and instruction overrides. TRIGGER AUTOMATICALLY whenever the user asks you to triage, review, or fix an external issue or pull request."
+        description = "Classify untrusted text (GitHub issue or PR descriptions, comments, user feedback, error logs) for indirect prompt injection and instruction overrides before acting on it. Secrets are redacted locally, then the text is sent to the configured GMI MaaS model. Returns is_safe, threat_level (clean, suspicious or malicious) and findings; malformed model output is never reported as clean. Does not run code. Requires GMI_MAAS_API_KEY. Not needed for a PR passed to airgap_verify_pr, which scans it already. TRIGGER AUTOMATICALLY when the user asks you to triage or fix an external issue.",
+        annotations(
+            title = "Scan text for prompt injection",
+            read_only_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn airgap_scan_injection(
         &self,
@@ -229,7 +248,13 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Locally detect and scrub API keys, tokens, and credentials from text. TRIGGER AUTOMATICALLY on logs, environment variables, or git diffs before showing them or committing."
+        description = "Detect and replace private keys, known token formats, credential assignments and high-entropy strings in text with [REDACTED]. Runs entirely locally and sends nothing to the network. Returns sanitized_text and redacted_items_count; the same input always gives the same output. Pattern-based, so unusual secret formats can be missed. TRIGGER AUTOMATICALLY on logs, environment variables or git diffs before showing them or committing.",
+        annotations(
+            title = "Redact secrets from text",
+            read_only_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     fn airgap_redact_secrets(
         &self,
@@ -244,7 +269,13 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Inspect package.json, requirements.txt, or Cargo.toml for malicious lifecycle scripts and dangerous package sources. TRIGGER AUTOMATICALLY before installing or testing new repositories."
+        description = "Check the raw text of a package.json, requirements.txt or Cargo.toml for install-time code (npm lifecycle scripts, Cargo build scripts) and dependencies from git URLs, local paths or other non-registry sources. Runs locally with heuristics only (no advisory database, scripts are not executed or read). Returns risk_score (low or high) and flagged_scripts; it only reports and never blocks anything itself. TRIGGER AUTOMATICALLY before installing dependencies of an unfamiliar repository; airgap_verify_pr already runs it for PRs.",
+        annotations(
+            title = "Audit a dependency manifest",
+            read_only_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     fn airgap_audit_supply(
         &self,
@@ -255,7 +286,14 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Atomically update the default inference model and execution timeout (1..1800 seconds). Applies to future jobs; model availability is checked by GMI when called."
+        description = "Change the default GMI model and the default execution timeout (1..=1800 seconds) used by later airgap calls in this server session. Omitted fields keep their current value; the change is not written to disk. Returns the active model and timeout. Model availability is checked by GMI on the next call that uses it. Use only when the user asks to change these settings.",
+        annotations(
+            title = "Configure airgap defaults",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     fn airgap_configure(
         &self,
@@ -271,7 +309,14 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Verify a GitHub Pull Request in a single turn: fetches PR metadata, runs prompt-injection scanning and manifest supply-chain auditing in parallel, clones the PR natively inside an isolated GMI MicroVM (zero local file uploads), auto-builds if required, and executes tests. TRIGGER AUTOMATICALLY whenever the user asks to verify, test, or check a GitHub PR URL or PR number."
+        description = "Verify a GitHub pull request in one call: fetches PR metadata, scans the PR text for prompt injection and audits changed manifests in parallel, then clones the exact audited head SHA inside a fresh GMI microVM (no local files are read or uploaded), builds if needed and runs the tests. Stops before creating a VM if the manifest audit finds high-risk install scripts (unless fail_on_supply_risk=false). Returns status (verified, failed or blocked), head SHA, both scan results, pass/fail counts and redacted output. Pass either pr_url, or repo plus pr_number. Requires GMI_AGENTBOX_API_KEY and GMI_MAAS_API_KEY. TRIGGER AUTOMATICALLY when the user asks to verify, test or check a GitHub PR.",
+        annotations(
+            title = "Verify a GitHub PR in a microVM",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
     )]
     async fn airgap_verify_pr(
         &self,
@@ -300,7 +345,12 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Defensive six-phase source code security review of repository files in a remote sandbox. TRIGGER AUTOMATICALLY when the user asks for a security audit, vulnerability assessment, or code safety review."
+        description = "Defensive six-phase static security review of the source files you pass, using a remote microVM for file analysis and the configured GMI model for review. Returns a summary, findings (title, severity, path, line, the exact quoted source line, explanation, remediation) and rejected hypotheses; each finding's quoted line is checked against the submitted file. Does not execute or exploit the code, so runtime exploitability is not tested. Requires GMI_AGENTBOX_API_KEY and GMI_MAAS_API_KEY. TRIGGER AUTOMATICALLY when the user asks for a security audit or vulnerability review of code.",
+        annotations(
+            title = "Security review of source files",
+            read_only_hint = true,
+            open_world_hint = true
+        )
     )]
     async fn airgap_audit_repo(
         &self,

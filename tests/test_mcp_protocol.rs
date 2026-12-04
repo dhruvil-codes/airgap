@@ -120,6 +120,16 @@ async fn initialize_discover_and_call_over_real_stdio() {
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         assert!(tool["inputSchema"].is_object());
+        assert!(
+            tool["annotations"]["title"].is_string(),
+            "{name} lacks annotations"
+        );
+        for (param, schema) in tool["inputSchema"]["properties"].as_object().unwrap() {
+            assert!(
+                schema["description"].is_string(),
+                "{name}.{param} lacks a description"
+            );
+        }
         if name != "airgap_configure" {
             assert!(
                 tool["description"]

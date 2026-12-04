@@ -13,7 +13,9 @@ pub enum ManifestType {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SupplyRequest {
+    /// Manifest format: "npm" for package.json, "python" for requirements.txt, "cargo" for Cargo.toml.
     pub manifest_type: ManifestType,
+    /// Full raw text of the manifest file (not a path). Parsed locally; nothing is sent to the network.
     pub manifest_content: String,
 }
 

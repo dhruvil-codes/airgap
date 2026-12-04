@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RedactRequest {
+    /// Text to scrub, such as logs, environment variables or a git diff (2 MiB limit). Processed locally.
     pub raw_text: String,
 }
 

@@ -10,7 +10,9 @@ pub struct RuntimeConfig {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigureRequest {
+    /// GMI model identifier used by airgap_scan_injection and airgap_audit_repo. Omit to keep the current one.
     pub model: Option<String>,
+    /// Default execution timeout in seconds for later sandbox calls (1..=1800). Omit to keep the current one.
     pub timeout_seconds: Option<u64>,
 }
 

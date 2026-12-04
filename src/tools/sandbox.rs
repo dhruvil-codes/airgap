@@ -13,20 +13,33 @@ use crate::{
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxRequest {
+    /// Shell command run with `sh -c` from /workspace inside the microVM, e.g. "npm ci && npm test".
     pub command: String,
+    /// Files to upload, as a map from relative path (e.g. "src/main.rs") to UTF-8 file content.
+    /// Extracted into /workspace before the command runs. Nothing is read from the local disk; 8 MiB total limit.
     pub files: Option<Files>,
+    /// Container image, e.g. "docker.io/library/python:3.12-bookworm". Omit to auto-detect
+    /// Node.js, Python or Rust from the uploaded files.
     pub image: Option<String>,
+    /// Execution timeout in seconds (1..=1800). Defaults to the configured timeout (120 unless changed
+    /// with airgap_configure).
     pub timeout_secs: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VerifyRequest {
+    /// Unified git diff to apply, starting with "diff --git ". Applied with `git apply` to `files`.
     pub diff: String,
+    /// Shell command that runs the tests after the patch applies, e.g. "cargo test" or "pytest -q".
     pub test_command: String,
-    /// Required clean base snapshot. Nothing is read from the local working tree.
+    /// Required clean base snapshot (the files before the patch), as a map from relative path to UTF-8
+    /// content. Nothing is read from the local working tree; 8 MiB total limit.
     pub files: Files,
+    /// Container image, e.g. "docker.io/library/python:3.12-bookworm". Omit to auto-detect
+    /// Node.js, Python or Rust from the uploaded files.
     pub image: Option<String>,
+    /// Execution timeout in seconds (1..=1800). Defaults to the configured timeout.
     pub timeout_secs: Option<u64>,
 }
 

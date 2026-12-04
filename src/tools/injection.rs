@@ -8,7 +8,10 @@ use crate::gmi::maas::Maas;
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InjectionRequest {
+    /// Untrusted text to classify, such as an issue body, PR description, comment or log (2 MiB limit).
+    /// Secrets are redacted locally before it is sent to the model.
     pub text_content: String,
+    /// Optional label for where the text came from, e.g. "github-issue:owner/repo#42".
     pub source_label: Option<String>,
 }
 

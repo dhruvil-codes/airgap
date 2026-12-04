@@ -14,8 +14,11 @@ use crate::{
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuditRequest {
-    /// Explicit repository snapshot, never a local path or remote target URL.
+    /// Source files to review, as a map from relative path to UTF-8 content. Never a local path or
+    /// remote URL; 8 MiB total limit.
     pub files: Files,
+    /// Container image, e.g. "docker.io/library/python:3.12-bookworm". Omit to auto-detect
+    /// Node.js, Python or Rust from the uploaded files.
     pub image: Option<String>,
 }
 

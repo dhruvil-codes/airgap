@@ -6,6 +6,7 @@ Changes are recorded here before each release.
 
 ### Added
 
+- Every tool parameter has a schema description, and every tool declares MCP annotations (title, read-only, destructive, idempotent and open-world hints). Tool descriptions now state inputs, return values, required keys and which sibling tool to use instead.
 - `airgap setup` and a passing `airgap doctor` print a one-time request to star the repository in interactive terminals, recorded in `~/.airgap/star-prompt-shown`. Skipped in CI, for non-terminal output, or with `AIRGAP_NO_STAR_PROMPT` set.
 
 - `airgap_verify_pr` surgical test targeting: when no `test_command` is given, changed test files (`*.spec.*`, `*.test.*`, `tests/**`, `test_*.py`, root `tests/<name>.rs`) run directly and changed sources pull in sibling `*.spec.*` / `*.test.*` / `test_*.py` files that exist in the checkout. Runs use `ava --`, `vitest run --`, `jest --runTestsByPath ./…`, `node --test ./…`, `pytest --`, or `cargo test --test <name>`. The selector is conservative: any changed JS/TS/Python source without an existing sibling test, any file without a pairing rule (other than docs and images), lockfile, manifest, tsconfig, test-runner config, CI workflow, or shared test-helper changes, more than 20 targets, or zero resolved targets fall back to the full test script. Any Rust change outside root `tests/` runs a full `cargo test`.
