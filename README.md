@@ -162,7 +162,7 @@ Reload your editor and prompt normally. The server instructions and routing rule
 | "use airgap to audit dependencies" | `airgap_audit_supply` |
 | "triage issue #42" | `airgap_scan_injection` on the issue text before acting on it |
 
-Routing rules guide tool choice; they cannot enforce it. Adding this server does not disable the agent's own terminal tools, so configure client permissions if all execution must go through airgap.
+Routing rules guide tool choice; they cannot enforce it. Adding this server does not disable the agent's own terminal tools. In Claude Code, `airgap setup --claude-hook` adds a `PreToolUse` hook that blocks host installs, builds and tests (`npm install`, `pnpm test`, `pip install`, `cargo test`, `pytest`, `go test`, `make` and similar) in the Bash and PowerShell tools and tells the agent to use `airgap_sandbox_run` instead. Other commands pass through. Set `AIRGAP_HOOK_ALLOW=1` in Claude Code's environment to turn it off for a session. The hook matches command text, so a command it does not recognize still runs on the host; configure client permissions if all execution must go through airgap.
 
 Sandbox, patch verification and supply-chain tools return a box-drawn terminal card for the agent; secret redaction and injection scans return a compact Markdown card. Every tool also returns the full JSON as `structuredContent`. These two cards are real output from the release binary:
 

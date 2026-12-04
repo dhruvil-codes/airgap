@@ -37,6 +37,14 @@ When Claude Code is selected, setup edits `~/.claude/settings.json`, and `.claud
 
 Other settings and allow/deny rules are kept. To remove the allow rule later, delete `mcp__airgap__*` from `permissions.allow`.
 
+### Claude Code hook
+
+`airgap setup --claude-hook` (implies `--claude`) adds one `PreToolUse` entry with matcher `Bash|PowerShell` to `~/.claude/settings.json`. It runs `"<airgap path>" hook claude`. Rerunning setup updates that entry in place; other hooks are kept. Project `.claude/settings.json` files never get the hook, because they may be committed and the command holds a machine-specific path.
+
+The hook reads the tool call from stdin and splits the command at `&&`, `||`, `;`, `|`, newlines and subshells. It skips leading `VAR=value`, `sudo` and `env`, and looks inside `bash -c` / `sh -c`. It denies installs, builds and tests: npm, pnpm, yarn and bun installs and test or build scripts; `npx` test runners; `pip install`, `uv sync`, `poetry install`, `pytest`, `tox`; `cargo build`, `test`, `run`, `check`, `clippy`; `go test`, `build`, `run`; `make`, `cmake`, `gradle`, `mvn`; `dotnet build`, `test`; `bundle install`; `composer install`. The denial reason tells the agent to use `airgap_sandbox_run` or `airgap_verify_pr` and not to rewrite the command. Anything else, and input it cannot parse, gets no decision, so Claude Code's normal permission flow applies.
+
+Set `AIRGAP_HOOK_ALLOW=1` in Claude Code's environment (not in the command) to disable it for a session. To remove it, delete the entry whose command ends in `hook claude` from `hooks.PreToolUse`. The hook is a guard for well-behaved agents, not a sandbox: a command it does not recognize, or a script that calls a package manager internally, still runs on the host.
+
 See the [VS Code reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), [Cursor guide](https://cursor.com/guides/coding-agent-mcp), and [Claude Code scopes](https://code.claude.com/docs/en/mcp).
 
 Setup updates owned launch fields and discovered environment values. It retains unrelated root keys, other servers, custom airgap fields, and unrelated environment variables. Existing editor credentials survive when no replacement is discovered. Identical entries retain their original bytes and formatting.

@@ -94,3 +94,48 @@ fn setup_without_keys_succeeds_with_warning_and_preserves_rules() {
         .starts_with("# My team rules\nPreserve this.\n"));
     assert!(!cwd.path().join(".cursor").exists());
 }
+
+#[test]
+fn hook_denies_host_installs_and_passes_other_commands() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let run = |command: &str, args: &[&str]| {
+        let mut child = command_with_stdin(cwd.path(), home.path())
+            .args(args)
+            .spawn()
+            .unwrap();
+        let event = serde_json::json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":command}});
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(event.to_string().as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let denied = run("cd app && npm install", &["hook", "claude"]);
+    assert!(denied.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&denied.stdout).unwrap();
+    assert_eq!(value["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(value["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap()
+        .contains("airgap_sandbox_run"));
+    let passed = run("git status", &["hook", "claude"]);
+    assert!(passed.status.success() && passed.stdout.is_empty());
+    // Plugin mode stays out of the way until an AgentBox key is configured.
+    let keyless = run("npm install", &["hook", "claude", "--only-with-key"]);
+    assert!(keyless.status.success() && keyless.stdout.is_empty());
+    let bad = command(cwd.path(), home.path())
+        .args(["hook", "cursor"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success() && bad.stdout.is_empty());
+}
+
+fn command_with_stdin(cwd: &std::path::Path, home: &std::path::Path) -> Command {
+    let mut command = command(cwd, home);
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    command
+}

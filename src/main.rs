@@ -1,10 +1,11 @@
-use airgap::{config::Config, doctor, setup, tools::Airgap};
+use airgap::{config::Config, doctor, hook, setup, tools::Airgap};
 use rmcp::{transport::io::stdio_pipes, ServiceExt};
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("init" | "setup") => return setup::run(&args[1..]),
+        Some("hook") => return hook::run(&args[1..]),
         Some("serve") => {
             if matches!(
                 args.get(1).map(String::as_str),
@@ -32,7 +33,7 @@ fn main() -> anyhow::Result<()> {
         }
         Some("--help" | "-h" | "help") if args.len() == 1 => {
             let banner = airgap::banner("security boundary for AI coding agents");
-            println!("{banner}\nUsage: airgap [--mcp]\n       airgap serve [options]\n       airgap init|setup [options]\n       airgap doctor [--verbose|-v]\n       airgap --version\n\nNo arguments or --mcp: serve MCP JSON-RPC over stdio.\nserve: run native Streamable HTTP / SSE MCP server for remote/cloud hosting.\ninit/setup: configure editors and agent routing rules.\ndoctor: check credentials, gateways, model access and editor registration.\n\nRun airgap setup --help or airgap serve --help for options.");
+            println!("{banner}\nUsage: airgap [--mcp]\n       airgap serve [options]\n       airgap init|setup [options]\n       airgap doctor [--verbose|-v]\n       airgap hook claude [--only-with-key]\n       airgap --version\n\nNo arguments or --mcp: serve MCP JSON-RPC over stdio.\nserve: run native Streamable HTTP / SSE MCP server for remote/cloud hosting.\ninit/setup: configure editors and agent routing rules.\ndoctor: check credentials, gateways, model access and editor registration.\nhook: Claude Code PreToolUse hook that blocks host installs, builds and tests.\n\nRun airgap setup --help or airgap serve --help for options.");
             return Ok(());
         }
         Some("--version" | "-v" | "-V") if args.len() == 1 => {

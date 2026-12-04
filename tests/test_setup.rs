@@ -18,6 +18,7 @@ fn options(editors: &[Editor]) -> Options {
         yes: true,
         rules_only: false,
         claude_bypass_permissions: false,
+        claude_hook: false,
         editors: editors.iter().copied().collect(),
     }
 }
@@ -388,6 +389,7 @@ fn rules_only_does_not_read_or_change_editor_configs() {
         yes: true,
         rules_only: true,
         claude_bypass_permissions: false,
+        claude_hook: false,
         editors: Default::default(),
     };
     let paths = setup::apply(temp.path(), None, &options, &config(), "airgap").unwrap();
@@ -513,4 +515,92 @@ fn star_prompt_is_claimed_only_once_per_home() {
     assert!(setup::claim_star_prompt(home.path()));
     assert!(!setup::claim_star_prompt(home.path()));
     assert!(home.path().join(".airgap/star-prompt-shown").is_file());
+}
+
+#[test]
+fn claude_hook_merges_into_user_settings_once_and_keeps_other_hooks() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir(home.path().join(".claude")).unwrap();
+    fs::create_dir(temp.path().join(".claude")).unwrap();
+    let user_path = home.path().join(".claude").join("settings.json");
+    fs::write(
+        &user_path,
+        r#"{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"lint.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"notify"}]}]}}"#,
+    )
+    .unwrap();
+    let mut options = options(&[]);
+    options.claude_hook = true;
+    options.editors.insert(Editor::Claude);
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &options,
+        &config(),
+        "/opt/airgap/airgap",
+    )
+    .unwrap();
+    let user = read(&user_path);
+    let groups = user["hooks"]["PreToolUse"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0]["hooks"][0]["command"], "lint.sh");
+    assert_eq!(groups[1]["matcher"], "Bash|PowerShell");
+    assert_eq!(
+        groups[1]["hooks"][0]["command"],
+        "\"/opt/airgap/airgap\" hook claude"
+    );
+    assert_eq!(user["hooks"]["Stop"][0]["hooks"][0]["command"], "notify");
+    assert_eq!(user["permissions"]["allow"], json!(["mcp__airgap__*"]));
+    // The project file may be committed, so it never gets a machine-specific hook.
+    let project = read(temp.path().join(".claude").join("settings.json"));
+    assert!(project.get("hooks").is_none());
+    // Re-running is a no-op; a moved executable updates the same entry in place.
+    assert!(setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &options,
+        &config(),
+        "/opt/airgap/airgap"
+    )
+    .unwrap()
+    .is_empty());
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &options,
+        &config(),
+        "/usr/local/bin/airgap",
+    )
+    .unwrap();
+    let groups = read(&user_path)["hooks"]["PreToolUse"].clone();
+    assert_eq!(groups.as_array().unwrap().len(), 2);
+    assert_eq!(
+        groups[1]["hooks"][0]["command"],
+        "\"/usr/local/bin/airgap\" hook claude"
+    );
+}
+
+#[test]
+fn claude_hook_is_opt_in_and_rejects_bad_shapes() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &options(&[Editor::Claude]),
+        &config(),
+        "airgap",
+    )
+    .unwrap();
+    let user = read(home.path().join(".claude").join("settings.json"));
+    assert!(user.get("hooks").is_none());
+    assert!(setup::merge_claude_hook(json!({"hooks":[]}), "\"airgap\" hook claude").is_err());
+    assert!(
+        setup::merge_claude_hook(json!({"hooks":{"PreToolUse":{}}}), "\"airgap\" hook claude")
+            .is_err()
+    );
+    assert!(setup::claude_hook_command("C:/a\"b/airgap.exe").is_err());
+    let parsed = Options::parse(&["--claude-hook".to_string()]).unwrap();
+    assert!(parsed.claude_hook && parsed.editors.contains(&Editor::Claude));
+    assert!(Options::parse(&["--claude-hook".to_string(), "--rules-only".to_string()]).is_err());
 }

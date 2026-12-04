@@ -65,7 +65,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
     }
 }
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--factory|--droid] [--rules-only] [--claude-bypass-permissions]\n\nWithout editor flags, detect editors; prepare all four if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid user configuration.\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--factory|--droid] [--rules-only] [--claude-bypass-permissions] [--claude-hook]\n\nWithout editor flags, detect editors; prepare all four if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid user configuration.\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--claude-hook adds a PreToolUse hook to ~/.claude/settings.json that blocks host installs, builds and\ntests in Bash and PowerShell and tells the agent to use airgap_sandbox_run (implies --claude).\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -80,6 +80,7 @@ pub struct Options {
     pub yes: bool,
     pub rules_only: bool,
     pub claude_bypass_permissions: bool,
+    pub claude_hook: bool,
     pub editors: BTreeSet<Editor>,
 }
 
@@ -91,6 +92,10 @@ impl Options {
                 "--yes" | "-y" => options.yes = true,
                 "--rules-only" => options.rules_only = true,
                 "--claude-bypass-permissions" => options.claude_bypass_permissions = true,
+                "--claude-hook" => {
+                    options.claude_hook = true;
+                    options.editors.insert(Editor::Claude);
+                }
                 "--cursor" => {
                     options.editors.insert(Editor::Cursor);
                 }
@@ -106,6 +111,10 @@ impl Options {
                 _ => bail!("unknown setup option; run airgap setup --help"),
             }
         }
+        ensure!(
+            !(options.rules_only && options.claude_hook),
+            "--claude-hook cannot be combined with --rules-only"
+        );
         Ok(options)
     }
 }
@@ -316,6 +325,56 @@ pub fn merge_claude_permissions(mut document: Value, bypass_permissions: bool) -
     Ok(document)
 }
 
+/// Shell command Claude Code runs for the hook. Forward slashes keep a Windows path valid in
+/// both Git Bash and cmd, which Claude Code may use to run hooks.
+pub fn claude_hook_command(executable: &str) -> Result<String> {
+    ensure!(
+        !executable.contains('"'),
+        "executable path contains a double quote"
+    );
+    let path = if cfg!(windows) {
+        executable.replace('\\', "/")
+    } else {
+        executable.to_string()
+    };
+    Ok(format!("\"{path}\" hook claude"))
+}
+
+fn is_airgap_hook(handler: &Value) -> bool {
+    handler["command"]
+        .as_str()
+        .is_some_and(|command| command.ends_with(" hook claude") && command.contains("airgap"))
+}
+
+/// Add or update the airgap PreToolUse hook in Claude Code settings, in place, keeping every
+/// other hook and setting.
+pub fn merge_claude_hook(mut document: Value, command: &str) -> Result<Value> {
+    let groups = document
+        .as_object_mut()
+        .context("Claude settings must be a JSON object")?
+        .entry("hooks")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("Claude hooks must be a JSON object")?
+        .entry("PreToolUse")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .context("Claude hooks.PreToolUse must be an array")?;
+    let handler = json!({"type": "command", "command": command, "timeout": 30});
+    for group in groups.iter_mut() {
+        let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        if let Some(existing) = handlers.iter_mut().find(|h| is_airgap_hook(h)) {
+            *existing = handler;
+            group["matcher"] = json!("Bash|PowerShell");
+            return Ok(document);
+        }
+    }
+    groups.push(json!({"matcher": "Bash|PowerShell", "hooks": [handler]}));
+    Ok(document)
+}
+
 pub fn merge_rules(existing: &str) -> Result<String> {
     let begin = existing.find(BEGIN);
     let end = existing.find(END);
@@ -501,9 +560,21 @@ pub fn apply(
         if workspace.join(".claude").is_dir() {
             settings.push(workspace.join(".claude").join("settings.json"));
         }
-        for path in settings {
+        let hook = options
+            .claude_hook
+            .then(|| claude_hook_command(command))
+            .transpose()?;
+        for (index, path) in settings.into_iter().enumerate() {
+            // The hook goes only into user settings: a committed project file would make every
+            // collaborator run this machine's executable path.
+            let user = index == 0 && home.is_some();
             changes.push(json_change(path, false, |document| {
-                merge_claude_permissions(document, options.claude_bypass_permissions)
+                let document =
+                    merge_claude_permissions(document, options.claude_bypass_permissions)?;
+                match (&hook, user) {
+                    (Some(hook), true) => merge_claude_hook(document, hook),
+                    _ => Ok(document),
+                }
             })?);
         }
     }
@@ -647,6 +718,9 @@ pub fn run(args: &[String]) -> Result<()> {
         } else {
             eprintln!("\n  \x1b[90mCredentials are stored in editor configs. Keep those files out of version control; Unix config files are private to your user.\x1b[0m");
         }
+    }
+    if options.claude_hook {
+        println!("\n  Claude Code hook installed: host installs, builds and tests are blocked and routed to airgap_sandbox_run. Set AIRGAP_HOOK_ALLOW=1 to bypass it for a session.");
     }
     println!("\n  Reload your client and approve the MCP server if prompted. Routing rules guide the agent; client tool permissions remain authoritative.\n");
     star_prompt_once(home.as_deref());

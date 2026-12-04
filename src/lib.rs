@@ -1,6 +1,7 @@
 pub mod config;
 pub mod doctor;
 pub mod gmi;
+pub mod hook;
 pub mod receipt;
 pub mod serve;
 pub mod setup;
