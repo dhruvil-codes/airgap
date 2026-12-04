@@ -25,7 +25,10 @@ use serde::Serialize;
 
 use crate::{
     config::Config,
-    gmi::{agentbox::AgentBox, maas::Maas},
+    gmi::{
+        agentbox::{detect_image, AgentBox},
+        maas::Maas,
+    },
     tenant::{TenantContext, TenantRegistry, DEFAULT_SLOTS_PER_TENANT},
 };
 use config_tool::{ConfigureRequest, RuntimeConfig};
@@ -172,7 +175,8 @@ impl Airgap {
         summarized(
             async {
                 anyhow::ensure!(
-                    scope.allow_local_snapshots || (request.dir.is_none() && request.git_ref.is_none()),
+                    scope.allow_local_snapshots
+                        || (request.dir.is_none() && request.git_ref.is_none()),
                     "dir and git_ref snapshots are available only to local stdio callers"
                 );
                 sandbox::run(&scope.agentbox, request, settings.timeout_seconds).await

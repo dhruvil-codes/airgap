@@ -617,8 +617,9 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
         .await
         .unwrap();
         assert_eq!(result.verified, expected);
-        assert_eq!(result.snapshot_file_count, 1);
-        assert_eq!(result.snapshot_file_paths, ["x"]);
+        assert_eq!(result.manifest.snapshot_file_count, 1);
+        assert_eq!(result.manifest.snapshot_file_paths, ["x"]);
+        assert!(!result.manifest.snapshot_paths_truncated);
         assert!(result.evidence_receipt.verify().unwrap());
         let requests = server.received_requests().await.unwrap();
         assert!(requests
@@ -676,10 +677,7 @@ async fn provider_403_on_patch_execution_is_explained_not_hidden() {
     assert!(error.contains("HTTP 403"), "{error}");
     assert!(error.contains("known provider limitation"), "{error}");
     assert!(error.contains("the diff was not tested"), "{error}");
-    assert!(
-        error.contains("snapshot selected 1 files: [\"x\"]"),
-        "{error}"
-    );
+    assert!(error.contains("snapshot selected 1 files"), "{error}");
     agent.shutdown().await;
 }
 

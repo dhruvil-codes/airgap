@@ -95,6 +95,45 @@ async fn last_command(server: &MockServer) -> String {
     body["command"].as_str().unwrap().to_owned()
 }
 
+#[tokio::test]
+async fn run_resolves_directory_snapshot_when_starting_kept_sandbox() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let agentbox = agentbox(&server);
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("main.rs"), "fn main() {}\n").unwrap();
+    let previous = std::env::current_dir().unwrap();
+    std::env::set_current_dir(temp.path()).unwrap();
+    let result = airgap::tools::sandbox::run(
+        &agentbox,
+        airgap::tools::sandbox::SandboxRequest {
+            command: "cargo test".into(),
+            files: None,
+            dir: Some(".".into()),
+            git_ref: None,
+            image: Some(IMAGE.into()),
+            timeout_secs: Some(60),
+            keep_alive_secs: Some(120),
+            sandbox_id: None,
+        },
+        60,
+    )
+    .await;
+    std::env::set_current_dir(previous).unwrap();
+    let result = result.unwrap();
+    assert_eq!(result.execution.exit_code, 0);
+    assert!(result.sandbox.is_some());
+    assert_eq!(result.manifest.snapshot_file_count, 1);
+    assert_eq!(result.manifest.snapshot_file_paths, ["main.rs"]);
+    assert_eq!(result.manifest.snapshot_total_bytes, 20);
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 0);
+    agentbox
+        .close_kept(&result.sandbox.unwrap().sandbox_id)
+        .await
+        .unwrap();
+    agentbox.shutdown().await;
+}
+
 fn files(path: &str) -> Files {
     Files::from([(path.to_owned(), "content\n".to_owned())])
 }

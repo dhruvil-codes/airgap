@@ -14,7 +14,6 @@ use crate::{
     tools::sandbox::SnapshotManifest,
 };
 
-
 pub const MAX_DISCOVERED_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_FILES: usize = 2000;
 
@@ -113,6 +112,8 @@ fn load_directory(dir: &str) -> Result<Snapshot> {
         "!.kube",
         "!.env",
         "!.env.*",
+        "!*.tfstate",
+        "!*.tfstate.backup",
         "!*.pem",
         "!*.key",
         "!*.p12",
@@ -251,6 +252,12 @@ fn load_git_ref(git_ref: &str) -> Result<Snapshot> {
 
 fn git(args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git")
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -266,6 +273,12 @@ fn git(args: &[&str]) -> Result<Vec<u8>> {
 
 fn read_git_blobs(blobs: &[(Vec<u8>, String)]) -> Result<Snapshot> {
     let mut child = Command::new("git")
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -422,6 +435,8 @@ fn mandatory_excluded(path: &Path) -> bool {
     };
     name == ".env"
         || name.starts_with(".env.")
+        || name.ends_with(".tfstate")
+        || name.ends_with(".tfstate.backup")
         || matches!(
             name.as_str(),
             "credentials"

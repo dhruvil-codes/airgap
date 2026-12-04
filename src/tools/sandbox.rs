@@ -47,7 +47,7 @@ pub struct SandboxRequest {
     #[schemars(range(min = 60, max = 1800))]
     pub keep_alive_secs: Option<u64>,
     /// `sandbox_id` returned by an earlier call that set keep_alive_secs: run in that same microVM
-    /// instead of a fresh one. `files` are extracted over /workspace first; `image` cannot change.
+    /// instead of a fresh one. Snapshot files are extracted over /workspace first; `image` cannot change.
     pub sandbox_id: Option<String>,
 }
 
@@ -67,10 +67,15 @@ pub async fn run(
     request: SandboxRequest,
     default_timeout: u64,
 ) -> Result<RunResult> {
-    let snapshot = if request.files.is_none() && request.dir.is_none() && request.git_ref.is_none() {
+    let snapshot = if request.files.is_none() && request.dir.is_none() && request.git_ref.is_none()
+    {
         Snapshot::new(Default::default())?
     } else {
-        resolve(request.files.clone(), request.dir.as_deref(), request.git_ref.as_deref())?
+        resolve(
+            request.files.clone(),
+            request.dir.as_deref(),
+            request.git_ref.as_deref(),
+        )?
     };
     let manifest = snapshot.manifest();
     let files = snapshot.files;

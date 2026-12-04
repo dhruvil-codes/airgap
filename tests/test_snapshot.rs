@@ -3,7 +3,7 @@ use std::{fs, path::Path, process::Command, sync::Mutex};
 use airgap::{
     gmi::agentbox::Files,
     tools::{
-        sandbox::{resolve, SandboxResult},
+        sandbox::{resolve, RunResult, SnapshotManifest},
         snapshot::{Source, MAX_DISCOVERED_FILE_BYTES},
     },
 };
@@ -84,6 +84,21 @@ fn explicit_files_are_unchanged_and_sources_cannot_be_combined() {
 }
 
 #[test]
+fn manifest_caps_paths_and_reports_total_bytes() {
+    let files = (0..201)
+        .map(|index| (format!("file-{index:03}.txt"), "x".to_owned()))
+        .collect::<Files>();
+    let manifest = resolve(Some(files), None, None).unwrap().manifest();
+    assert_eq!(manifest.snapshot_file_count, 201);
+    assert_eq!(manifest.snapshot_file_paths.len(), 200);
+    assert!(manifest.snapshot_paths_truncated);
+    let expected_bytes = (0..201)
+        .map(|index| format!("file-{index:03}.txt").len() + 1)
+        .sum::<usize>();
+    assert_eq!(manifest.snapshot_total_bytes, expected_bytes);
+}
+
+#[test]
 fn directory_honors_gitignore_and_always_excludes_sensitive_files() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -106,6 +121,8 @@ fn directory_honors_gitignore_and_always_excludes_sensitive_files() {
     write(root, ".env", "SECRET=value\n");
     write(root, ".env.production", "SECRET=value\n");
     write(root, ".airgap/state", "private\n");
+    write(root, "main.tfstate", "{}\n");
+    write(root, "main.tfstate.backup", "{}\n");
     write(root, "keys/private.key", "private\n");
     write(root, "keys/id_ed25519.pub", "private\n");
     write(root, "credentials.json", "{}\n");
@@ -240,6 +257,8 @@ fn git_ref_reads_committed_tree_and_skips_sensitive_and_invalid_files() {
     write(root, "src/lib.rs", "pub fn committed() {}\n");
     write(root, ".env", "SECRET=committed\n");
     write(root, ".airgap/state", "private\n");
+    write(root, "main.tfstate", "{}\n");
+    write(root, "main.tfstate.backup", "{}\n");
     write(root, "key.pem", "private\n");
     write(root, "credentials.json", "{}\n");
     write(root, "binary.dat", [0, 159, 146, 150]);
@@ -455,10 +474,15 @@ fn source_loader_has_no_network_or_provider_dependency() {
         stderr_truncated: false,
         cleanup_warning: None,
     };
-    let output = serde_json::to_value(SandboxResult {
+    let output = serde_json::to_value(RunResult {
         execution,
-        snapshot_file_count: 1,
-        snapshot_file_paths: vec!["file.txt".into()],
+        sandbox: None,
+        manifest: SnapshotManifest {
+            snapshot_file_count: 1,
+            snapshot_total_bytes: 14,
+            snapshot_file_paths: vec!["file.txt".into()],
+            snapshot_paths_truncated: false,
+        },
     })
     .unwrap();
     assert_eq!(output["passed"], json!(true));
