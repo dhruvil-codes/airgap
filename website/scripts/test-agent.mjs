@@ -219,13 +219,29 @@ await test("every middleware path has a Markdown twin", async () => {
 });
 
 // ---------- static files ----------
+// Drops everything from each "<script" to the next "</script" plus its closing ">".
+function withoutScripts(html) {
+  const lower = html.toLowerCase();
+  let out = "";
+  let i = 0;
+  for (;;) {
+    const start = lower.indexOf("<script", i);
+    if (start === -1) return out + html.slice(i);
+    out += html.slice(i, start) + " ";
+    const close = lower.indexOf("</script", start);
+    if (close === -1) return out;
+    const end = lower.indexOf(">", close);
+    if (end === -1) return out;
+    i = end + 1;
+  }
+}
 const knowledge = JSON.parse(await readDist("/agent/knowledge.json"));
 await test("pages are prerendered with real content and per-page heads", async () => {
   for (const page of knowledge.pages) {
     const html = await readDist(page.path === "/" ? "/index.html" : `${page.path}/index.html`);
     const root = html.split('<div id="root">')[1].split("</body>")[0];
     // Only measures visible text length; stray angle brackets are dropped rather than sanitized.
-    const text = root.replace(/<script\b[\s\S]*?<\/script\s*>/gi, " ").replace(/<[^>]*>/g, " ").replace(/[<>]/g, " ").replace(/\s+/g, " ");
+    const text = withoutScripts(root).replace(/<[^>]*>/g, " ").replace(/[<>]/g, " ").replace(/\s+/g, " ");
     assert.ok(text.length > 1500, `${page.path}: only ${text.length} chars of text`);
     assert.ok(html.includes(`<title>${page.title.replace(/&/g, "&amp;")}</title>`), `${page.path}: title`);
     assert.ok(html.includes(`<link rel="canonical" href="${page.url}"`), `${page.path}: canonical`);
