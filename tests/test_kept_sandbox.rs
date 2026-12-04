@@ -1,0 +1,249 @@
+use std::{collections::BTreeMap, sync::Arc};
+
+use airgap::{
+    config::Config,
+    gmi::{
+        agentbox::{AgentBox, Files, KEPT_LIFETIME_SECS},
+        http_client,
+    },
+};
+use serde_json::{json, Value};
+use wiremock::{
+    matchers::{method, path},
+    Mock, MockServer, Request, ResponseTemplate,
+};
+
+const IMAGE: &str = "docker.io/library/rust:1-bookworm";
+
+fn agentbox(server: &MockServer) -> AgentBox {
+    let mut config = Config::from_values(BTreeMap::new()).unwrap();
+    // Loopback HTTP is injected only by test code, never accepted by env discovery.
+    config.agentbox_base_url = server.uri();
+    config.agentbox_key = Some("test-compute-key".into());
+    AgentBox::new(http_client().unwrap(), Arc::new(config))
+}
+
+/// A provider whose executions finish immediately; commands containing `fail-run` get HTTP 500.
+async fn provider(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path("/deployments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug":"test-agent","template_build_status":"ready"})),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/test-agent/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id":"test-box"})))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(|request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            if body["command"].as_str().unwrap().contains("fail-run") {
+                ResponseTemplate::new(500)
+            } else {
+                ResponseTemplate::new(200).set_body_json(
+                    json!({"execution_id":"run","status":"completed","exit_code":0,"stdout":"done"}),
+                )
+            }
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+}
+
+async fn count(server: &MockServer, verb: &str, url: &str) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == verb && r.url.path() == url)
+        .count()
+}
+
+async fn last_command(server: &MockServer) -> String {
+    let requests = server.received_requests().await.unwrap();
+    let request = requests
+        .iter()
+        .rev()
+        .find(|r| r.method.as_str() == "POST" && r.url.path() == "/tasks/test-box/executions")
+        .unwrap();
+    let body: Value = request.body_json().unwrap();
+    body["command"].as_str().unwrap().to_owned()
+}
+
+fn files(path: &str) -> Files {
+    Files::from([(path.to_owned(), "content\n".to_owned())])
+}
+
+#[tokio::test]
+async fn kept_sandbox_survives_runs_is_owner_scoped_and_closes() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let agentbox = agentbox(&server);
+
+    let (execution, kept) = agentbox
+        .start_kept(
+            "echo one".into(),
+            files("a.txt"),
+            Some(IMAGE.into()),
+            60,
+            120,
+        )
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 0);
+    assert!(kept.sandbox_id.starts_with("sbx_") && kept.sandbox_id.len() > 20);
+    assert_eq!((kept.image.as_str(), kept.keep_alive_secs), (IMAGE, 120));
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 0);
+    let launch = server.received_requests().await.unwrap();
+    let launch: Value = launch
+        .iter()
+        .find(|r| r.url.path() == "/deployments/test-agent/tasks")
+        .unwrap()
+        .body_json()
+        .unwrap();
+    assert_eq!(launch["timeout_seconds"], KEPT_LIFETIME_SECS);
+
+    let id = kept.sandbox_id.clone();
+    let (_, kept) = agentbox
+        .reuse_kept(&id, "echo two".into(), Files::new(), None, 60, Some(300))
+        .await
+        .unwrap();
+    assert_eq!(kept.keep_alive_secs, 300);
+    assert_eq!(count(&server, "POST", "/tasks/test-box/files").await, 1);
+    let command = last_command(&server).await;
+    assert!(command.starts_with("cd /workspace") && command.contains("'echo two'"));
+    agentbox
+        .reuse_kept(
+            &id,
+            "echo three".into(),
+            files("b.txt"),
+            Some(IMAGE.into()),
+            60,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(count(&server, "POST", "/tasks/test-box/files").await, 2);
+    assert_eq!(
+        count(&server, "POST", "/deployments/test-agent/tasks").await,
+        1
+    );
+
+    let image_change = agentbox
+        .reuse_kept(
+            &id,
+            "ls".into(),
+            Files::new(),
+            Some("python:3.12".into()),
+            60,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(image_change.to_string().contains("keeps the image"));
+    let stranger = agentbox.clone().with_owner("other-tenant");
+    for error in [
+        stranger
+            .reuse_kept(&id, "ls".into(), Files::new(), None, 60, None)
+            .await
+            .unwrap_err(),
+        stranger.close_kept(&id).await.unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("unknown or expired"));
+    }
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 0);
+
+    agentbox.close_kept(&id).await.unwrap();
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
+    assert!(agentbox
+        .reuse_kept(&id, "ls".into(), Files::new(), None, 60, None)
+        .await
+        .is_err());
+    assert!(agentbox.close_kept(&id).await.is_err());
+}
+
+#[tokio::test]
+async fn kept_sandboxes_are_capped_per_owner_and_deleted_on_shutdown() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let agentbox = agentbox(&server);
+    let start = |agentbox: AgentBox| async move {
+        agentbox
+            .start_kept("true".into(), Files::new(), Some(IMAGE.into()), 60, 600)
+            .await
+    };
+    start(agentbox.clone()).await.unwrap();
+    start(agentbox.clone()).await.unwrap();
+    let error = start(agentbox.clone()).await.unwrap_err();
+    assert!(error.to_string().contains("already open"), "{error}");
+    start(agentbox.clone().with_owner("second-owner"))
+        .await
+        .unwrap();
+    for bad in [30, 1801] {
+        assert!(agentbox
+            .start_kept("true".into(), Files::new(), None, 60, bad)
+            .await
+            .is_err());
+    }
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 0);
+    agentbox.shutdown().await;
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 3);
+}
+
+#[tokio::test]
+async fn failed_start_deletes_the_vm_and_failed_reuse_keeps_it_open() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let agentbox = agentbox(&server);
+    let error = agentbox
+        .start_kept("fail-run".into(), Files::new(), Some(IMAGE.into()), 60, 120)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("HTTP 500"), "{error}");
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
+
+    let (_, kept) = agentbox
+        .start_kept("true".into(), Files::new(), Some(IMAGE.into()), 60, 120)
+        .await
+        .unwrap();
+    let error = agentbox
+        .reuse_kept(
+            &kept.sandbox_id,
+            "fail-run".into(),
+            Files::new(),
+            None,
+            60,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("still open"), "{error}");
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
+    agentbox.close_kept(&kept.sandbox_id).await.unwrap();
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 2);
+}

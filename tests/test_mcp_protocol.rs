@@ -96,7 +96,7 @@ async fn test_cli_stdio_passthrough() {
         let mut client = Client::with_args(args).await;
         client.initialize().await;
         let response = client.request(2, "tools/list", json!({})).await;
-        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 9);
         client.close().await;
     }
 }
@@ -107,9 +107,10 @@ async fn initialize_discover_and_call_over_real_stdio() {
     client.initialize().await;
     let response = client.request(2, "tools/list", json!({})).await;
     let tools = response["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 8);
+    assert_eq!(tools.len(), 9);
     for name in [
         "airgap_sandbox_run",
+        "airgap_sandbox_close",
         "airgap_verify_patch",
         "airgap_verify_pr",
         "airgap_scan_injection",
@@ -195,6 +196,6 @@ async fn invalid_tools_and_inputs_return_protocol_errors_without_crashing() {
         assert!(response.get("error").is_some() || response["result"]["isError"] == true);
     }
     let response = client.request(5, "tools/list", json!({})).await;
-    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 9);
     client.close().await;
 }

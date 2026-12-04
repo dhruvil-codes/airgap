@@ -134,6 +134,41 @@ fn hook_denies_host_installs_and_passes_other_commands() {
     assert!(!bad.status.success() && bad.stdout.is_empty());
 }
 
+#[test]
+fn exec_prints_help_and_rejects_bad_input_before_any_network_call() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let help = command(cwd.path(), home.path())
+        .args(["exec", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("airgap exec [--file PATH]"));
+    fs::write(cwd.path().join("app.js"), "console.log(1)\n").unwrap();
+    for (args, message) in [
+        (&["exec", "npm", "test"][..], "unknown exec argument"),
+        (&["exec", "--file", "app.js"], "missing command"),
+        (
+            &["exec", "--file", "../outside.txt", "--", "ls"],
+            "inside the current directory",
+        ),
+        (&["exec", "--file", "missing.js", "--", "ls"], "cannot read"),
+        (
+            &["exec", "--file", "app.js", "--", "node", "app.js"],
+            "GMI_AGENTBOX_API_KEY",
+        ),
+    ] {
+        let output = command(cwd.path(), home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
+}
+
 fn command_with_stdin(cwd: &std::path::Path, home: &std::path::Path) -> Command {
     let mut command = command(cwd, home);
     command.stdin(Stdio::piped()).stdout(Stdio::piped());

@@ -62,7 +62,8 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 
 | Tool | Inputs | Behavior |
 | --- | --- | --- |
-| `airgap_sandbox_run` | `command`; optional `files`, `image`, `timeout_secs` | Reuses a ready template for the image and instance type (creating it on first use), launches a sandbox, uploads an in-memory tar.gz, executes remotely, polls, redacts output, then deletes the sandbox. The template is kept for later runs. Returns exit code, stdout, stderr, duration and passed status. |
+| `airgap_sandbox_run` | `command`; optional `files`, `image`, `timeout_secs`, `keep_alive_secs`, `sandbox_id` | Reuses a ready template for the image and instance type (creating it on first use), launches a sandbox, uploads an in-memory tar.gz, executes remotely, polls, redacts output, then deletes the sandbox. The template is kept for later runs. Returns exit code, stdout, stderr, duration and passed status. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). |
+| `airgap_sandbox_close` | `sandbox_id` | Deletes a sandbox kept open by `airgap_sandbox_run`. Returns `closed: true`. |
 | `airgap_verify_patch` | `diff`, `test_command`, **`files`**; optional `image`, `timeout_secs` | Applies a diff to the supplied base snapshot using `git apply --check` and `git apply`, then runs tests. Returns execution evidence and an unsigned SHA-256 receipt. |
 | `airgap_scan_injection` | `text_content`; optional `source_label` | MaaS classification into clean, suspicious, or malicious, plus local pattern heuristics reported in `heuristic_findings`. Invalid, truncated or refused output is an error, never a clean verdict, and any heuristic hit upgrades clean to suspicious. Without `GMI_MAAS_API_KEY` only the heuristics run: `model_scanned` is false and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | `raw_text` | Local regex and entropy scrubbing with a merged-match count. |
@@ -91,6 +92,14 @@ Patch verification requires a clean base snapshot because a diff alone cannot re
 
 Repository audit uses six phases: recon, control inventory, candidate identification, skeptical verification, consolidation, and reporting. It never runs generated exploits, generates attack scripts, or probes external targets. The compatibility field `confirmed_vulnerabilities` contains model source-review judgments whose exact file/line quotes matched the snapshot. It does **not** establish runtime exploitability. Unmatched quotes become rejected hypotheses. This is a defensive workflow inspired by staged reviews; it is not a certified implementation of a Cloudflare methodology. Reports are returned through MCP; the server does not write a local REPORT.md.
 
+## Terminal: `airgap exec`
+
+```sh
+airgap exec --file package.json --file src/index.js -- "npm ci && npm test"
+```
+
+Runs one command with `sh -c` from `/workspace` in a fresh microVM and deletes it afterwards. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C deletes the VM before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
+
 ## Configuration
 
 The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. `GMI_AGENTBOX_BASE_URL` and `GMI_MAAS_BASE_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials. Start from a trusted directory because environment files still control credentials and models.
@@ -114,6 +123,22 @@ At most four sandbox jobs and four inference requests run concurrently. Saturate
 
 ## Cleanup and evidence
 
+### Kept sandboxes
+
+`airgap_sandbox_run` with `keep_alive_secs` (60 to 1800) keeps the microVM open after the command and returns `sandbox_id`, `image`, `keep_alive_secs` and `lifetime_remaining_secs`. Pass `sandbox_id` on later calls to run in the same VM: files, installed packages and build output carry over, and any `files` you pass are extracted over `/workspace` first. `image` cannot change, and passing `keep_alive_secs` again replaces the idle timeout. `airgap_sandbox_close` deletes the VM, even while a command is running in it.
+
+A kept VM is deleted when any of these happens:
+
+- it has been idle for `keep_alive_secs` (checked every 15 seconds);
+- an hour has passed since it started (the provider task is created with a 3600-second lifetime, so this holds even if airgap is killed);
+- `airgap_sandbox_close` is called;
+- the airgap server shuts down.
+
+Each owner can keep two VMs at a time. The owner is the local process for stdio, or the authenticated tenant under `airgap serve`; another tenant's `sandbox_id` is reported as unknown. A kept VM holds one of the owner's four sandbox slots, runs one command at a time, and rejects a command whose timeout would outlast its remaining lifetime. Kept sandboxes live only as long as the airgap process; IDs do not survive a restart.
+
+If a command in a kept VM fails to run (a provider error or a deadline), the VM stays open and the error says so. If starting a kept VM fails, it is deleted like a single-use run. Kept VMs are not single-use: anything an earlier command left behind, including processes and modified files, is visible to later commands.
+
+### Single-use sandboxes
 Cleanup is awaited on success, failure, timeout and graceful shutdown. A cancelled MCP caller cannot drop its cloud cleanup task. Cleanup deletes only the sandbox task and retries transient failures and conflicts. Templates are named `airgap-{image}-{instance_type}` (non-alphanumeric image characters become `-`) and are never deleted, so a later run finds a ready template through `GET /deployments` and skips the build. A terminal execution without an exit code reports 124 for `timed_out`, 130 for `cancelled`, and -1 otherwise, and is never marked passed. If a run succeeded but cleanup did not, the result is still returned with a `cleanup_warning`; if the run failed too, the error notes the cleanup failure. Graceful shutdown cancels active jobs and waits up to 35 seconds for cleanup. Forced termination, a lost create response or a provider outage can leave a resource behind. Sandbox expiry bounds sandbox lifetime. Templates persist by design; delete `airgap-*` templates in the console to reclaim them.
 
 Receipts hash the serialized input and output with SHA-256, plus metadata and optional provider-reported token usage. To verify the outer hash, deserialize as `Receipt`, set `sha256` to an empty string, and hash the struct's JSON serialization in declared field order. `Receipt::verify` implements this. These are unsigned integrity records, not provider-signed attestations or proof of execution. Sandbox execution has no model token usage, so its receipt usage is null. Patch input hashing includes the full request and base snapshot.

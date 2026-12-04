@@ -1,7 +1,10 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io::Cursor,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex as StdMutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -10,7 +13,10 @@ use flate2::{write::GzEncoder, Compression};
 use reqwest::{multipart, Client, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::{oneshot, Mutex, Semaphore};
+use tokio::{
+    sync::{oneshot, Mutex, OwnedSemaphorePermit, Semaphore},
+    task::JoinSet,
+};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
@@ -21,6 +27,127 @@ use crate::{
 
 pub type Files = BTreeMap<String, String>;
 pub const MAX_FILES_BYTES: usize = 8 * 1024 * 1024;
+/// Idle timeout bounds for a sandbox kept open between commands.
+pub const MIN_KEEP_ALIVE_SECS: u64 = 60;
+pub const MAX_KEEP_ALIVE_SECS: u64 = 1800;
+/// Provider-side task lifetime of a kept sandbox, so it is deleted even if airgap dies.
+pub const KEPT_LIFETIME_SECS: u64 = 3600;
+pub const MAX_KEPT_PER_OWNER: usize = 2;
+const REAP_INTERVAL: Duration = Duration::from_secs(15);
+const OWNER_LOCAL: &str = "local";
+
+// /tmp is a 1 GiB tmpfs; package managers need the 20 GiB root disk.
+const WORKSPACE_SETUP: &str = "mkdir -p /workspace /root/tmp && export TMPDIR=/root/tmp && tar -xzf /tmp/airgap-input.tar.gz -C /workspace && (corepack enable 2>/dev/null || true)";
+
+fn workspace_command(command: &str) -> String {
+    format!(
+        "cd /workspace && export TMPDIR=/root/tmp && export PNPM_HOME=/root/.local/share/pnpm && export PATH=\"$PNPM_HOME:$PATH\" && exec sh -c {}",
+        shell_quote(command)
+    )
+}
+
+fn validate_command(command: &str) -> Result<()> {
+    ensure!(
+        !command.trim().is_empty() && command.len() <= 64 * 1024 && !command.contains('\0'),
+        "command must contain 1..65536 bytes without NUL"
+    );
+    Ok(())
+}
+
+fn validate_image(image: &str) -> Result<()> {
+    ensure!(
+        !image.trim().is_empty() && image.len() <= 512 && !image.chars().any(char::is_control),
+        "invalid image reference"
+    );
+    Ok(())
+}
+
+fn validate_keep_alive(seconds: u64) -> Result<()> {
+    ensure!(
+        (MIN_KEEP_ALIVE_SECS..=MAX_KEEP_ALIVE_SECS).contains(&seconds),
+        "keep_alive_secs must be between {MIN_KEEP_ALIVE_SECS} and {MAX_KEEP_ALIVE_SECS}"
+    );
+    Ok(())
+}
+
+/// A sandbox kept open by `start_kept`, as reported to the caller.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeptSandbox {
+    pub sandbox_id: String,
+    pub image: String,
+    pub keep_alive_secs: u64,
+    pub lifetime_remaining_secs: u64,
+}
+
+struct Kept {
+    owner: Arc<str>,
+    task_id: String,
+    image: String,
+    // The credentials that created the task; later calls and cleanup use the same ones.
+    config: Arc<Config>,
+    created: Instant,
+    keep_alive: Duration,
+    last_used: Instant,
+    busy: Arc<Mutex<()>>,
+    // A kept sandbox occupies one of its owner's sandbox slots until it is deleted.
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Kept {
+    fn info(&self, id: &str) -> KeptSandbox {
+        KeptSandbox {
+            sandbox_id: id.into(),
+            image: self.image.clone(),
+            keep_alive_secs: self.keep_alive.as_secs(),
+            lifetime_remaining_secs: KEPT_LIFETIME_SECS
+                .saturating_sub(self.created.elapsed().as_secs()),
+        }
+    }
+
+    fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.created) >= Duration::from_secs(KEPT_LIFETIME_SECS)
+            || (now.saturating_duration_since(self.last_used) >= self.keep_alive
+                && self.busy.try_lock().is_ok())
+    }
+}
+
+#[derive(Default)]
+struct KeptState {
+    sandboxes: HashMap<String, Kept>,
+    // Kept sandboxes still provisioning, counted against the per-owner cap.
+    starting: HashMap<Arc<str>, usize>,
+}
+
+#[derive(Default)]
+struct KeptRegistry {
+    state: StdMutex<KeptState>,
+    reaper_started: AtomicBool,
+}
+
+impl KeptRegistry {
+    fn lock(&self) -> std::sync::MutexGuard<'_, KeptState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+struct Reservation {
+    registry: Arc<KeptRegistry>,
+    owner: Arc<str>,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let mut state = self.registry.lock();
+        if let Some(count) = state.starting.get_mut(&self.owner) {
+            *count -= 1;
+            if *count == 0 {
+                state.starting.remove(&self.owner);
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct AgentBox {
@@ -30,6 +157,8 @@ pub struct AgentBox {
     shutdown: CancellationToken,
     slots: Arc<Semaphore>,
     template_lock: Arc<Mutex<()>>,
+    owner: Arc<str>,
+    kept: Arc<KeptRegistry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,6 +183,21 @@ impl AgentBox {
             shutdown: CancellationToken::new(),
             slots: Arc::new(Semaphore::new(4)),
             template_lock: Arc::new(Mutex::new(())),
+            owner: OWNER_LOCAL.into(),
+            kept: Arc::default(),
+        }
+    }
+
+    /// Scopes kept sandboxes to `owner`: other owners cannot see, run in or close them.
+    pub fn with_owner(mut self, owner: &str) -> Self {
+        self.owner = owner.into();
+        self
+    }
+
+    fn with_config(&self, config: Arc<Config>) -> Self {
+        Self {
+            config,
+            ..self.clone()
         }
     }
 
@@ -73,6 +217,8 @@ impl AgentBox {
             shutdown: self.shutdown.clone(),
             slots,
             template_lock,
+            owner: self.owner.clone(),
+            kept: self.kept.clone(),
         }
     }
 
@@ -127,10 +273,7 @@ impl AgentBox {
         timeout_seconds: u64,
     ) -> Result<ExecutionResult> {
         validate_timeout(timeout_seconds)?;
-        ensure!(
-            !command.trim().is_empty() && command.len() <= 64 * 1024 && !command.contains('\0'),
-            "command must contain 1..65536 bytes without NUL"
-        );
+        validate_command(&command)?;
         validate_files(&files)?;
         ensure!(
             self.config.agentbox_key.is_some(),
@@ -143,10 +286,7 @@ impl AgentBox {
             .try_acquire_owned()
             .context("four sandbox jobs already running; retry later")?;
         let image = image.unwrap_or_else(|| detect_image(&files).into());
-        ensure!(
-            !image.trim().is_empty() && image.len() <= 512 && !image.chars().any(char::is_control),
-            "invalid image reference"
-        );
+        validate_image(&image)?;
         let archive = pack_files(&files)?;
         let this = self.clone();
         let (sender, receiver) = oneshot::channel();
@@ -157,8 +297,16 @@ impl AgentBox {
         self.jobs.spawn(async move {
             let _permit = permit;
             let result = this
-                .run_job(command, archive, image, timeout_seconds, worker_cancel)
-                .await;
+                .run_job(
+                    command,
+                    archive,
+                    image,
+                    timeout_seconds,
+                    false,
+                    worker_cancel,
+                )
+                .await
+                .map(|(execution, _)| execution);
             let _ = sender.send(result);
         });
         let result = receiver.await.context("sandbox worker stopped")?;
@@ -166,6 +314,295 @@ impl AgentBox {
         result
     }
 
+    /// Like `run`, but keeps the microVM open afterwards for `keep_alive_secs` idle seconds
+    /// (bounded by `KEPT_LIFETIME_SECS`) and returns its `sandbox_id` for `reuse_kept`.
+    pub async fn start_kept(
+        &self,
+        command: String,
+        files: Files,
+        image: Option<String>,
+        timeout_seconds: u64,
+        keep_alive_secs: u64,
+    ) -> Result<(ExecutionResult, KeptSandbox)> {
+        validate_timeout(timeout_seconds)?;
+        validate_keep_alive(keep_alive_secs)?;
+        validate_command(&command)?;
+        validate_files(&files)?;
+        ensure!(
+            self.config.agentbox_key.is_some(),
+            "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY"
+        );
+        ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        let reservation = {
+            let mut state = self.kept.lock();
+            let open = state
+                .sandboxes
+                .values()
+                .filter(|kept| kept.owner == self.owner)
+                .count()
+                + state.starting.get(&self.owner).copied().unwrap_or(0);
+            ensure!(
+                open < MAX_KEPT_PER_OWNER,
+                "{MAX_KEPT_PER_OWNER} kept sandboxes are already open; close one with airgap_sandbox_close"
+            );
+            *state.starting.entry(self.owner.clone()).or_default() += 1;
+            Reservation {
+                registry: self.kept.clone(),
+                owner: self.owner.clone(),
+            }
+        };
+        let permit = self
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .context("four sandbox jobs already running; retry later")?;
+        let image = image.unwrap_or_else(|| detect_image(&files).into());
+        validate_image(&image)?;
+        let archive = pack_files(&files)?;
+        self.ensure_reaper();
+        let this = self.clone();
+        let (sender, receiver) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        let worker_cancel = cancel.clone();
+        let guard = cancel.drop_guard();
+        self.jobs.spawn(async move {
+            let _reservation = reservation;
+            let result = async {
+                let (execution, task_id) = this
+                    .run_job(
+                        command,
+                        archive,
+                        image.clone(),
+                        timeout_seconds,
+                        true,
+                        worker_cancel,
+                    )
+                    .await?;
+                let task_id = task_id.context("sandbox was not kept")?;
+                // The reaper may already have deleted every kept sandbox for shutdown.
+                if this.shutdown.is_cancelled() {
+                    let _ =
+                        tokio::time::timeout(Duration::from_secs(30), this.cleanup(Some(&task_id)))
+                            .await;
+                    bail!("server shutting down; sandbox deleted");
+                }
+                Ok((
+                    execution,
+                    this.register(task_id, image, keep_alive_secs, permit),
+                ))
+            }
+            .await;
+            let _ = sender.send(result);
+        });
+        let result = receiver.await.context("sandbox worker stopped")?;
+        guard.disarm();
+        result
+    }
+
+    /// Runs `command` in a sandbox kept open by `start_kept`, extracting `files` over
+    /// /workspace first. `keep_alive_secs` replaces the idle timeout when given.
+    pub async fn reuse_kept(
+        &self,
+        sandbox_id: &str,
+        command: String,
+        files: Files,
+        image: Option<String>,
+        timeout_seconds: u64,
+        keep_alive_secs: Option<u64>,
+    ) -> Result<(ExecutionResult, KeptSandbox)> {
+        validate_timeout(timeout_seconds)?;
+        if let Some(seconds) = keep_alive_secs {
+            validate_keep_alive(seconds)?;
+        }
+        validate_command(&command)?;
+        validate_files(&files)?;
+        ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        let (task_id, config, busy, created) = {
+            let mut state = self.kept.lock();
+            let kept = state
+                .sandboxes
+                .get_mut(sandbox_id)
+                .filter(|kept| kept.owner == self.owner)
+                .context(
+                    "unknown or expired sandbox_id; start a new sandbox with keep_alive_secs",
+                )?;
+            if let Some(image) = &image {
+                ensure!(
+                    *image == kept.image,
+                    "a kept sandbox keeps the image it started with ({})",
+                    kept.image
+                );
+            }
+            if let Some(seconds) = keep_alive_secs {
+                kept.keep_alive = Duration::from_secs(seconds);
+            }
+            // Touch before releasing the lock so the reaper cannot treat it as idle.
+            kept.last_used = Instant::now();
+            (
+                kept.task_id.clone(),
+                kept.config.clone(),
+                kept.busy.clone(),
+                kept.created,
+            )
+        };
+        let busy = busy.try_lock_owned().map_err(|_| {
+            anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
+        })?;
+        let remaining = KEPT_LIFETIME_SECS.saturating_sub(created.elapsed().as_secs());
+        ensure!(
+            timeout_seconds + 60 <= remaining,
+            "sandbox {sandbox_id} reaches its {KEPT_LIFETIME_SECS}s lifetime in {remaining}s, too soon for a {timeout_seconds}s command; close it and start a new one"
+        );
+        let archive = if files.is_empty() {
+            None
+        } else {
+            Some(pack_files(&files)?)
+        };
+        let this = self.with_config(config);
+        let id = sandbox_id.to_owned();
+        let (sender, receiver) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        let worker_cancel = cancel.clone();
+        let guard = cancel.drop_guard();
+        self.jobs.spawn(async move {
+            let _busy = busy;
+            let start = Instant::now();
+            let job = async {
+                if let Some(archive) = archive {
+                    this.upload(&task_id, archive).await?;
+                    let setup = this.execute(&task_id, WORKSPACE_SETUP.into(), 30).await?;
+                    ensure!(setup.exit_code == 0, "remote workspace extraction failed");
+                }
+                this.execute(&task_id, workspace_command(&command), timeout_seconds)
+                    .await
+            };
+            let result = tokio::select! {
+                _ = this.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
+                _ = worker_cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
+                result = tokio::time::timeout(Duration::from_secs(timeout_seconds + 120), job) => result.context("sandbox execution deadline exceeded").and_then(|r| r),
+            };
+            let info = {
+                let mut state = this.kept.lock();
+                state.sandboxes.get_mut(&id).map(|kept| {
+                    kept.last_used = Instant::now();
+                    kept.info(&id)
+                })
+            };
+            let result = match (result, info) {
+                (Ok(mut execution), Some(info)) => {
+                    execution.duration_ms = start.elapsed().as_millis() as u64;
+                    Ok((execution, info))
+                }
+                (Ok(_), None) => Err(anyhow::anyhow!("sandbox {id} was closed while the command ran")),
+                (Err(error), Some(_)) => Err(anyhow::anyhow!(
+                    "{error}; sandbox {id} is still open, so run again or close it with airgap_sandbox_close"
+                )),
+                (Err(error), None) => Err(error),
+            };
+            let _ = sender.send(result);
+        });
+        let result = receiver.await.context("sandbox worker stopped")?;
+        guard.disarm();
+        result
+    }
+
+    /// Deletes a sandbox kept open by `start_kept`, even while a command is running in it.
+    pub async fn close_kept(&self, sandbox_id: &str) -> Result<()> {
+        let kept = {
+            let mut state = self.kept.lock();
+            ensure!(
+                state
+                    .sandboxes
+                    .get(sandbox_id)
+                    .is_some_and(|kept| kept.owner == self.owner),
+                "unknown or expired sandbox_id"
+            );
+            state
+                .sandboxes
+                .remove(sandbox_id)
+                .context("unknown or expired sandbox_id")?
+        };
+        let this = self.with_config(kept.config.clone());
+        match tokio::time::timeout(Duration::from_secs(30), this.cleanup(Some(&kept.task_id))).await
+        {
+            Ok(Ok(())) => Ok(()),
+            _ => bail!(
+                "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)"
+            ),
+        }
+    }
+
+    fn register(
+        &self,
+        task_id: String,
+        image: String,
+        keep_alive_secs: u64,
+        permit: OwnedSemaphorePermit,
+    ) -> KeptSandbox {
+        let id = format!("sbx_{}", uuid::Uuid::new_v4().simple());
+        let now = Instant::now();
+        let kept = Kept {
+            owner: self.owner.clone(),
+            task_id,
+            image,
+            config: self.config.clone(),
+            created: now,
+            keep_alive: Duration::from_secs(keep_alive_secs),
+            last_used: now,
+            busy: Arc::new(Mutex::new(())),
+            _permit: permit,
+        };
+        let info = kept.info(&id);
+        self.kept.lock().sandboxes.insert(id, kept);
+        info
+    }
+
+    fn ensure_reaper(&self) {
+        if self.kept.reaper_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let this = self.clone();
+        self.jobs.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = this.shutdown.cancelled() => {
+                        this.reap(true).await;
+                        return;
+                    }
+                    _ = tokio::time::sleep(REAP_INTERVAL) => this.reap(false).await,
+                }
+            }
+        });
+    }
+
+    /// Deletes idle or over-age kept sandboxes, or all of them when `all` is set.
+    async fn reap(&self, all: bool) {
+        let now = Instant::now();
+        let doomed: Vec<Kept> = {
+            let mut state = self.kept.lock();
+            let ids: Vec<String> = state
+                .sandboxes
+                .iter()
+                .filter(|(_, kept)| all || kept.expired(now))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter()
+                .filter_map(|id| state.sandboxes.remove(id))
+                .collect()
+        };
+        let mut deletions = JoinSet::new();
+        for kept in doomed {
+            let this = self.with_config(kept.config.clone());
+            deletions.spawn(async move {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(30),
+                    this.cleanup(Some(&kept.task_id)),
+                )
+                .await;
+            });
+        }
+        while deletions.join_next().await.is_some() {}
+    }
     /// Runs a self-contained POSIX shell script inside a disposable sandbox without
     /// packing or extracting a file archive. Uses a single execution call (`sh /tmp/airgap-run.sh`)
     /// to save an API round-trip and avoid provider command-filter rejections on complex inline shells.
@@ -185,10 +622,7 @@ impl AgentBox {
             "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY"
         );
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
-        ensure!(
-            !image.trim().is_empty() && image.len() <= 512 && !image.chars().any(char::is_control),
-            "invalid image reference"
-        );
+        validate_image(&image)?;
         let permit = self
             .slots
             .clone()
@@ -226,44 +660,44 @@ impl AgentBox {
         archive: Vec<u8>,
         image: String,
         seconds: u64,
+        keep: bool,
         cancel: CancellationToken,
-    ) -> Result<ExecutionResult> {
+    ) -> Result<(ExecutionResult, Option<String>)> {
         let mut sandbox = None;
         let start = Instant::now();
+        let task_seconds = if keep {
+            KEPT_LIFETIME_SECS
+        } else {
+            seconds + 180
+        };
         // Provisioning gets its own budget: building a new image can take minutes.
         let job = async {
             let agent_slug = self.template(&image).await?;
-            let id = self.launch_task(&agent_slug, seconds).await?;
+            let id = self.launch_task(&agent_slug, task_seconds).await?;
             sandbox = Some(id.clone());
             self.wait_running(&id).await?;
             self.upload(&id, archive).await?;
-            let setup = self
-                .execute(
-                    &id,
-                    // /tmp is a 1 GiB tmpfs; package managers need the 20 GiB root disk.
-                    "mkdir -p /workspace /root/tmp && export TMPDIR=/root/tmp && tar -xzf /tmp/airgap-input.tar.gz -C /workspace && (corepack enable 2>/dev/null || true)".into(),
-                    30,
-                )
-                .await?;
+            let setup = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
             ensure!(setup.exit_code == 0, "remote workspace extraction failed");
-            self.execute(
-                &id,
-                format!(
-                    "cd /workspace && export TMPDIR=/root/tmp && export PNPM_HOME=/root/.local/share/pnpm && export PATH=\"$PNPM_HOME:$PATH\" && exec sh -c {}",
-                    shell_quote(&command)
-                ),
-                seconds,
-            )
-            .await
+            self.execute(&id, workspace_command(&command), seconds)
+                .await
         };
         let result = tokio::select! {
             _ = self.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
             _ = cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
-        self.finalize_job(result, sandbox.as_deref(), start).await
+        match (keep, result, sandbox) {
+            (true, Ok(mut execution), Some(id)) => {
+                execution.duration_ms = start.elapsed().as_millis() as u64;
+                Ok((execution, Some(id)))
+            }
+            (_, result, sandbox) => self
+                .finalize_job(result, sandbox.as_deref(), start)
+                .await
+                .map(|execution| (execution, None)),
+        }
     }
-
     async fn run_script_job(
         &self,
         script: String,
@@ -275,7 +709,7 @@ impl AgentBox {
         let start = Instant::now();
         let job = async {
             let agent_slug = self.template(&image).await?;
-            let id = self.launch_task(&agent_slug, seconds).await?;
+            let id = self.launch_task(&agent_slug, seconds + 180).await?;
             sandbox = Some(id.clone());
             self.wait_running(&id).await?;
             self.upload_bytes(
@@ -297,14 +731,14 @@ impl AgentBox {
         self.finalize_job(result, sandbox.as_deref(), start).await
     }
 
-    async fn launch_task(&self, agent_slug: &str, seconds: u64) -> Result<String> {
+    async fn launch_task(&self, agent_slug: &str, task_seconds: u64) -> Result<String> {
         let launched = self
             .request(
                 Method::POST,
                 &format!("/deployments/{agent_slug}/tasks"),
                 Some(json!({
                     "idc_name": self.config.idc, "instance_type": self.config.instance_type,
-                    "timeout_seconds": seconds + 180, "env": [], "ports": [],
+                    "timeout_seconds": task_seconds, "env": [], "ports": [],
                     "metadata": {"application": "airgap"}
                 })),
             )

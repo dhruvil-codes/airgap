@@ -136,7 +136,8 @@ impl Airgap {
         RequestScope {
             agentbox: self
                 .agentbox
-                .scoped(config.clone(), handles.agentbox_slots, template_lock),
+                .scoped(config.clone(), handles.agentbox_slots, template_lock)
+                .with_owner(&tenant.tenant_id),
             maas: self.maas.scoped(config, handles.maas_slots),
             github_token,
             runtime: handles.runtime,
@@ -147,7 +148,7 @@ impl Airgap {
 #[tool_router]
 impl Airgap {
     #[tool(
-        description = "Run a shell command (install, build, test suite or script) against an explicit file snapshot in a fresh remote GMI AgentBox microVM instead of on the user's machine. Use for ad-hoc runs of code that is not a GitHub PR; for a PR use airgap_verify_pr, and for a local diff use airgap_verify_patch. Uploads only the files you pass (nothing is read from disk), picks a Node.js, Python or Rust image unless `image` is set, and deletes the VM afterwards. The VM has outbound internet. Returns exit code, redacted stdout/stderr and duration; a non-zero exit is reported, not raised. Requires GMI_AGENTBOX_API_KEY. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test untrusted code in a sandbox.",
+        description = "Run a shell command (install, build, test suite or script) against an explicit file snapshot in a fresh remote GMI AgentBox microVM instead of on the user's machine. Use for ad-hoc runs of code that is not a GitHub PR; for a PR use airgap_verify_pr, and for a local diff use airgap_verify_patch. Uploads only the files you pass (nothing is read from disk), picks a Node.js, Python or Rust image unless `image` is set, and deletes the VM afterwards. Set keep_alive_secs to keep the VM open and get a sandbox_id; pass that sandbox_id on later calls to run more commands in the same VM (installed packages and files carry over), and call airgap_sandbox_close when done. The VM has outbound internet. Returns exit code, redacted stdout/stderr and duration; a non-zero exit is reported, not raised. Requires GMI_AGENTBOX_API_KEY. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test untrusted code in a sandbox.",
         annotations(
             title = "Run in sandbox microVM",
             read_only_hint = false,
@@ -164,21 +165,11 @@ impl Airgap {
         let started = Instant::now();
         let scope = self.scope(&extensions);
         let settings = scope.settings();
-        let files = request.files.unwrap_or_default();
-        let environment = request
-            .image
-            .clone()
-            .unwrap_or_else(|| detect_image(&files).into());
+        let environment = request.image.clone().unwrap_or_else(|| {
+            detect_image(request.files.as_ref().unwrap_or(&Default::default())).into()
+        });
         summarized(
-            scope
-                .agentbox
-                .run(
-                    request.command,
-                    files,
-                    request.image,
-                    request.timeout_secs.unwrap_or(settings.timeout_seconds),
-                )
-                .await,
+            sandbox::run(&scope.agentbox, request, settings.timeout_seconds).await,
             Summary::Sandbox {
                 environment,
                 instance_type: self.instance_type.clone(),
@@ -187,6 +178,24 @@ impl Airgap {
         )
     }
 
+    #[tool(
+        description = "Delete a microVM that airgap_sandbox_run kept open with keep_alive_secs, including anything still running in it. Kept VMs are also deleted after their idle timeout, one hour after they started, or when the airgap server exits, but closing them promptly stops GMI billing. Returns closed=true and the sandbox_id. Requires GMI_AGENTBOX_API_KEY. TRIGGER AUTOMATICALLY when you have finished with a kept sandbox.",
+        annotations(
+            title = "Close a kept sandbox",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn airgap_sandbox_close(
+        &self,
+        extensions: Extensions,
+        Parameters(request): Parameters<sandbox::CloseRequest>,
+    ) -> CallToolResult {
+        let scope = self.scope(&extensions);
+        result(sandbox::close(&scope.agentbox, request).await)
+    }
     #[tool(
         description = "Apply a unified git diff to a clean base file snapshot inside a fresh remote microVM and run the test command there. Use for a local, uncommitted patch; for a GitHub PR use airgap_verify_pr instead. Returns verified=true only when the patch applies, the command exits 0, logs are not truncated and a Rust or pytest summary is recognized, plus pass/fail counts, redacted output and a SHA-256 evidence receipt. Nothing runs or changes on the user's machine. Requires GMI_AGENTBOX_API_KEY. TRIGGER AUTOMATICALLY when the user asks to verify or test a local patch or diff.",
         annotations(
@@ -472,6 +481,7 @@ fn sandbox_summary(
     value: &serde_json::Value,
     elapsed_ms: u64,
 ) -> String {
+    let environment = value["image"].as_str().unwrap_or(environment);
     let exit_code = value["exit_code"].as_i64().unwrap_or(-1);
     let duration_ms = value["duration_ms"].as_u64().unwrap_or(elapsed_ms);
     let stdout = text_field(value, "stdout");
@@ -488,6 +498,16 @@ fn sandbox_summary(
         ("DURATION", &format!("{duration_ms}ms")),
     );
     card.fields(("COMPUTE", instance_type), ("SANDBOX", HOST_GUARDED));
+    let kept = value["sandbox_id"].as_str();
+    if let Some(id) = kept {
+        card.fields(
+            ("KEPT", id),
+            (
+                "IDLE CLOSE",
+                &format!("{}s", value["keep_alive_secs"].as_u64().unwrap_or(0)),
+            ),
+        );
+    }
     card.divider();
     if passed {
         card.text("OUTPUT");
@@ -510,6 +530,9 @@ fn sandbox_summary(
     }
     card.cleanup_warning(value);
     card.divider();
+    if kept.is_some() {
+        card.text("♻️  Kept open: files and installed packages carry over between commands. Close it with airgap_sandbox_close when done.");
+    }
     card.text("🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local modifications.");
     card.finish()
 }

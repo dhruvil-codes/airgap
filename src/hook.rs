@@ -64,7 +64,7 @@ pub fn respond(
     let command = event.get("tool_input")?.get("command")?.as_str()?;
     let label = blocked(command)?;
     let reason = format!(
-        "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Run it in a disposable microVM with the airgap_sandbox_run MCP tool instead, or airgap_verify_pr for a GitHub pull request. If the user explicitly wants this command on the host, ask them to restart Claude Code with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check."
+        "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Run it in a disposable microVM with the airgap_sandbox_run MCP tool instead, airgap_verify_pr for a GitHub pull request, or `airgap exec --file <path> -- '<command>'` from the terminal. If the user explicitly wants this command on the host, ask them to restart Claude Code with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check."
     );
     Some(
         json!({
@@ -80,6 +80,9 @@ pub fn respond(
 
 /// The `program subcommand` label of the first segment that installs, builds or tests.
 pub fn blocked(command: &str) -> Option<String> {
+    if let Some(local) = after_airgap_exec(command) {
+        return blocked(local);
+    }
     command
         .split(['\n', ';', '|', '&', '`', '(', ')', '{', '}'])
         .find_map(|segment| {
@@ -258,6 +261,25 @@ fn code_script(script: &str) -> bool {
     })
 }
 
+/// For `airgap exec [options] -- <command>`, the part of `command` that still runs on this
+/// machine: everything after a quoted remote command, or after the first shell separator.
+fn after_airgap_exec(command: &str) -> Option<&str> {
+    let command = command.trim_start();
+    let mut words = command.split_whitespace();
+    if program(words.next()?) != "airgap" || words.next() != Some("exec") {
+        return None;
+    }
+    let remote = command[command.find(" -- ")? + 4..].trim_start();
+    match remote.chars().next() {
+        Some(quote @ ('"' | '\'')) => Some(&remote[remote[1..].find(quote)? + 2..]),
+        _ => Some(
+            remote
+                .find(['\n', ';', '|', '&', '`', '(', ')', '{', '}'])
+                .map_or("", |at| &remote[at..]),
+        ),
+    }
+}
+
 fn program(word: &str) -> String {
     let base = word
         .rsplit(['/', '\\'])
@@ -322,6 +344,12 @@ mod tests {
             ("C:\\tools\\npm.cmd install", "npm install"),
             ("echo start\nnpm ci", "npm ci"),
             ("$(npm bin)/jest", "jest"),
+            ("airgap exec -- 'npm test'; npm install", "npm install"),
+            ("airgap exec -- npm ci && npm test", "npm test"),
+            (
+                "airgap exec --file a -- \"cargo test\" | cargo build",
+                "cargo build",
+            ),
         ] {
             assert_eq!(blocked(command).as_deref(), Some(label), "{command}");
         }
@@ -350,6 +378,10 @@ mod tests {
             "node server.js",
             "npx prettier --check .",
             "rg 'cargo test' src",
+            "airgap exec -- npm test",
+            "airgap exec --file package.json -- 'npm ci && npm test'",
+            "airgap.exe exec --timeout 300 -- \"cargo build && cargo test\"",
+            "airgap exec --help",
             "",
         ] {
             assert_eq!(blocked(command), None, "{command}");

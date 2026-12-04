@@ -6,7 +6,7 @@ use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    gmi::agentbox::{AgentBox, ExecutionResult, Files},
+    gmi::agentbox::{AgentBox, ExecutionResult, Files, KeptSandbox},
     receipt::Receipt,
 };
 
@@ -24,6 +24,80 @@ pub struct SandboxRequest {
     /// Execution timeout in seconds (1..=1800). Defaults to the configured timeout (120 unless changed
     /// with airgap_configure).
     pub timeout_secs: Option<u64>,
+    /// Keep the microVM open after the command and return a `sandbox_id` for later calls, so files,
+    /// installed packages and build output carry over. It is deleted after this many idle seconds
+    /// (60..=1800), one hour after it started, or by airgap_sandbox_close. Omit for a single-use VM.
+    pub keep_alive_secs: Option<u64>,
+    /// `sandbox_id` returned by an earlier call that set keep_alive_secs: run in that same microVM
+    /// instead of a fresh one. `files` are extracted over /workspace first; `image` cannot change.
+    pub sandbox_id: Option<String>,
+}
+
+/// Result of `airgap_sandbox_run`; the kept-sandbox fields appear only when the VM stays open.
+#[derive(Serialize)]
+pub struct RunResult {
+    #[serde(flatten)]
+    pub execution: ExecutionResult,
+    #[serde(flatten)]
+    pub sandbox: Option<KeptSandbox>,
+}
+
+pub async fn run(
+    agentbox: &AgentBox,
+    request: SandboxRequest,
+    default_timeout: u64,
+) -> Result<RunResult> {
+    let files = request.files.unwrap_or_default();
+    let timeout = request.timeout_secs.unwrap_or(default_timeout);
+    let (execution, sandbox) = match (request.sandbox_id, request.keep_alive_secs) {
+        (Some(id), keep_alive) => {
+            let (execution, kept) = agentbox
+                .reuse_kept(
+                    &id,
+                    request.command,
+                    files,
+                    request.image,
+                    timeout,
+                    keep_alive,
+                )
+                .await?;
+            (execution, Some(kept))
+        }
+        (None, Some(keep_alive)) => {
+            let (execution, kept) = agentbox
+                .start_kept(request.command, files, request.image, timeout, keep_alive)
+                .await?;
+            (execution, Some(kept))
+        }
+        (None, None) => (
+            agentbox
+                .run(request.command, files, request.image, timeout)
+                .await?,
+            None,
+        ),
+    };
+    Ok(RunResult { execution, sandbox })
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CloseRequest {
+    /// `sandbox_id` returned by airgap_sandbox_run with keep_alive_secs.
+    pub sandbox_id: String,
+}
+
+#[derive(Serialize)]
+pub struct CloseResult {
+    pub closed: bool,
+    pub sandbox_id: String,
+}
+
+pub async fn close(agentbox: &AgentBox, request: CloseRequest) -> Result<CloseResult> {
+    agentbox.close_kept(&request.sandbox_id).await?;
+    Ok(CloseResult {
+        closed: true,
+        sandbox_id: request.sandbox_id,
+    })
 }
 
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
