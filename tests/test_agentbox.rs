@@ -628,6 +628,52 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
 }
 
 #[tokio::test]
+async fn provider_403_on_patch_execution_is_explained_not_hidden() {
+    let server = MockServer::start().await;
+    lifecycle(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(|request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            if value["command"].as_str().unwrap().starts_with("mkdir -p") {
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"execution_id":"setup","status":"running"}))
+            } else {
+                ResponseTemplate::new(403)
+            }
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box/executions/setup"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"status":"completed","exit_code":0})),
+        )
+        .mount(&server)
+        .await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let error = verify(
+        &agent,
+        VerifyRequest {
+            diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
+            test_command: "cargo test".into(),
+            files: Files::from([("x".into(), "old\n".into())]),
+            image: None,
+            timeout_secs: Some(10),
+        },
+        10,
+    )
+    .await
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(error.contains("HTTP 403"), "{error}");
+    assert!(error.contains("known provider limitation"), "{error}");
+    assert!(error.contains("the diff was not tested"), "{error}");
+    agent.shutdown().await;
+}
+
+#[tokio::test]
 async fn truncated_logs_and_failed_status_cannot_verify_a_patch() {
     for (status, truncated) in [("succeeded", true), ("failed", false)] {
         let server = MockServer::start().await;

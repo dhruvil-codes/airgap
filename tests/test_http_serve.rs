@@ -542,7 +542,8 @@ async fn multi_tenant_runtime_config_byok_and_slot_isolation() {
     );
     assert_eq!(cfg_b["result"]["structuredContent"]["timeout_seconds"], 120);
 
-    // 2. Strict BYOK enforcement: calling without X-GMI-MaaS-Key / X-GMI-API-Key fails even though server has keys.
+    // 2. Strict BYOK enforcement: without X-GMI-MaaS-Key / X-GMI-API-Key the server's own keys are
+    //    never used; only the local heuristics run.
     let missing_byok = srv
         .rpc(
             &sid_b,
@@ -556,11 +557,14 @@ async fn multi_tenant_runtime_config_byok_and_slot_isolation() {
             }),
         )
         .await;
-    assert_eq!(missing_byok["result"]["isError"], true);
+    assert_ne!(missing_byok["result"]["isError"], true);
+    let local = &missing_byok["result"]["structuredContent"];
+    assert_eq!(local["model_scanned"], false);
+    assert_eq!(local["threat_level"], "unknown");
     assert!(missing_byok["result"]["content"][0]["text"]
         .as_str()
         .unwrap()
-        .contains("GMI_MAAS_API_KEY"));
+        .contains("GMI_MAAS_API_KEY is not set"));
 
     // 3. Per-tenant slot isolation: Tenant A occupies its 1 slot with a 600ms request.
     //    - A second concurrent request for Tenant A must fail immediately (slot saturated).

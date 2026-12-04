@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use anyhow::{ensure, Result};
+use anyhow::{anyhow, ensure, Result};
 use regex::Regex;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,14 @@ pub async fn verify(
             request.image,
             request.timeout_secs.unwrap_or(default_timeout),
         )
-        .await?;
+        .await
+        .map_err(|error| {
+            if error.to_string().ends_with("/executions: provider returned HTTP 403") {
+                anyhow!("{error}. GMI AgentBox rejects patch-verification executions on some accounts. This is a known provider limitation (see docs/validation.md), not a result for the patch; the diff was not tested.")
+            } else {
+                error
+            }
+        })?;
     let (passed, failed) = test_counts(&format!("{}\n{}", execution.stdout, execution.stderr));
     let verified = execution.passed
         && !execution.stdout_truncated

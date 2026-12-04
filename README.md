@@ -158,7 +158,7 @@ Reload your editor and prompt normally. The server instructions and routing rule
 | --- | --- |
 | "use airgap to verify PR #2313" | `airgap_verify_pr`: injection scan and manifest audit, then a SHA-pinned checkout, build and tests in one microVM |
 | "use airgap and run tests" | `airgap_audit_supply` on the manifest, then `airgap_sandbox_run` |
-| "use airgap to verify this PR diff" | `airgap_verify_patch` (falls back to `airgap_sandbox_run` on a provider error) |
+| "use airgap to verify this local diff" | `airgap_verify_patch` (see [known limitations](#known-limitations)) |
 | "use airgap to audit dependencies" | `airgap_audit_supply` |
 | "triage issue #42" | `airgap_scan_injection` on the issue text before acting on it |
 
@@ -256,8 +256,8 @@ Sandbox and verification cards have the same frame. Their duration includes remo
 | --- | --- | --- |
 | `airgap_verify_pr` | AgentBox + MaaS | Verifies a GitHub pull request in one call: scans the PR text for prompt injection and audits changed manifests in parallel, then checks out the exact audited head SHA inside a microVM, builds if needed and runs the tests (only the changed tests when it can pick them safely). Blocks before provisioning if the audit finds high-risk install scripts. |
 | `airgap_sandbox_run` | AgentBox | Runs a command against an explicit file snapshot. Picks a Rust, Node.js or Python image from the files, or uses `image`. Returns exit code, redacted stdout/stderr and duration. |
-| `airgap_verify_patch` | AgentBox | Applies a unified diff to a clean base snapshot and runs the test command. Verified only with exit 0, untruncated logs and a recognized Rust or pytest summary. If the provider returns an error (currently HTTP 403 on the tested account), agents are told to apply the diff and run tests with `airgap_sandbox_run`. |
-| `airgap_scan_injection` | MaaS | Classifies issue, PR, log or feedback text as clean, suspicious or malicious. Text is redacted locally first; malformed model output never yields a clean verdict. |
+| `airgap_verify_patch` | AgentBox | Applies a unified diff to a clean base snapshot and runs the test command. Verified only with exit 0, untruncated logs and a recognized Rust or pytest summary. On the tested account GMI currently rejects this execution with HTTP 403; the error says so and the diff is reported as untested. |
+| `airgap_scan_injection` | MaaS + Local | Classifies issue, PR, log or feedback text as clean, suspicious or malicious. Local pattern heuristics always run; text is redacted before it goes to the model. A heuristic hit or malformed model output never yields a clean verdict. Without `GMI_MAAS_API_KEY` only the heuristics run and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | Local | Scrubs private keys, known token formats, credential assignments and high-entropy strings. Sends nothing to the cloud. |
 | `airgap_audit_supply` | Local | Flags install-time scripts and alternate dependency sources in `package.json`, `requirements.txt` or `Cargo.toml`. Heuristics only; no advisory database. |
 | `airgap_configure` | Local | Changes the default model and timeout (1–1800 s) for later calls. |
@@ -304,7 +304,7 @@ Tests run offline against local HTTP mocks and a real stdio child process; they 
 
 ## Known limitations
 
-airgap is in early development. Offline tests and release builds pass on Linux, macOS and Windows. Live sandbox runs and inference work on the tested account, but live `airgap_verify_patch` runs currently get HTTP 403 from GMI, so agents fall back to `airgap_sandbox_run`. The first run for each image builds a template, which can take minutes. See the [validation record](docs/validation.md) for what has been tested.
+airgap is in early development. Offline tests and release builds pass on Linux, macOS and Windows. Live sandbox runs and inference work on the tested account, but live `airgap_verify_patch` runs currently get HTTP 403 from GMI, so a local diff cannot be verified there yet. GitHub PRs are not affected; use `airgap_verify_pr`. The first run for each image builds a template, which can take minutes. See the [validation record](docs/validation.md) for what has been tested.
 
 ## Star history
 

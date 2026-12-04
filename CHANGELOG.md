@@ -4,6 +4,14 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+### Added
+
+- `airgap_scan_injection` runs local pattern heuristics on every scan: instruction overrides, forged system or assistant markers, bidirectional and zero-width characters, base64 payloads paired with run or decode instructions, requests for credential files, requests to hide actions from the user, and instructions inside HTML comments. Results gain `heuristic_findings` and `model_scanned`. A heuristic hit is never reported as clean. Without `GMI_MAAS_API_KEY` the tool no longer errors: it returns the local result with `model_scanned: false` and a `suspicious` or `unknown` verdict, never `clean`. Findings describe the pattern and never quote the matched text.
+
+### Fixed
+
+- `airgap_verify_patch` explains a GMI HTTP 403 on the execution request as a known provider limitation and states that the diff was not tested. The README no longer describes a `airgap_sandbox_run` fallback that did not exist.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

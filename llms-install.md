@@ -7,7 +7,7 @@ This guide is for AI coding agents (such as Cline, Claude Code, Cursor, VS Code,
 - **Node.js 18+** (recommended; `npx -y airgap-mcp` automatically downloads, SHA-256 verifies, and caches the prebuilt Rust binary for macOS, Linux, or Windows).
 - **GMI Cloud API keys** (optional for local scanners; required for remote microVM sandboxes and prompt-injection classification):
   - `GMI_AGENTBOX_API_KEY` — compute-scoped key for GMI AgentBox v2 microVMs (`airgap_sandbox_run`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_audit_repo`).
-  - `GMI_MAAS_API_KEY` — inference key for GMI MaaS (`airgap_scan_injection`, `airgap_audit_repo`).
+  - `GMI_MAAS_API_KEY` — inference key for GMI MaaS (`airgap_scan_injection` model verdicts, `airgap_audit_repo`). Without it, `airgap_scan_injection` runs local heuristics only.
   - `GMI_API_KEY` — optional single-key fallback if your key has both scopes.
 
 Local tools (`airgap_redact_secrets`, `airgap_audit_supply`, `airgap_configure`) work immediately with no API keys.

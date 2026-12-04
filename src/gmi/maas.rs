@@ -38,6 +38,10 @@ impl Maas {
         }
     }
 
+    pub fn has_key(&self) -> bool {
+        self.config.maas_key.is_some()
+    }
+
     pub async fn json<T: DeserializeOwned>(
         &self,
         model: &str,
