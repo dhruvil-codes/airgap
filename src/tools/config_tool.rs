@@ -13,6 +13,7 @@ pub struct ConfigureRequest {
     /// GMI model identifier used by airgap_scan_injection and airgap_audit_repo. Omit to keep the current one.
     pub model: Option<String>,
     /// Default execution timeout in seconds for later sandbox calls (1..=1800). Omit to keep the current one.
+    #[schemars(range(min = 1, max = 1800))]
     pub timeout_seconds: Option<u64>,
 }
 

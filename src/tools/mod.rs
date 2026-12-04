@@ -355,7 +355,7 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Defensive six-phase static security review of the source files you pass, using a remote microVM for file analysis and the configured GMI model for review. Returns a summary, findings (title, severity, path, line, the exact quoted source line, explanation, remediation) and rejected hypotheses; each finding's quoted line is checked against the submitted file. Does not execute or exploit the code, so runtime exploitability is not tested. Requires GMI_AGENTBOX_API_KEY and GMI_MAAS_API_KEY. TRIGGER AUTOMATICALLY when the user asks for a security audit or vulnerability review of code.",
+        description = "Defensive six-phase static security review of the source files you pass, using a remote microVM for file analysis and the configured GMI model for review. Returns a summary, findings (title, severity, path, line, the exact quoted source line, explanation, remediation) and rejected hypotheses; each finding's quoted line is checked against the submitted file. Does not execute or exploit the code, so runtime exploitability is not tested; to run code or tests use airgap_sandbox_run, and to check only a dependency manifest use airgap_audit_supply. Requires GMI_AGENTBOX_API_KEY and GMI_MAAS_API_KEY. TRIGGER AUTOMATICALLY when the user asks for a security audit or vulnerability review of code.",
         annotations(
             title = "Security review of source files",
             read_only_hint = true,

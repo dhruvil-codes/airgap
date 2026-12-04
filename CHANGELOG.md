@@ -12,6 +12,10 @@ Changes are recorded here before each release.
 - `airgap_audit_supply` flags possible typosquats: dependency names one substitution, insertion, deletion or adjacent swap away from an embedded list of popular npm, PyPI and crates.io packages. Names under five characters are skipped, Python and Cargo names are compared after registry normalization, and Cargo `package =` renames are checked under the real crate name. npm `peerDependencies` are now inspected too. A flag raises the risk to high, so `airgap_verify_pr` blocks it unless `fail_on_supply_risk` is false.
 - `airgap_scan_injection` runs local pattern heuristics on every scan: instruction overrides, forged system or assistant markers, bidirectional and zero-width characters, base64 payloads paired with run or decode instructions, requests for credential files, requests to hide actions from the user, and instructions inside HTML comments. Results gain `heuristic_findings` and `model_scanned`. A heuristic hit is never reported as clean. Without `GMI_MAAS_API_KEY` the tool no longer errors: it returns the local result with `model_scanned: false` and a `suspicious` or `unknown` verdict, never `clean`. Findings describe the pattern and never quote the matched text.
 
+### Changed
+
+- Tool input schemas declare the accepted integer ranges (timeouts 1 to 1800, `keep_alive_secs` 60 to 1800, `pr_number` at least 1) and `manifest_type` as an inline enum, so clients can validate arguments before calling.
+
 ### Fixed
 
 - `airgap_verify_patch` explains a GMI HTTP 403 on the execution request as a known provider limitation and states that the diff was not tested. The README no longer describes a `airgap_sandbox_run` fallback that did not exist.

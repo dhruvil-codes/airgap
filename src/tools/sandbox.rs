@@ -23,10 +23,13 @@ pub struct SandboxRequest {
     pub image: Option<String>,
     /// Execution timeout in seconds (1..=1800). Defaults to the configured timeout (120 unless changed
     /// with airgap_configure).
+    #[schemars(range(min = 1, max = 1800))]
     pub timeout_secs: Option<u64>,
     /// Keep the microVM open after the command and return a `sandbox_id` for later calls, so files,
     /// installed packages and build output carry over. It is deleted after this many idle seconds
     /// (60..=1800), one hour after it started, or by airgap_sandbox_close. Omit for a single-use VM.
+    /// Passed together with `sandbox_id`, it replaces that sandbox's idle timeout.
+    #[schemars(range(min = 60, max = 1800))]
     pub keep_alive_secs: Option<u64>,
     /// `sandbox_id` returned by an earlier call that set keep_alive_secs: run in that same microVM
     /// instead of a fresh one. `files` are extracted over /workspace first; `image` cannot change.
@@ -114,6 +117,7 @@ pub struct VerifyRequest {
     /// Node.js, Python or Rust from the uploaded files.
     pub image: Option<String>,
     /// Execution timeout in seconds (1..=1800). Defaults to the configured timeout.
+    #[schemars(range(min = 1, max = 1800))]
     pub timeout_secs: Option<u64>,
 }
 

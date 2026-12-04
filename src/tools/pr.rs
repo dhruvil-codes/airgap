@@ -36,11 +36,13 @@ fn default_true() -> bool {
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PrVerifyRequest {
-    /// Full GitHub pull request URL, e.g. "<https://github.com/Nano-Collective/nanocoder/pull/2313>".
+    /// Full GitHub pull request URL, e.g. "https://github.com/owner/repo/pull/123". Use this, or `repo`
+    /// plus `pr_number`.
     pub pr_url: Option<String>,
     /// GitHub repository in "owner/repo" format (required with `pr_number` if `pr_url` is omitted).
     pub repo: Option<String>,
     /// Pull request number (required with `repo` if `pr_url` is omitted).
+    #[schemars(range(min = 1))]
     pub pr_number: Option<u64>,
     /// Optional command to run inside the checked-out PR workspace (e.g. a targeted vitest or node -e check).
     /// When omitted, Airgap auto-detects and runs the repository's native test suite.
@@ -53,7 +55,9 @@ pub struct PrVerifyRequest {
     pub build_first: Option<bool>,
     /// Optional container image override. Auto-detected from PR files/language when omitted.
     pub image: Option<String>,
-    /// Execution timeout in seconds (1..=1800). Defaults to max(runtime_timeout, 300).
+    /// Execution timeout in seconds (1..=1800). Defaults to the configured timeout or 300, whichever
+    /// is larger.
+    #[schemars(range(min = 1, max = 1800))]
     pub timeout_secs: Option<u64>,
     /// Block sandbox execution if supply-chain audit flags high-risk manifest changes (default: true).
     #[serde(default = "default_true")]
