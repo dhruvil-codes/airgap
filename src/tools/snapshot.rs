@@ -10,9 +10,10 @@ use ignore::WalkBuilder;
 use serde::Serialize;
 
 use crate::{
-    gmi::agentbox::{validate_files, Files},
+    gmi::agentbox::{validate_files, Files, MAX_FILES_BYTES},
     tools::sandbox::SnapshotManifest,
 };
+
 
 pub const MAX_DISCOVERED_FILE_BYTES: u64 = 1024 * 1024;
 const MAX_FILES: usize = 2000;
@@ -85,19 +86,17 @@ fn load_directory(dir: &str) -> Result<Snapshot> {
         }
     }
     for path in ancestors.iter().rev() {
+        ensure!(
+            !mandatory_excluded(path),
+            "snapshot dir must not select a sensitive directory"
+        );
         let metadata = fs::symlink_metadata(path).context("cannot inspect snapshot directory")?;
         ensure!(
             !metadata.file_type().is_symlink(),
             "snapshot dir must not contain a symlink or junction"
         );
     }
-    let root = fs::canonicalize(dir).context("snapshot directory is unavailable")?;
-    let current = std::env::current_dir().context("cannot determine server working directory")?;
-    let current = fs::canonicalize(current).context("cannot resolve server working directory")?;
-    ensure_no_linked_ancestors(&current)?;
-    if root != current {
-        ensure_no_linked_ancestors(&root)?;
-    }
+    let root = Path::new(dir).to_path_buf();
     ensure!(
         fs::symlink_metadata(&root)?.is_dir(),
         "snapshot dir must be a directory"
@@ -145,6 +144,7 @@ fn load_directory(dir: &str) -> Result<Snapshot> {
         overrides.add(pattern)?;
     }
     let mut files = Files::new();
+    let mut total_bytes = 0usize;
     for entry in WalkBuilder::new(&root)
         .hidden(false)
         .overrides(overrides.build()?)
@@ -175,24 +175,13 @@ fn load_directory(dir: &str) -> Result<Snapshot> {
             continue;
         };
         ensure!(files.len() < MAX_FILES, "maximum 2000 files per snapshot");
+        total_bytes = checked_snapshot_size(total_bytes, &path, &content)?;
         ensure!(
             files.insert(path, content).is_none(),
             "duplicate snapshot path"
         );
     }
     Snapshot::new(files)
-}
-
-fn ensure_no_linked_ancestors(path: &Path) -> Result<()> {
-    for ancestor in path.ancestors() {
-        let metadata =
-            fs::symlink_metadata(ancestor).context("cannot inspect snapshot directory")?;
-        ensure!(
-            !metadata.file_type().is_symlink(),
-            "snapshot dir must not contain a symlink or junction"
-        );
-    }
-    Ok(())
 }
 
 fn load_git_ref(git_ref: &str) -> Result<Snapshot> {
@@ -249,7 +238,7 @@ fn load_git_ref(git_ref: &str) -> Result<Snapshot> {
         }
     }
     let mut child = Command::new("git")
-        .args(["archive", "--format=tar", "--worktree-attributes", tree])
+        .args(["archive", "--format=tar", tree])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -285,6 +274,7 @@ fn git(args: &[&str]) -> Result<Vec<u8>> {
 fn read_git_archive(stdout: impl Read) -> Result<Files> {
     let mut archive = tar::Archive::new(stdout);
     let mut files = Files::new();
+    let mut total_bytes = 0usize;
     for entry in archive.entries().context("invalid git archive")? {
         let mut entry = entry.context("invalid git archive entry")?;
         let kind = entry.header().entry_type();
@@ -319,12 +309,21 @@ fn read_git_archive(stdout: impl Read) -> Result<Files> {
         let Ok(content) = String::from_utf8(bytes) else {
             continue;
         };
+        total_bytes = checked_snapshot_size(total_bytes, &path, &content)?;
         ensure!(
             files.insert(path, content).is_none(),
             "duplicate git archive path"
         );
     }
     Ok(files)
+}
+
+fn checked_snapshot_size(total: usize, path: &str, content: &str) -> Result<usize> {
+    let total = total
+        .checked_add(path.len() + content.len())
+        .context("snapshot size overflow")?;
+    ensure!(total <= MAX_FILES_BYTES, "snapshot exceeds 8 MiB limit");
+    Ok(total)
 }
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>> {

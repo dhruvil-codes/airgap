@@ -211,6 +211,7 @@ pub async fn verify(
     let manifest = snapshot.manifest();
     let file_count = snapshot.file_count;
     let mut files = snapshot.files;
+
     files.insert(".airgap/patch.diff".into(), request.diff);
     let command = format!("git init -q && git apply --check .airgap/patch.diff && git apply .airgap/patch.diff && exec sh -c {}", crate::gmi::agentbox::shell_quote(&request.test_command));
     let execution = agentbox

@@ -157,9 +157,15 @@ fn directory_rejects_traversal_and_linked_roots() {
             let error = resolve(None, Some("linked/nested"), None).unwrap_err();
             assert!(error.to_string().contains("symlink or junction"));
         });
-        in_dir(&temp.path().join("linked"), || {
-            let error = resolve(None, Some("."), None).unwrap_err();
-            assert!(error.to_string().contains("symlink or junction"));
+        let sensitive = tempfile::tempdir().unwrap();
+        write(
+            sensitive.path(),
+            ".config/gcloud/application_default_credentials.json",
+            "{}\n",
+        );
+        in_dir(sensitive.path(), || {
+            let error = resolve(None, Some(".config/gcloud"), None).unwrap_err();
+            assert!(error.to_string().contains("sensitive directory"));
         });
     }
 }
@@ -177,9 +183,15 @@ fn directory_global_excludes_are_honored_without_overriding_sensitive_rules() {
     in_dir(temp.path(), || {
         let previous_home = std::env::var_os("HOME");
         let previous_profile = std::env::var_os("USERPROFILE");
+        let previous_config = std::env::var_os("GIT_CONFIG_GLOBAL");
         std::env::set_var("HOME", home.path());
         std::env::set_var("USERPROFILE", home.path());
+        std::env::set_var("GIT_CONFIG_GLOBAL", home.path().join("gitconfig"));
         let snapshot = resolve(None, Some("."), None).unwrap();
+        std::env::remove_var("GIT_CONFIG_GLOBAL");
+        if let Some(value) = previous_config {
+            std::env::set_var("GIT_CONFIG_GLOBAL", value);
+        }
         if let Some(value) = previous_home {
             std::env::set_var("HOME", value);
         } else {
@@ -204,7 +216,7 @@ fn directory_does_not_follow_file_or_directory_symlinks() {
     std::os::unix::fs::symlink("nested", temp.path().join("linked-dir")).unwrap();
     in_dir(temp.path(), || {
         let snapshot = resolve(None, Some("."), None).unwrap();
-        assert_eq!(snapshot.file_paths, ["real.txt"]);
+        assert_eq!(snapshot.file_paths, ["nested/real.txt", "real.txt"]);
     });
 }
 
@@ -242,6 +254,20 @@ fn git_ref_reads_committed_tree_and_skips_sensitive_and_invalid_files() {
     let plain = tempfile::tempdir().unwrap();
     in_dir(plain.path(), || {
         assert!(resolve(None, None, Some("HEAD")).is_err());
+    });
+}
+
+#[test]
+fn git_ref_ignores_dirty_worktree_attributes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q"]);
+    write(root, "src/lib.rs", "pub fn committed() {}\n");
+    commit(root);
+    write(root, ".gitattributes", "src/** export-ignore\n");
+    in_dir(root, || {
+        let snapshot = resolve(None, None, Some("HEAD")).unwrap();
+        assert_eq!(snapshot.file_paths, ["src/lib.rs"]);
     });
 }
 

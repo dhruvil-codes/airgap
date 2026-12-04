@@ -2,7 +2,7 @@
 
 ## Intended boundary
 
-airgap separates caller-submitted command execution from the machine hosting the MCP server. Commands and snapshots go to GMI AgentBox. The server has no API that executes a submitted command on the local host. Sandbox execution and patch verification read local source only when the caller selects `dir` or `git_ref`.
+airgap separates caller-submitted command execution from the machine hosting the MCP server. Commands and snapshots go to GMI AgentBox. The server has no API that executes a submitted command on the local host. Sandbox execution and patch verification read local source only when a local stdio caller selects `dir` or `git_ref`. Remote HTTP tenants cannot use these sources; they must supply explicit files.
 
 GMI sandboxes have outbound internet. This project does not implement an offline environment, certify microVM isolation, prove a CVE mitigation, or enforce the AI client's other tool permissions.
 

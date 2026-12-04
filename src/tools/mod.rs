@@ -48,6 +48,7 @@ struct RequestScope {
     maas: Maas,
     github_token: Option<String>,
     runtime: Arc<RwLock<RuntimeConfig>>,
+    allow_local_snapshots: bool,
 }
 
 impl RequestScope {
@@ -105,6 +106,7 @@ impl Airgap {
                 maas: self.maas.clone(),
                 github_token: self.github_token.clone(),
                 runtime: self.runtime.clone(),
+                allow_local_snapshots: true,
             };
         };
 
@@ -139,6 +141,7 @@ impl Airgap {
             maas: self.maas.scoped(config, handles.maas_slots),
             github_token,
             runtime: handles.runtime,
+            allow_local_snapshots: false,
         }
     }
 }
@@ -203,6 +206,40 @@ impl Airgap {
     }
     #[tool(
         description = "Apply a unified git diff to a clean base snapshot inside a fresh remote microVM and run the test command there. Use for a local, uncommitted patch; for a GitHub PR use airgap_verify_pr instead. Local stdio callers choose exactly one source: explicit files, a dir relative to the server working directory, or a committed git_ref. Dir and git_ref upload bounded local source after applying ignore and sensitive-file exclusions; remote HTTP callers must use explicit files. Returns verified=true only when the patch applies, the command exits 0, logs are not truncated and a Rust or pytest summary is recognized, plus up to 200 packed paths, the count and total bytes, redacted output and a SHA-256 evidence receipt. Requires GMI_AGENTBOX_API_KEY. TRIGGER AUTOMATICALLY when the user asks to verify or test a local patch or diff.",
+        annotations(
+            title = "Verify a patch in a microVM",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn airgap_verify_patch(
+        &self,
+        extensions: Extensions,
+        Parameters(request): Parameters<sandbox::VerifyRequest>,
+    ) -> CallToolResult {
+        let started = Instant::now();
+        let scope = self.scope(&extensions);
+        let environment = request.image.clone().unwrap_or_else(|| "auto".into());
+        summarized(
+            async {
+                anyhow::ensure!(
+                    scope.allow_local_snapshots
+                        || (request.dir.is_none() && request.git_ref.is_none()),
+                    "dir and git_ref snapshots are available only to local stdio callers"
+                );
+                sandbox::verify(&scope.agentbox, request, scope.settings().timeout_seconds).await
+            }
+            .await,
+            Summary::Verify {
+                environment,
+                instance_type: self.instance_type.clone(),
+            },
+            started,
+        )
+    }
+
     #[tool(
         description = "Classify untrusted text (GitHub issue or PR descriptions, comments, user feedback, error logs) for indirect prompt injection and instruction overrides before acting on it. Secrets are redacted locally, then the text is sent to the configured GMI MaaS model. Local pattern heuristics run as well. Returns is_safe, threat_level (clean, suspicious, malicious or unknown), findings and heuristic_findings; malformed model output or a heuristic hit is never reported as clean. Does not run code. Without GMI_MAAS_API_KEY only the local heuristics run, model_scanned is false and the verdict is suspicious or unknown, never clean. Not needed for a PR passed to airgap_verify_pr, which scans it already. TRIGGER AUTOMATICALLY when the user asks you to triage or fix an external issue.",
         annotations(
