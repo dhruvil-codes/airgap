@@ -65,7 +65,7 @@ await test("search finds PR verification docs", async () => {
   const { results } = await (await call("/api/router?route=/api/v1/search&q=verify%20a%20github%20pull%20request")).json();
   assert.ok(results.length > 0);
   assert.ok(results.slice(0, 3).some((r) => /verify_pr|pull request|PR/i.test(r.section + r.text)), JSON.stringify(results.slice(0, 3).map((r) => r.section)));
-  for (const r of results) assert.ok(r.url.startsWith(O));
+  for (const r of results) assert.equal(new URL(r.url).origin, O);
 });
 await test("install and setup lookups", async () => {
   const win = await (await call("/api/router?route=/api/v1/install&platform=windows")).json();
@@ -224,7 +224,8 @@ await test("pages are prerendered with real content and per-page heads", async (
   for (const page of knowledge.pages) {
     const html = await readDist(page.path === "/" ? "/index.html" : `${page.path}/index.html`);
     const root = html.split('<div id="root">')[1].split("</body>")[0];
-    const text = root.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    // Only measures visible text length; stray angle brackets are dropped rather than sanitized.
+    const text = root.replace(/<script\b[\s\S]*?<\/script\s*>/gi, " ").replace(/<[^>]*>/g, " ").replace(/[<>]/g, " ").replace(/\s+/g, " ");
     assert.ok(text.length > 1500, `${page.path}: only ${text.length} chars of text`);
     assert.ok(html.includes(`<title>${page.title.replace(/&/g, "&amp;")}</title>`), `${page.path}: title`);
     assert.ok(html.includes(`<link rel="canonical" href="${page.url}"`), `${page.path}: canonical`);
@@ -239,8 +240,9 @@ await test("homepage JSON-LD has sameAs and keywords", async () => {
   const html = await readDist("/index.html");
   const ld = JSON.parse(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/.exec(html)[1]);
   const app = ld["@graph"].find((n) => n["@type"] === "SoftwareApplication");
-  assert.ok(app.sameAs.includes("https://github.com/dhruvil-codes/airgap"));
-  assert.ok(app.sameAs.includes("https://mcpservers.org/servers/dhruvil-codes/airgap"));
+  for (const url of ["https://github.com/dhruvil-codes/airgap", "https://mcpservers.org/servers/dhruvil-codes/airgap"]) {
+    assert.ok(app.sameAs.some((entry) => entry === url), url);
+  }
   assert.match(html, /<meta name="keywords"/);
   assert.match(html, /rel="ard"/);
 });
@@ -297,7 +299,7 @@ await test("llms.txt is well-formed and every link resolves", async () => {
   const llms = await readDist("/llms.txt");
   assert.match(llms, /^# airgap\n\n> /);
   assert.match(llms, /## When to use airgap/);
-  assert.match(llms, /https:\/\/mcpservers\.org\/servers\/dhruvil-codes\/airgap/);
+  assert.ok(llms.split(/[\s()`]+/).some((word) => word === "https://mcpservers.org/servers/dhruvil-codes/airgap"));
   for (const [, href] of llms.matchAll(/\]\((https:\/\/www\.useairgap\.dev[^)]*)\)/g)) {
     const p = new URL(href).pathname;
     const dynamic = /^\/(api\/v1|ask|mcp)$/.test(p);

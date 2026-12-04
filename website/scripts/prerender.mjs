@@ -38,7 +38,7 @@ const decode = (s) =>
 function parse(html) {
   const root = { tag: "#root", attrs: {}, children: [] };
   const stack = [root];
-  const re = /<!--[\s\S]*?-->|<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*(\/?)>|([^<]+)/g;
+  const re = /<!--[\s\S]*?-->|<\/([a-zA-Z0-9-]+)\s*>|<([a-zA-Z0-9-]+)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|([^<]+)/g;
   let m;
   while ((m = re.exec(html))) {
     const top = stack[stack.length - 1];
@@ -105,7 +105,7 @@ function blocks(n, pageUrl, depth = 0) {
       parts.push(items.map((li, i) => `${"  ".repeat(depth)}${t === "ol" ? `${i + 1}.` : "-"} ${blocks(li, pageUrl, depth + 1).replace(/\n\n/g, "\n").trim()}`).join("\n"));
     } else if (t === "table") {
       const rows = [];
-      const walk = (x) => { if (x.tag === "tr") rows.push(x.children.filter((td) => td.tag === "td" || td.tag === "th").map((td) => inline(td.children, pageUrl).trim().replace(/\|/g, "\\|"))); else (x.children ?? []).forEach(walk); };
+      const walk = (x) => { if (x.tag === "tr") rows.push(x.children.filter((td) => td.tag === "td" || td.tag === "th").map((td) => inline(td.children, pageUrl).trim().replace(/\\/g, "\\\\").replace(/\|/g, "\\|"))); else (x.children ?? []).forEach(walk); };
       walk(c);
       if (rows.length) parts.push([`| ${rows[0].join(" | ")} |`, `| ${rows[0].map(() => "---").join(" | ")} |`, ...rows.slice(1).map((r) => `| ${r.join(" | ")} |`)].join("\n"));
     } else if (/\sdoc-prompt\s/.test(cls(c))) parts.push(`> ${inline(c.children, pageUrl).trim()}`);

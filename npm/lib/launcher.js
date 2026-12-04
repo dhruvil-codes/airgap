@@ -34,9 +34,12 @@ function cacheRoot(env = process.env, platform = process.platform, home = os.hom
 
 // Same format the release workflow writes and scripts/install.* accept: "<sha256>  <asset name>".
 function parseChecksum(text, expectedName) {
-  const m = /^([a-f0-9]{64})[ \t]+\*?([^\r\n]+)\r?\n?$/.exec(text);
-  if (!m || m[2] !== expectedName) throw new Error("Invalid release checksum file.");
-  return m[1];
+  const line = text.endsWith("\r\n") ? text.slice(0, -2) : text.endsWith("\n") ? text.slice(0, -1) : text;
+  const sum = line.slice(0, 64);
+  const rest = line.slice(64);
+  const name = rest.replace(/^[ \t]+/, "").replace(/^\*/, "");
+  if (!/^[a-f0-9]{64}$/.test(sum) || !/^[ \t]/.test(rest) || name !== expectedName) throw new Error("Invalid release checksum file.");
+  return sum;
 }
 
 function argsFor(argv) {
