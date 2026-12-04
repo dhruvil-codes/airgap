@@ -232,11 +232,24 @@ pub fn merge_config(
         for (name, value) in [
             ("GMI_AGENTBOX_API_KEY", &config.agentbox_key),
             ("GMI_MAAS_API_KEY", &config.maas_key),
+            ("E2B_API_KEY", &config.e2b_key),
         ] {
             if let Some(value) = value {
                 discovered.insert(name.into(), value.clone().into());
             }
         }
+    }
+    if config.backend != crate::config::Backend::AgentBox {
+        discovered.insert(
+            "AIRGAP_SANDBOX_BACKEND".into(),
+            config.backend.name().into(),
+        );
+    }
+    if config.e2b_template != crate::config::DEFAULT_E2B_TEMPLATE {
+        discovered.insert(
+            "AIRGAP_E2B_TEMPLATE".into(),
+            config.e2b_template.clone().into(),
+        );
     }
     if config.model != crate::config::DEFAULT_MODEL {
         discovered.insert("GMI_MODEL".into(), config.model.clone().into());
@@ -713,8 +726,8 @@ pub fn run(args: &[String]) -> Result<()> {
         println!("  \x1b[90mairgap is already configured; no files changed.\x1b[0m");
     }
     if !options.rules_only {
-        if config.agentbox_key.is_none() || config.maas_key.is_none() {
-            eprintln!("\n  \x1b[33m[!]\x1b[0m GMI keys were not fully discovered. Set GMI_AGENTBOX_API_KEY and GMI_MAAS_API_KEY, then rerun setup. Existing editor credentials were preserved.");
+        if config.compute_ready().is_err() || config.maas_key.is_none() {
+            eprintln!("\n  \x1b[33m[!]\x1b[0m Keys were not fully discovered. Set GMI_MAAS_API_KEY and the key for your sandbox backend (GMI_AGENTBOX_API_KEY, or E2B_API_KEY with AIRGAP_SANDBOX_BACKEND=e2b), then rerun setup. Existing editor credentials were preserved.");
         } else {
             eprintln!("\n  \x1b[90mCredentials are stored in editor configs. Keep those files out of version control; Unix config files are private to your user.\x1b[0m");
         }

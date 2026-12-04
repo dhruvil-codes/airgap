@@ -4,7 +4,11 @@ use anyhow::{ensure, Result};
 use reqwest::Client;
 use serde_json::Value;
 
-use crate::{config::Config, gmi, setup};
+use crate::{
+    backend,
+    config::{Backend, Config},
+    gmi, setup,
+};
 
 #[derive(Debug)]
 pub struct Report {
@@ -25,7 +29,7 @@ pub async fn check(config: &Config, client: &Client) -> Report {
             .ok()?;
         gmi::response_json(response).await.ok()
     };
-    let compute = async {
+    let agentbox_eligible = async {
         let key = config.agentbox_key.as_deref()?;
         let response = client
             .get(format!("{}/eligibility", config.agentbox_base_url))
@@ -34,7 +38,18 @@ pub async fn check(config: &Config, client: &Client) -> Report {
             .send()
             .await
             .ok()?;
-        gmi::response_json(response).await.ok()
+        gmi::response_json(response)
+            .await
+            .ok()?
+            .get("eligible")?
+            .as_bool()
+    };
+    let compute = async {
+        match config.backend {
+            Backend::AgentBox => agentbox_eligible.await == Some(true),
+            Backend::E2b => backend::e2b::reachable(client, config).await,
+            Backend::Docker => backend::docker::reachable().await,
+        }
     };
     let (models, compute) = tokio::join!(models, compute);
     let model_available = models
@@ -52,11 +67,7 @@ pub async fn check(config: &Config, client: &Client) -> Report {
             .and_then(|data| data.get("data"))
             .and_then(Value::as_array)
             .is_some(),
-        compute_ok: compute
-            .as_ref()
-            .and_then(|value| value.get("eligible"))
-            .and_then(Value::as_bool)
-            == Some(true),
+        compute_ok: compute,
         model_available,
     }
 }
@@ -143,17 +154,41 @@ pub fn run(verbose: bool) -> Result<()> {
     let paths = setup::configured_paths(&workspace, setup::home_dir().as_deref());
     let model = config.model.rsplit('/').next().unwrap_or(&config.model);
 
+    let (key_label, compute_label, compute_detail, compute_remedy) = match config.backend {
+        Backend::AgentBox => (
+            "AgentBox key",
+            "AgentBox compute",
+            "compute eligibility confirmed",
+            "check GMI_AGENTBOX_API_KEY and that AgentBox is enabled for this account",
+        ),
+        Backend::E2b => (
+            "E2B key",
+            "E2B sandboxes",
+            "E2B API accepted the key",
+            "check E2B_API_KEY and network access to the E2B API",
+        ),
+        Backend::Docker => (
+            "Sandbox backend",
+            "Docker daemon",
+            "running; containers share this machine's kernel",
+            "start Docker and make sure `docker` is on PATH",
+        ),
+    };
+    let key_ok = config.compute_ready().is_ok();
     let mut checks = vec![
         Check {
-            ok: config.agentbox_key.is_some(),
-            label: "AgentBox key".into(),
-            detail: if config.agentbox_key.is_some() {
-                "present"
-            } else {
-                "missing"
+            ok: key_ok,
+            label: key_label.into(),
+            detail: match (config.backend, key_ok) {
+                (Backend::Docker, _) => "docker (local containers)",
+                (_, true) => "present",
+                (_, false) => "missing",
             }
             .into(),
-            remedy: "set GMI_AGENTBOX_API_KEY, then run airgap setup --yes",
+            remedy: match config.backend {
+                Backend::E2b => "set E2B_API_KEY, then run airgap setup --yes",
+                _ => "set GMI_AGENTBOX_API_KEY, then run airgap setup --yes",
+            },
         },
         Check {
             ok: config.maas_key.is_some(),
@@ -179,14 +214,14 @@ pub fn run(verbose: bool) -> Result<()> {
         },
         Check {
             ok: report.compute_ok,
-            label: "AgentBox compute".into(),
+            label: compute_label.into(),
             detail: if report.compute_ok {
-                "compute eligibility confirmed"
+                compute_detail
             } else {
                 "compute access not confirmed"
             }
             .into(),
-            remedy: "check GMI_AGENTBOX_API_KEY and that AgentBox is enabled for this account",
+            remedy: compute_remedy,
         },
         Check {
             ok: report.model_available,
@@ -227,7 +262,7 @@ pub fn run(verbose: bool) -> Result<()> {
         println!();
     } else {
         println!(
-            "  \x1b[32m✓\x1b[0m \x1b[1mGateways:\x1b[0m AgentBox compute & MaaS model access confirmed \x1b[90m({model})\x1b[0m"
+            "  \x1b[32m✓\x1b[0m \x1b[1mGateways:\x1b[0m {compute_label} & MaaS model access confirmed \x1b[90m({model})\x1b[0m"
         );
         println!(
             "  \x1b[32m✓\x1b[0m \x1b[1mClients:\x1b[0m  {} active configuration{} \x1b[90m({})\x1b[0m · Host protected\n",

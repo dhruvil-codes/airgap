@@ -9,7 +9,7 @@ use std::{
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
-pub const HELP: &str = "Usage: airgap hook claude [--only-with-key]\n\nClaude Code PreToolUse hook. Reads the hook event JSON on stdin and denies Bash or PowerShell\ncommands that install dependencies, build, or run tests on the host, telling the agent to use\nairgap_sandbox_run instead. Other commands get no decision and pass through unchanged.\n--only-with-key: pass everything through unless an AgentBox key is configured.\nSet AIRGAP_HOOK_ALLOW=1 in Claude Code's environment to disable the check for a session.\nInstall with: airgap setup --claude-hook\n";
+pub const HELP: &str = "Usage: airgap hook claude [--only-with-key]\n\nClaude Code PreToolUse hook. Reads the hook event JSON on stdin and denies Bash or PowerShell\ncommands that install dependencies, build, or run tests on the host, telling the agent to use\nairgap_sandbox_run instead. Other commands get no decision and pass through unchanged.\n--only-with-key: pass everything through unless a sandbox backend is configured\n(an AgentBox or E2B key, or AIRGAP_SANDBOX_BACKEND=docker).\nSet AIRGAP_HOOK_ALLOW=1 in Claude Code's environment to disable the check for a session.\nInstall with: airgap setup --claude-hook\n";
 
 const MAX_INPUT_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -49,11 +49,15 @@ pub fn respond(
     if var("AIRGAP_HOOK_ALLOW").is_some_and(|value| value.trim() == "1") {
         return None;
     }
+    let docker = var("AIRGAP_SANDBOX_BACKEND")
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("docker"));
     if only_with_key
+        && !docker
         && ![
             "GMI_AGENTBOX_API_KEY",
             "GMI_API_KEY",
             "CLAUDE_PLUGIN_OPTION_GMI_AGENTBOX_API_KEY",
+            "E2B_API_KEY",
         ]
         .into_iter()
         .any(set)

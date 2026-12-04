@@ -595,6 +595,10 @@ pub async fn run(
         return Ok(());
     };
     let config = Config::discover()?;
+    ensure!(
+        config.backend != crate::config::Backend::Docker,
+        "AIRGAP_SANDBOX_BACKEND=docker runs commands on this machine's kernel and is not available under airgap serve; use agentbox or e2b"
+    );
     let server = Airgap::with_tenant_isolation(config, options.max_slots_per_tenant)?;
     let bind_addr = format!("{}:{}", options.host, options.port);
     let listener = TcpListener::bind(&bind_addr)

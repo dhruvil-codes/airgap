@@ -9,11 +9,49 @@ pub const DEFAULT_IDC: &str = "us-central-iowa16";
 /// 2 vCPU / 4 GiB; the 2 GiB small SKU OOM-kills common Node and Rust test runners.
 pub const DEFAULT_INSTANCE_TYPE: &str = "gmi.sandbox.medium";
 pub const DEFAULT_NODE_IMAGE: &str = "docker.io/library/node:22-bookworm";
+pub const DEFAULT_E2B_API_URL: &str = "https://api.e2b.app";
+pub const DEFAULT_E2B_SANDBOX_URL: &str = "https://sandbox.e2b.app";
+pub const DEFAULT_E2B_TEMPLATE: &str = "base";
+
+/// Where sandbox commands run, selected with `AIRGAP_SANDBOX_BACKEND`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    /// GMI Cloud AgentBox microVMs (default).
+    AgentBox,
+    /// E2B cloud sandboxes, started from one configured template.
+    E2b,
+    /// Local Docker containers. They share the host kernel, so this is a weaker boundary.
+    Docker,
+}
+
+impl Backend {
+    pub fn parse(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "agentbox" | "gmi" => Ok(Self::AgentBox),
+            "e2b" => Ok(Self::E2b),
+            "docker" => Ok(Self::Docker),
+            _ => anyhow::bail!("AIRGAP_SANDBOX_BACKEND must be agentbox, e2b or docker"),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AgentBox => "agentbox",
+            Self::E2b => "e2b",
+            Self::Docker => "docker",
+        }
+    }
+}
 
 // Do not derive Debug: this structure holds credentials.
 #[derive(Clone)]
 pub struct Config {
+    pub backend: Backend,
     pub agentbox_key: Option<String>,
+    pub e2b_key: Option<String>,
+    pub e2b_api_url: String,
+    pub e2b_sandbox_url: String,
+    pub e2b_template: String,
     pub maas_key: Option<String>,
     pub github_token: Option<String>,
     pub agentbox_base_url: String,
@@ -56,6 +94,10 @@ impl Config {
                             | "GMI_AGENTBOX_INSTANCE_TYPE"
                             | "GMI_DEFAULT_IDC"
                             | "GMI_MODEL"
+                            | "AIRGAP_SANDBOX_BACKEND"
+                            | "E2B_API_URL"
+                            | "E2B_SANDBOX_URL"
+                            | "AIRGAP_E2B_TEMPLATE"
                     ) {
                         continue;
                     }
@@ -81,7 +123,20 @@ impl Config {
     pub fn from_values(values: BTreeMap<String, String>) -> Result<Self> {
         let get = |name: &str| values.get(name).filter(|v| !v.trim().is_empty()).cloned();
         let config = Self {
+            backend: Backend::parse(&get("AIRGAP_SANDBOX_BACKEND").unwrap_or_default())?,
             agentbox_key: get("GMI_AGENTBOX_API_KEY").or_else(|| get("GMI_API_KEY")),
+            e2b_key: get("E2B_API_KEY"),
+            e2b_api_url: get("E2B_API_URL")
+                .unwrap_or_else(|| DEFAULT_E2B_API_URL.into())
+                .trim_end_matches('/')
+                .into(),
+            e2b_sandbox_url: get("E2B_SANDBOX_URL")
+                .unwrap_or_else(|| DEFAULT_E2B_SANDBOX_URL.into())
+                .trim_end_matches('/')
+                .into(),
+            e2b_template: get("AIRGAP_E2B_TEMPLATE")
+                .map(|t| t.trim().to_owned())
+                .unwrap_or_else(|| DEFAULT_E2B_TEMPLATE.into()),
             maas_key: get("GMI_MAAS_API_KEY").or_else(|| get("GMI_API_KEY")),
             github_token: get("GITHUB_TOKEN").or_else(|| get("GH_TOKEN")),
             agentbox_base_url: get("GMI_AGENTBOX_BASE_URL")
@@ -100,7 +155,12 @@ impl Config {
             model: get("GMI_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
             timeout_seconds: 120,
         };
-        for base in [&config.agentbox_base_url, &config.maas_base_url] {
+        for base in [
+            &config.agentbox_base_url,
+            &config.maas_base_url,
+            &config.e2b_api_url,
+            &config.e2b_sandbox_url,
+        ] {
             let url = reqwest::Url::parse(base)
                 .map_err(|_| anyhow::anyhow!("invalid provider base URL"))?;
             ensure!(
@@ -143,7 +203,44 @@ impl Config {
                 && !config.node_image.chars().any(char::is_control),
             "invalid node image"
         );
+        ensure!(
+            !config.e2b_template.is_empty()
+                && config.e2b_template.len() <= 200
+                && config
+                    .e2b_template
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric()
+                        || matches!(b, b'.' | b'-' | b'_' | b'/' | b':')),
+            "invalid AIRGAP_E2B_TEMPLATE"
+        );
         Ok(config)
+    }
+
+    /// Fails with setup guidance when the selected backend has no credentials.
+    pub fn compute_ready(&self) -> Result<()> {
+        match self.backend {
+            Backend::AgentBox => ensure!(
+                self.agentbox_key.is_some(),
+                "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY"
+            ),
+            Backend::E2b => ensure!(
+                self.e2b_key.is_some(),
+                "set E2B_API_KEY for AIRGAP_SANDBOX_BACKEND=e2b"
+            ),
+            Backend::Docker => {}
+        }
+        Ok(())
+    }
+
+    /// Human description of where a command runs, for CLI progress lines.
+    pub fn describe_sandbox(&self, image: &str) -> String {
+        match self.backend {
+            Backend::AgentBox => format!("a fresh {} microVM ({image})", self.instance_type),
+            Backend::E2b => format!("a fresh E2B sandbox (template {})", self.e2b_template),
+            Backend::Docker => {
+                format!("a local Docker container ({image}); it shares this machine's kernel")
+            }
+        }
     }
 }
 

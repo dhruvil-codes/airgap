@@ -102,7 +102,7 @@ Runs one command with `sh -c` from `/workspace` in a fresh microVM and deletes i
 
 ## Configuration
 
-The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. `GMI_AGENTBOX_BASE_URL` and `GMI_MAAS_BASE_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials. Start from a trusted directory because environment files still control credentials and models.
+The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. `GMI_AGENTBOX_BASE_URL`, `GMI_MAAS_BASE_URL`, `AIRGAP_SANDBOX_BACKEND`, `E2B_API_URL`, `E2B_SANDBOX_URL` and `AIRGAP_E2B_TEMPLATE` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.
 
 | Variable | Default / meaning |
 | --- | --- |
@@ -114,12 +114,31 @@ The loader searches the current directory and four parents. In each directory it
 | `GMI_MODEL` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 | `GMI_AGENTBOX_BASE_URL` | `https://api.gmi-serving.com/v1/agents` |
 | `GMI_MAAS_BASE_URL` | `https://api.gmi-serving.com/v1` |
+| `AIRGAP_SANDBOX_BACKEND` | `agentbox` (default), `e2b` or `docker`. See [sandbox backends](#sandbox-backends) |
+| `E2B_API_KEY` | E2B API key, required with `AIRGAP_SANDBOX_BACKEND=e2b` |
+| `AIRGAP_E2B_TEMPLATE` | `base`. E2B template every sandbox starts from |
+| `E2B_API_URL` | `https://api.e2b.app` |
+| `E2B_SANDBOX_URL` | `https://sandbox.e2b.app` (envd traffic, routed by sandbox ID) |
 
 Model identifiers and regions must be available to your account. The requested default model is configurable; availability is not assumed or checked at startup. The MaaS base includes `/v1`, and the client appends `/chat/completions` once.
 
 Provider overrides require HTTPS without URL credentials, queries, or fragments. Redirects and automatic proxies are disabled. Each HTTP operation has a bounded timeout and a 3 MiB response cap. Runtime execution defaults to 120 seconds, accepts 1..1800 seconds, and allows a further 600 seconds for provisioning. A fresh template build can take minutes. A sandbox gets an explicit lifetime of the command budget plus 180 seconds, which also covers readiness and extraction. Readiness taking longer can consume that lifetime.
 
 At most four sandbox jobs and four inference requests run concurrently. Saturated requests fail with a retry message. Snapshots allow 2000 files and 8 MiB total path/content bytes. Paths must be relative, without traversal, Windows drive prefixes, control characters, or `.git` metadata. Text scanner input is capped at 2 MiB. The serialized inference envelope must also fit 2 MiB; large audit snapshots may need to be reduced to relevant files. The server never uploads files implicitly.
+
+### Sandbox backends
+
+`AIRGAP_SANDBOX_BACKEND` picks where `airgap_sandbox_run`, `airgap_verify_patch`, `airgap_verify_pr`, kept sandboxes and `airgap exec` run. The tools, limits, redaction and cleanup are the same on every backend; only the provider calls differ. `airgap doctor` checks the selected backend.
+
+| Backend | Needs | Isolation | Image |
+| --- | --- | --- | --- |
+| `agentbox` (default) | `GMI_AGENTBOX_API_KEY` | GMI Cloud microVM | Any container image; a template is built once per image |
+| `e2b` | `E2B_API_KEY` | E2B Firecracker microVM | Always `AIRGAP_E2B_TEMPLATE` (default `base`) |
+| `docker` | A running Docker daemon and `docker` on `PATH` | Local container that **shares your kernel** | Any image Docker can pull |
+
+E2B runs templates, not container images, so the `image` argument and image auto-detection do not apply there. Results then carry a `sandbox_note` naming the template that ran. Build a custom E2B template with the toolchains you need (for example Rust) and set `AIRGAP_E2B_TEMPLATE` to it. Commands run as `root` through envd. Kept sandboxes are created with E2B's 3600-second timeout, which matches the Hobby plan's maximum runtime.
+
+The `docker` backend is for trying airgap without a cloud account. Each container is started with `--rm`, no volumes or bind mounts, no host environment variables, `--cap-drop ALL` plus the few capabilities package managers need as root, `no-new-privileges`, 2 CPUs, 4 GiB of memory and 1024 processes. It keeps the default bridge network, so commands have outbound internet as on the cloud backends. A container still shares the host kernel and Docker daemon, so a kernel or container escape reaches your machine. Results carry a `sandbox_note` saying so, and `airgap serve` refuses to start with this backend.
 
 ## Cleanup and evidence
 

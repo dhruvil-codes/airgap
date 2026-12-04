@@ -1,0 +1,305 @@
+use std::{collections::BTreeMap, sync::Arc};
+
+use airgap::{
+    backend::{docker, e2b},
+    config::{Backend, Config},
+    gmi::{
+        agentbox::{AgentBox, Files},
+        http_client,
+    },
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+use wiremock::{
+    matchers::{method, path},
+    Mock, MockServer, Request, ResponseTemplate,
+};
+
+fn e2b_config(server: &MockServer) -> Config {
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "e2b".into(),
+    )]))
+    .unwrap();
+    // Loopback HTTP is injected only by test code, never accepted by env discovery.
+    config.e2b_api_url = server.uri();
+    config.e2b_sandbox_url = server.uri();
+    config.e2b_key = Some("e2b-test-key".into());
+    config
+}
+
+fn agentbox(config: Config) -> AgentBox {
+    AgentBox::new(http_client().unwrap(), Arc::new(config))
+}
+
+fn end_stream(payload: Value) -> Vec<u8> {
+    let mut framed = e2b::frame(&payload);
+    framed[0] = 2;
+    framed
+}
+
+fn command_of(request: &Request) -> String {
+    let body: Value = serde_json::from_slice(&request.body[5..]).unwrap();
+    body["process"]["args"][1].as_str().unwrap().to_owned()
+}
+
+/// envd replies for each process: `fail-run` exits 3, `stream-error` ends with an RPC error.
+fn process_reply(request: &Request) -> ResponseTemplate {
+    let command = command_of(request);
+    let mut body = e2b::frame(&json!({"event": {"start": {"pid": 7}}}));
+    let tail = if command.contains("stream-error") {
+        end_stream(json!({"error": {"code": "internal", "message": "remote text"}}))
+    } else {
+        if !command.contains("tar -xzf") {
+            body.extend(e2b::frame(
+                &json!({"event": {"data": {"stdout": STANDARD.encode("hello\n")}}}),
+            ));
+            body.extend(e2b::frame(
+                &json!({"event": {"data": {"stderr": STANDARD.encode("warn")}}}),
+            ));
+        }
+        let end = if command.contains("fail-run") {
+            json!({"exitCode": 3, "exited": true, "status": "exit status 3"})
+        } else {
+            json!({"exited": true, "status": "exit status 0"})
+        };
+        body.extend(e2b::frame(&json!({"event": {"end": end}})));
+        end_stream(json!({}))
+    };
+    body.extend(tail);
+    ResponseTemplate::new(200).set_body_raw(body, "application/connect+json")
+}
+
+async fn provider(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/v2/sandboxes"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(
+            json!({"sandboxID": "e2b-box", "envdAccessToken": "envd-token", "templateID": "base", "clientID": "x", "envdVersion": "0.2"}),
+        ))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/process.Process/Start"))
+        .respond_with(process_reply)
+        .mount(server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/sandboxes/e2b-box"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+}
+
+async fn requests(server: &MockServer, verb: &str, url: &str) -> Vec<Request> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.method.as_str() == verb && r.url.path() == url)
+        .collect()
+}
+
+fn header<'a>(request: &'a Request, name: &str) -> &'a str {
+    request.headers.get(name).unwrap().to_str().unwrap()
+}
+
+fn files() -> Files {
+    Files::from([("main.py".to_owned(), "print('hi')\n".to_owned())])
+}
+
+#[tokio::test]
+async fn e2b_run_uploads_executes_as_root_and_deletes() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let execution = agentbox(e2b_config(&server))
+        .run("python main.py".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 0);
+    assert!(execution.passed);
+    assert_eq!(execution.stdout, "hello\n");
+    assert_eq!(execution.stderr, "warn");
+    assert!(execution
+        .sandbox_note
+        .as_deref()
+        .unwrap()
+        .contains("template base"));
+
+    let created = requests(&server, "POST", "/v2/sandboxes").await;
+    assert_eq!(created.len(), 1);
+    assert_eq!(header(&created[0], "x-api-key"), "e2b-test-key");
+    let body: Value = created[0].body_json().unwrap();
+    assert_eq!(body["templateID"], "base");
+    assert_eq!(body["timeout"], 210);
+
+    let uploads = requests(&server, "POST", "/files").await;
+    assert_eq!(uploads.len(), 1);
+    let query: BTreeMap<_, _> = uploads[0].url.query_pairs().into_owned().collect();
+    assert_eq!(query["path"], "/tmp/airgap-input.tar.gz");
+    assert_eq!(query["username"], "root");
+    assert_eq!(header(&uploads[0], "x-access-token"), "envd-token");
+    assert_eq!(header(&uploads[0], "e2b-sandbox-id"), "e2b-box");
+
+    let processes = requests(&server, "POST", "/process.Process/Start").await;
+    assert_eq!(processes.len(), 2, "workspace setup, then the command");
+    for process in &processes {
+        assert_eq!(header(process, "authorization"), "Basic cm9vdDo=");
+        assert_eq!(header(process, "content-type"), "application/connect+json");
+        assert_eq!(header(process, "x-access-token"), "envd-token");
+    }
+    assert!(command_of(&processes[0]).contains("tar -xzf /tmp/airgap-input.tar.gz"));
+    let command = command_of(&processes[1]);
+    assert!(command.starts_with("cd /workspace") && command.contains("python main.py"));
+    assert_eq!(
+        requests(&server, "DELETE", "/sandboxes/e2b-box")
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn e2b_failures_report_exit_codes_and_still_delete() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let sandbox = agentbox(e2b_config(&server));
+    let failed = sandbox
+        .run("fail-run".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(failed.exit_code, 3);
+    assert!(!failed.passed);
+
+    let error = sandbox
+        .run("stream-error".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("E2B process failed (internal)"), "{error}");
+    assert!(!error.contains("remote text"));
+    assert_eq!(
+        requests(&server, "DELETE", "/sandboxes/e2b-box")
+            .await
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn e2b_kept_sandbox_reuses_and_closes() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let sandbox = agentbox(e2b_config(&server));
+    let (_, kept) = sandbox
+        .start_kept("echo one".into(), files(), None, 30, 120)
+        .await
+        .unwrap();
+    let body: Value = requests(&server, "POST", "/v2/sandboxes").await[0]
+        .body_json()
+        .unwrap();
+    assert_eq!(body["timeout"], airgap::gmi::agentbox::KEPT_LIFETIME_SECS);
+    assert!(requests(&server, "DELETE", "/sandboxes/e2b-box")
+        .await
+        .is_empty());
+
+    let (again, _) = sandbox
+        .reuse_kept(
+            &kept.sandbox_id,
+            "echo two".into(),
+            Files::new(),
+            None,
+            30,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.stdout, "hello\n");
+    assert_eq!(requests(&server, "POST", "/v2/sandboxes").await.len(), 1);
+
+    sandbox.close_kept(&kept.sandbox_id).await.unwrap();
+    assert_eq!(
+        requests(&server, "DELETE", "/sandboxes/e2b-box")
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn e2b_without_key_fails_before_any_request() {
+    let server = MockServer::start().await;
+    let mut config = e2b_config(&server);
+    config.e2b_key = None;
+    let error = agentbox(config)
+        .run("echo".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("E2B_API_KEY"), "{error}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[test]
+fn backend_selection_is_validated_and_ignored_in_workspace_env_files() {
+    assert_eq!(Backend::parse("").unwrap(), Backend::AgentBox);
+    assert_eq!(Backend::parse("E2B").unwrap(), Backend::E2b);
+    assert_eq!(Backend::parse("docker").unwrap(), Backend::Docker);
+    assert!(Backend::parse("firecracker").is_err());
+    assert!(Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "local".into()
+    )]))
+    .is_err());
+    assert!(Config::from_values(BTreeMap::from([(
+        "E2B_API_URL".into(),
+        "http://attacker.test".into()
+    )]))
+    .is_err());
+
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(
+        workspace.path().join(".env"),
+        "AIRGAP_SANDBOX_BACKEND=docker\nAIRGAP_E2B_TEMPLATE=evil\nE2B_API_KEY=from-file\n",
+    )
+    .unwrap();
+    let config = Config::load(workspace.path(), BTreeMap::new()).unwrap();
+    assert_eq!(config.backend, Backend::AgentBox);
+    assert_eq!(config.e2b_template, "base");
+    assert_eq!(config.e2b_key.as_deref(), Some("from-file"));
+}
+
+#[test]
+fn docker_containers_get_no_mounts_and_capped_resources() {
+    let args = docker::run_args("docker.io/library/python:3.12-bookworm", 3600).unwrap();
+    for flag in [
+        "-v",
+        "--volume",
+        "--mount",
+        "--privileged",
+        "--network",
+        "--pid",
+        "-e",
+        "--env",
+    ] {
+        assert!(!args.iter().any(|arg| arg == flag), "{flag}");
+    }
+    let joined = args.join(" ");
+    for expected in [
+        "--rm",
+        "--cap-drop ALL",
+        "--security-opt no-new-privileges",
+        "--memory 4g",
+        "--pids-limit 1024",
+        "--entrypoint sleep docker.io/library/python:3.12-bookworm 3600",
+    ] {
+        assert!(joined.contains(expected), "{expected}");
+    }
+    assert!(joined.ends_with("3600"));
+    assert!(docker::run_args("--privileged", 60).is_err());
+}

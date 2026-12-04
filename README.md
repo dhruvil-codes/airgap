@@ -122,6 +122,8 @@ claude plugin install airgap@useairgap
 
 If you also run `airgap setup` for Claude Code, remove one of the two `airgap` server entries.
 
+**No GMI account?** Set `AIRGAP_SANDBOX_BACKEND=e2b` with `E2B_API_KEY` to run sandboxes on [E2B](https://e2b.dev), or `AIRGAP_SANDBOX_BACKEND=docker` to try airgap with local Docker containers. Docker containers share your machine's kernel, so treat that mode as a trial, not an isolation boundary. See [sandbox backends](docs/reference.md#sandbox-backends).
+
 If no release is published yet, or you prefer source, use Cargo (Rust 1.89+ and a native linker):
 
 ```sh
@@ -278,7 +280,8 @@ Inputs, limits, configuration variables and cleanup behavior are in the [tool re
 
 - GMI sandboxes have outbound internet. "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.
 - Files you send to a sandbox or model leave your machine. Sandbox snapshots are uploaded unchanged; injection-scan text and audit sources are redacted first.
-- Provider base URLs are read only from the process environment, so a cloned repository's `.env` cannot redirect your keys.
+- Provider base URLs and the sandbox backend are read only from the process environment, so a cloned repository's `.env` cannot redirect your keys or switch you to local Docker.
+- The `docker` backend runs commands in local containers with no host mounts and capped resources, but they share your kernel. It is not available under `airgap serve`.
 - Scanners and model verdicts can be wrong. Receipts are unsigned SHA-256 integrity records, not attestations.
 
 Read the [threat model](docs/security-model.md) and the [security policy](SECURITY.md) before relying on it.

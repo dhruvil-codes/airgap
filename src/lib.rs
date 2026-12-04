@@ -1,3 +1,4 @@
+pub mod backend;
 pub mod config;
 pub mod doctor;
 pub mod exec;

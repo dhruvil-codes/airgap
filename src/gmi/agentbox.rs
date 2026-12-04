@@ -20,7 +20,8 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
-    config::{validate_timeout, Config},
+    backend::{self, RawOutput, SandboxHandle},
+    config::{validate_timeout, Backend, Config},
     gmi::response_json,
     tools::secrets::redact,
 };
@@ -81,7 +82,7 @@ pub struct KeptSandbox {
 
 struct Kept {
     owner: Arc<str>,
-    task_id: String,
+    sandbox: SandboxHandle,
     image: String,
     // The credentials that created the task; later calls and cleanup use the same ones.
     config: Arc<Config>,
@@ -172,6 +173,10 @@ pub struct ExecutionResult {
     pub stderr_truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_warning: Option<String>,
+    /// Set when the configured backend changes what the request asked for, e.g. E2B
+    /// running its template instead of the requested image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_note: Option<String>,
 }
 
 impl AgentBox {
@@ -275,10 +280,7 @@ impl AgentBox {
         validate_timeout(timeout_seconds)?;
         validate_command(&command)?;
         validate_files(&files)?;
-        ensure!(
-            self.config.agentbox_key.is_some(),
-            "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY"
-        );
+        self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         let permit = self
             .slots
@@ -328,10 +330,7 @@ impl AgentBox {
         validate_keep_alive(keep_alive_secs)?;
         validate_command(&command)?;
         validate_files(&files)?;
-        ensure!(
-            self.config.agentbox_key.is_some(),
-            "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY"
-        );
+        self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         let reservation = {
             let mut state = self.kept.lock();
@@ -439,7 +438,7 @@ impl AgentBox {
             // Touch before releasing the lock so the reaper cannot treat it as idle.
             kept.last_used = Instant::now();
             (
-                kept.task_id.clone(),
+                kept.sandbox.clone(),
                 kept.config.clone(),
                 kept.busy.clone(),
                 kept.created,
@@ -523,7 +522,7 @@ impl AgentBox {
                 .context("unknown or expired sandbox_id")?
         };
         let this = self.with_config(kept.config.clone());
-        match tokio::time::timeout(Duration::from_secs(30), this.cleanup(Some(&kept.task_id))).await
+        match tokio::time::timeout(Duration::from_secs(30), this.cleanup(Some(&kept.sandbox))).await
         {
             Ok(Ok(())) => Ok(()),
             _ => bail!(
@@ -534,7 +533,7 @@ impl AgentBox {
 
     fn register(
         &self,
-        task_id: String,
+        sandbox: SandboxHandle,
         image: String,
         keep_alive_secs: u64,
         permit: OwnedSemaphorePermit,
@@ -543,7 +542,7 @@ impl AgentBox {
         let now = Instant::now();
         let kept = Kept {
             owner: self.owner.clone(),
-            task_id,
+            sandbox,
             image,
             config: self.config.clone(),
             created: now,
@@ -596,7 +595,7 @@ impl AgentBox {
             deletions.spawn(async move {
                 let _ = tokio::time::timeout(
                     Duration::from_secs(30),
-                    this.cleanup(Some(&kept.task_id)),
+                    this.cleanup(Some(&kept.sandbox)),
                 )
                 .await;
             });
@@ -617,10 +616,7 @@ impl AgentBox {
             !script.trim().is_empty() && script.len() <= 128 * 1024 && !script.contains('\0'),
             "script must contain 1..131072 bytes without NUL"
         );
-        ensure!(
-            self.config.agentbox_key.is_some(),
-            "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY"
-        );
+        self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         validate_image(&image)?;
         let permit = self
@@ -662,7 +658,7 @@ impl AgentBox {
         seconds: u64,
         keep: bool,
         cancel: CancellationToken,
-    ) -> Result<(ExecutionResult, Option<String>)> {
+    ) -> Result<(ExecutionResult, Option<SandboxHandle>)> {
         let mut sandbox = None;
         let start = Instant::now();
         let task_seconds = if keep {
@@ -672,10 +668,9 @@ impl AgentBox {
         };
         // Provisioning gets its own budget: building a new image can take minutes.
         let job = async {
-            let agent_slug = self.template(&image).await?;
-            let id = self.launch_task(&agent_slug, task_seconds).await?;
+            let id = self.launch(&image, task_seconds).await?;
             sandbox = Some(id.clone());
-            self.wait_running(&id).await?;
+            self.wait_ready(&id).await?;
             self.upload(&id, archive).await?;
             let setup = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
             ensure!(setup.exit_code == 0, "remote workspace extraction failed");
@@ -687,13 +682,14 @@ impl AgentBox {
             _ = cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
+        let result = result.map(|execution| self.with_note(execution));
         match (keep, result, sandbox) {
             (true, Ok(mut execution), Some(id)) => {
                 execution.duration_ms = start.elapsed().as_millis() as u64;
                 Ok((execution, Some(id)))
             }
             (_, result, sandbox) => self
-                .finalize_job(result, sandbox.as_deref(), start)
+                .finalize_job(result, sandbox.as_ref(), start)
                 .await
                 .map(|execution| (execution, None)),
         }
@@ -708,10 +704,9 @@ impl AgentBox {
         let mut sandbox = None;
         let start = Instant::now();
         let job = async {
-            let agent_slug = self.template(&image).await?;
-            let id = self.launch_task(&agent_slug, seconds + 180).await?;
+            let id = self.launch(&image, seconds + 180).await?;
             sandbox = Some(id.clone());
-            self.wait_running(&id).await?;
+            self.wait_ready(&id).await?;
             self.upload_bytes(
                 &id,
                 "/tmp/airgap-run.sh",
@@ -728,7 +723,43 @@ impl AgentBox {
             _ = cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
-        self.finalize_job(result, sandbox.as_deref(), start).await
+        let result = result.map(|execution| self.with_note(execution));
+        self.finalize_job(result, sandbox.as_ref(), start).await
+    }
+
+    fn with_note(&self, mut execution: ExecutionResult) -> ExecutionResult {
+        execution.sandbox_note = match self.config.backend {
+            Backend::AgentBox => None,
+            Backend::E2b => Some(format!(
+                "ran in an E2B sandbox from template {}; the image setting applies only to the agentbox and docker backends",
+                self.config.e2b_template
+            )),
+            Backend::Docker => Some(
+                "ran in a local Docker container, which shares this machine's kernel".into(),
+            ),
+        };
+        execution
+    }
+
+    /// Starts a sandbox that lives for at most `task_seconds`.
+    async fn launch(&self, image: &str, task_seconds: u64) -> Result<SandboxHandle> {
+        match self.config.backend {
+            Backend::AgentBox => {
+                let agent_slug = self.template(image).await?;
+                let id = self.launch_task(&agent_slug, task_seconds).await?;
+                Ok(SandboxHandle { id, token: None })
+            }
+            Backend::E2b => backend::e2b::create(&self.client, &self.config, task_seconds).await,
+            Backend::Docker => backend::docker::launch(image, task_seconds).await,
+        }
+    }
+
+    async fn wait_ready(&self, sandbox: &SandboxHandle) -> Result<()> {
+        match self.config.backend {
+            Backend::AgentBox => self.wait_running(&sandbox.id).await,
+            // E2B and Docker return only once the sandbox runs.
+            Backend::E2b | Backend::Docker => Ok(()),
+        }
     }
 
     async fn launch_task(&self, agent_slug: &str, task_seconds: u64) -> Result<String> {
@@ -768,7 +799,7 @@ impl AgentBox {
     async fn finalize_job(
         &self,
         result: Result<ExecutionResult>,
-        sandbox: Option<&str>,
+        sandbox: Option<&SandboxHandle>,
         start: Instant,
     ) -> Result<ExecutionResult> {
         // Explicit awaited cleanup, including failures. Drop cannot await network IO.
@@ -838,7 +869,7 @@ impl AgentBox {
         }
     }
 
-    async fn upload(&self, id: &str, archive: Vec<u8>) -> Result<()> {
+    async fn upload(&self, id: &SandboxHandle, archive: Vec<u8>) -> Result<()> {
         self.upload_bytes(
             id,
             "/tmp/airgap-input.tar.gz",
@@ -850,6 +881,35 @@ impl AgentBox {
     }
 
     async fn upload_bytes(
+        &self,
+        sandbox: &SandboxHandle,
+        remote_path: &str,
+        file_name: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<()> {
+        match self.config.backend {
+            Backend::AgentBox => {
+                self.gmi_upload(&sandbox.id, remote_path, file_name, mime, bytes)
+                    .await
+            }
+            Backend::E2b => {
+                backend::e2b::upload(
+                    &self.client,
+                    &self.config,
+                    sandbox,
+                    remote_path,
+                    file_name,
+                    mime,
+                    bytes,
+                )
+                .await
+            }
+            Backend::Docker => backend::docker::upload(sandbox, remote_path, bytes).await,
+        }
+    }
+
+    async fn gmi_upload(
         &self,
         id: &str,
         remote_path: &str,
@@ -886,7 +946,46 @@ impl AgentBox {
         Ok(())
     }
 
-    async fn execute(&self, id: &str, command: String, seconds: u64) -> Result<ExecutionResult> {
+    async fn execute(
+        &self,
+        sandbox: &SandboxHandle,
+        command: String,
+        seconds: u64,
+    ) -> Result<ExecutionResult> {
+        let start = Instant::now();
+        let raw = match self.config.backend {
+            Backend::AgentBox => return self.gmi_execute(&sandbox.id, command, seconds).await,
+            Backend::E2b => {
+                backend::e2b::execute(&self.client, &self.config, sandbox, command, seconds).await?
+            }
+            Backend::Docker => backend::docker::execute(sandbox, command, seconds).await?,
+        };
+        Ok(self.finish(raw, start))
+    }
+
+    fn finish(&self, raw: RawOutput, start: Instant) -> ExecutionResult {
+        let stdout = self.sanitize(&String::from_utf8_lossy(&raw.stdout));
+        let stderr = self.sanitize(&String::from_utf8_lossy(&raw.stderr));
+        let passed = crate::tools::sandbox::output_passed(raw.exit_code.into(), &stdout, &stderr);
+        ExecutionResult {
+            exit_code: raw.exit_code,
+            stdout,
+            stderr,
+            duration_ms: start.elapsed().as_millis() as u64,
+            passed,
+            stdout_truncated: raw.stdout_truncated,
+            stderr_truncated: raw.stderr_truncated,
+            cleanup_warning: None,
+            sandbox_note: None,
+        }
+    }
+
+    async fn gmi_execute(
+        &self,
+        id: &str,
+        command: String,
+        seconds: u64,
+    ) -> Result<ExecutionResult> {
         let start = Instant::now();
         let mut execution = self
             .request(
@@ -958,6 +1057,7 @@ impl AgentBox {
                             .and_then(Value::as_bool)
                             .unwrap_or(false),
                         cleanup_warning: None,
+                        sandbox_note: None,
                     });
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -989,6 +1089,7 @@ impl AgentBox {
         let mut output = text.to_owned();
         for key in [
             &self.config.agentbox_key,
+            &self.config.e2b_key,
             &self.config.maas_key,
             &self.config.github_token,
         ]
@@ -1003,10 +1104,14 @@ impl AgentBox {
     }
 
     /// Deletes only the ephemeral task; the deployment template stays warm for reuse.
-    async fn cleanup(&self, sandbox: Option<&str>) -> Result<()> {
-        match sandbox {
-            Some(id) => self.delete(&format!("/tasks/{id}")).await,
-            None => Ok(()),
+    async fn cleanup(&self, sandbox: Option<&SandboxHandle>) -> Result<()> {
+        let Some(sandbox) = sandbox else {
+            return Ok(());
+        };
+        match self.config.backend {
+            Backend::AgentBox => self.delete(&format!("/tasks/{}", sandbox.id)).await,
+            Backend::E2b => backend::e2b::delete(&self.client, &self.config, sandbox).await,
+            Backend::Docker => backend::docker::delete(sandbox).await,
         }
     }
 

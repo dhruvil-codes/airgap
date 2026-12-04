@@ -118,17 +118,16 @@ pub fn run(args: &[String]) -> Result<i32> {
     };
     let files = load_files(&std::env::current_dir()?, &parsed.files)?;
     let config = Config::discover()?;
-    ensure!(
-        config.agentbox_key.is_some(),
-        "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY; run airgap doctor to check"
-    );
+    config
+        .compute_ready()
+        .map_err(|error| anyhow::anyhow!("{error}; run airgap doctor to check"))?;
     let image = parsed
         .image
         .clone()
         .unwrap_or_else(|| detect_image(&files).into());
     eprintln!(
-        "airgap: running in a fresh {} microVM ({image}); {} file(s) uploaded",
-        config.instance_type,
+        "airgap: running in {}; {} file(s) uploaded",
+        config.describe_sandbox(&image),
         files.len()
     );
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -151,6 +150,9 @@ pub fn run(args: &[String]) -> Result<i32> {
     eprint!("{}", execution.stderr);
     if execution.stdout_truncated || execution.stderr_truncated {
         eprintln!("airgap: output was truncated by the provider");
+    }
+    if let Some(note) = &execution.sandbox_note {
+        eprintln!("airgap: {note}");
     }
     if let Some(warning) = &execution.cleanup_warning {
         eprintln!("airgap: {warning}");
