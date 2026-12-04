@@ -31,6 +31,7 @@ uuid = { version = "1.10", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 dotenvy = "0.15"
 toml = "1.2"
+ignore = "0.4.25"
 
 [dev-dependencies]
 wiremock = "0.6"

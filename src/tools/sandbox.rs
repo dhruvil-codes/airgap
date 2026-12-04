@@ -8,16 +8,31 @@ use serde::{Deserialize, Serialize};
 use crate::{
     gmi::agentbox::{AgentBox, ExecutionResult, Files, KeptSandbox},
     receipt::Receipt,
+    tools::snapshot::{self, Snapshot},
 };
+
+#[derive(Serialize)]
+pub struct SnapshotManifest {
+    pub snapshot_file_count: usize,
+    pub snapshot_total_bytes: usize,
+    pub snapshot_file_paths: Vec<String>,
+    pub snapshot_paths_truncated: bool,
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxRequest {
     /// Shell command run with `sh -c` from /workspace inside the microVM, e.g. "npm ci && npm test".
     pub command: String,
-    /// Files to upload, as a map from relative path (e.g. "src/main.rs") to UTF-8 file content.
-    /// Extracted into /workspace before the command runs. Nothing is read from the local disk; 8 MiB total limit.
+    /// Explicit files to upload as relative paths and UTF-8 content. Choose exactly one of files, dir or git_ref.
+    /// Omit all three only for a command that needs no files.
     pub files: Option<Files>,
+    /// Discover files below this directory relative to the server working directory. Honors Git ignore rules,
+    /// excludes sensitive files, and reads at most 1 MiB per file. Cannot be combined with files or git_ref.
+    pub dir: Option<String>,
+    /// Read the committed tree for this revision in the server working directory repository. Cannot be combined
+    /// with files or dir. Dirty files are never read.
+    pub git_ref: Option<String>,
     /// Container image, e.g. "docker.io/library/python:3.12-bookworm". Omit to auto-detect
     /// Node.js, Python or Rust from the uploaded files.
     pub image: Option<String>,
@@ -43,6 +58,8 @@ pub struct RunResult {
     pub execution: ExecutionResult,
     #[serde(flatten)]
     pub sandbox: Option<KeptSandbox>,
+    #[serde(flatten)]
+    pub manifest: SnapshotManifest,
 }
 
 pub async fn run(
@@ -50,7 +67,13 @@ pub async fn run(
     request: SandboxRequest,
     default_timeout: u64,
 ) -> Result<RunResult> {
-    let files = request.files.unwrap_or_default();
+    let snapshot = if request.files.is_none() && request.dir.is_none() && request.git_ref.is_none() {
+        Snapshot::new(Default::default())?
+    } else {
+        resolve(request.files.clone(), request.dir.as_deref(), request.git_ref.as_deref())?
+    };
+    let manifest = snapshot.manifest();
+    let files = snapshot.files;
     let timeout = request.timeout_secs.unwrap_or(default_timeout);
     let (execution, sandbox) = match (request.sandbox_id, request.keep_alive_secs) {
         (Some(id), keep_alive) => {
@@ -79,7 +102,11 @@ pub async fn run(
             None,
         ),
     };
-    Ok(RunResult { execution, sandbox })
+    Ok(RunResult {
+        execution,
+        sandbox,
+        manifest,
+    })
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -106,13 +133,18 @@ pub async fn close(agentbox: &AgentBox, request: CloseRequest) -> Result<CloseRe
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VerifyRequest {
-    /// Unified git diff to apply, starting with "diff --git ". Applied with `git apply` to `files`.
+    /// Unified git diff to apply, starting with "diff --git ". Applied with `git apply` to the selected base.
     pub diff: String,
     /// Shell command that runs the tests after the patch applies, e.g. "cargo test" or "pytest -q".
     pub test_command: String,
-    /// Required clean base snapshot (the files before the patch), as a map from relative path to UTF-8
-    /// content. Nothing is read from the local working tree; 8 MiB total limit.
-    pub files: Files,
+    /// Explicit clean base files as relative paths and UTF-8 content. Choose exactly one of files, dir or git_ref.
+    pub files: Option<Files>,
+    /// Discover clean base files below this directory relative to the server working directory. Honors Git ignore
+    /// rules and excludes sensitive files. Cannot be combined with files or git_ref.
+    pub dir: Option<String>,
+    /// Read the clean base from this committed tree in the server working directory repository. Cannot be combined
+    /// with files or dir. Dirty files are never read.
+    pub git_ref: Option<String>,
     /// Container image, e.g. "docker.io/library/python:3.12-bookworm". Omit to auto-detect
     /// Node.js, Python or Rust from the uploaded files.
     pub image: Option<String>,
@@ -129,6 +161,18 @@ pub struct VerifyResult {
     pub tests_failed: Option<u64>,
     pub evidence_receipt: Receipt,
     pub execution: ExecutionResult,
+    #[serde(flatten)]
+    pub manifest: SnapshotManifest,
+}
+
+pub fn resolve(files: Option<Files>, dir: Option<&str>, git_ref: Option<&str>) -> Result<Snapshot> {
+    snapshot::validate_source(files.as_ref(), dir, git_ref)?;
+    match (files, dir, git_ref) {
+        (Some(files), None, None) => Snapshot::new(files),
+        (None, Some(dir), None) => snapshot::load(snapshot::Source::Directory(dir)),
+        (None, None, Some(git_ref)) => snapshot::load(snapshot::Source::GitRef(git_ref)),
+        _ => unreachable!("source count checked above"),
+    }
 }
 
 pub async fn verify(
@@ -147,19 +191,26 @@ pub async fn verify(
             && !request.test_command.contains('\0'),
         "invalid test command"
     );
+    let snapshot = resolve(
+        request.files.clone(),
+        request.dir.as_deref(),
+        request.git_ref.as_deref(),
+    )?;
     ensure!(
-        !request.files.is_empty(),
+        !snapshot.files.is_empty(),
         "verification requires a nonempty base snapshot"
     );
     ensure!(
-        !request
+        !snapshot
             .files
             .keys()
             .any(|key| key == ".airgap" || key.starts_with(".airgap/")),
         ".airgap is reserved for verification"
     );
-    let input_hash = crate::receipt::fingerprint(&request)?;
-    let mut files = request.files;
+    let input_hash = crate::receipt::fingerprint(&(&request, &snapshot.files))?;
+    let manifest = snapshot.manifest();
+    let file_count = snapshot.file_count;
+    let mut files = snapshot.files;
     files.insert(".airgap/patch.diff".into(), request.diff);
     let command = format!("git init -q && git apply --check .airgap/patch.diff && git apply .airgap/patch.diff && exec sh -c {}", crate::gmi::agentbox::shell_quote(&request.test_command));
     let execution = agentbox
@@ -171,11 +222,12 @@ pub async fn verify(
         )
         .await
         .map_err(|error| {
-            if error.to_string().ends_with("/executions: provider returned HTTP 403") {
-                anyhow!("{error}. GMI AgentBox rejects patch-verification executions on some accounts. This is a known provider limitation (see docs/validation.md), not a result for the patch; the diff was not tested.")
+            let message = if error.to_string().ends_with("/executions: provider returned HTTP 403") {
+                format!("{error}. GMI AgentBox rejects patch-verification executions on some accounts. This is a known provider limitation (see docs/validation.md), not a result for the patch; the diff was not tested.")
             } else {
-                error
-            }
+                error.to_string()
+            };
+            anyhow!("{message}; snapshot selected {file_count} files")
         })?;
     let (passed, failed) = test_counts(&format!("{}\n{}", execution.stdout, execution.stderr));
     let verified = execution.passed
@@ -191,6 +243,7 @@ pub async fn verify(
         tests_failed: failed,
         evidence_receipt: receipt,
         execution,
+        manifest,
     })
 }
 

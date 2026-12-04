@@ -36,6 +36,6 @@ Runtime model and timeout settings are snapshotted for each request. Updating de
 
 ## Trust boundaries
 
-Commands are never passed to a local shell. Only explicitly submitted UTF-8 files are packed; repository discovery and binary/symlink uploads are not implemented. Cloud output and model prose remain untrusted data after parsing or redaction.
+Commands are never passed to a local shell. Callers can supply explicit UTF-8 files or select a bounded directory or committed Git tree for sandbox execution and patch verification. The directory walker uses Git ignore rules without running repository commands. Git snapshots use fixed local `rev-parse`, `ls-tree` and `archive` commands, never hooks or the submitted command. Binary files and symlinks are not uploaded. Cloud output and model prose remain untrusted data after parsing or redaction.
 
 The repository audit executes a fixed inventory command. Model-generated text is never executed. Matching an audit quote to a source line establishes provenance, not exploitability. See [the security model](security-model.md) and [tool reference](reference.md).

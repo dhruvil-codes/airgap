@@ -2,7 +2,7 @@
 
 ## Intended boundary
 
-airgap separates caller-submitted command execution from the machine hosting the MCP server. Commands and explicit file snapshots go to GMI AgentBox. The server has no API that executes a submitted command on the local host or automatically reads a local repository.
+airgap separates caller-submitted command execution from the machine hosting the MCP server. Commands and snapshots go to GMI AgentBox. The server has no API that executes a submitted command on the local host. Sandbox execution and patch verification read local source only when the caller selects `dir` or `git_ref`.
 
 GMI sandboxes have outbound internet. This project does not implement an offline environment, certify microVM isolation, prove a CVE mitigation, or enforce the AI client's other tool permissions.
 
@@ -10,20 +10,23 @@ GMI sandboxes have outbound internet. This project does not implement an offline
 
 | Operation | Data sent to the provider |
 | --- | --- |
-| Sandbox execution | Explicit file contents, selected image and command |
-| Patch verification | Base snapshot, diff and test command |
+| Sandbox execution | Explicit files, or source selected by `dir`/`git_ref`, plus the image and command |
+| Patch verification | Base snapshot selected by explicit files, `dir` or `git_ref`, plus the diff and test command |
 | PR verification (`airgap_verify_pr`) | Redacted PR title/body to GMI MaaS; shallow-clone/test script to GMI AgentBox (`GITHUB_TOKEN` stays host-only) |
 | Injection scan | Submitted text and optional source label |
 | Repository audit | Heuristically redacted source, fixed inventory output and prior review data |
 | Local secret and supply scanners | Nothing |
 
-Sandbox and verification snapshots are uploaded unchanged. Do not submit secrets unless you intend the cloud environment to receive them. Key headers stay in the provider client; host credentials are not forwarded as sandbox environment variables.
+Sandbox and verification snapshots are uploaded unchanged. Do not submit secrets unless you intend the cloud environment to receive them. `dir` and `git_ref` authorize local source discovery and upload, not arbitrary host reads. Both tools return the exact paths and file count after packing. Key headers stay in the provider client; host credentials are not forwarded as sandbox environment variables.
 
 ## Host-side controls
 
 The explicit `setup`/`init` commands write local editor configuration and routing instructions, separate from MCP mode. Discovered keys are stored only in user-level editor config files, never workspace files. See [setup credential handling](setup.md#credentials). Symlinked config files and immediate parent directories are refused rather than redirecting credential writes.
 
 - Snapshot paths must be relative, with no traversal, Windows drive prefixes, control characters or `.git` metadata. Files are regular UTF-8 entries with mode 0644.
+- A `dir` is relative to the server working directory. The walker honors `.gitignore`, `.git/info/exclude` and standard global excludes. It does not follow symlinks or junctions, and rejects them in the selected path. No ignore negation can include a mandatory sensitive exclusion.
+- A `git_ref` must resolve to one committed tree through `git rev-parse --verify`. `git archive` reads that tree, not dirty or untracked files. A non-repository, missing or ambiguous revision fails before upload. Any symlink or submodule in the tree fails the snapshot.
+- Discovered snapshots exclude `.git`, `.airgap`, `.env`, `.env.*`, common private keys and credential stores. They skip binary, non-UTF-8 and over-1-MiB files in directories. A Git tree with a symlink, submodule or oversized file is rejected. Mandatory exclusions are checked before reading file contents.
 - Snapshot size, file count, command length, scanner input and provider response size are bounded.
 - Provider configuration requires HTTPS. Redirects and automatic proxies are disabled.
 - Cloud requests and executions have deadlines. Sandbox lifetimes are explicit, caller cancellation aborts execution immediately, and cleanup is awaited.

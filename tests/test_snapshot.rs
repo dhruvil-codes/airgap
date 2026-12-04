@@ -1,0 +1,404 @@
+use std::{fs, path::Path, process::Command, sync::Mutex};
+
+use airgap::{
+    gmi::agentbox::Files,
+    tools::{
+        sandbox::{resolve, SandboxResult},
+        snapshot::{Source, MAX_DISCOVERED_FILE_BYTES},
+    },
+};
+use serde_json::json;
+
+static CWD: Mutex<()> = Mutex::new(());
+
+fn write(root: &Path, path: &str, content: impl AsRef<[u8]>) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, content).unwrap();
+}
+
+fn in_dir<T>(root: &Path, action: impl FnOnce() -> T) -> T {
+    let _guard = CWD.lock().unwrap_or_else(|error| error.into_inner());
+    let previous = std::env::current_dir().unwrap();
+    std::env::set_current_dir(root).unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(action));
+    std::env::set_current_dir(previous).unwrap();
+    result.unwrap()
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn commit(root: &Path) {
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Airgap Test",
+            "-c",
+            "user.email=airgap@example.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+    );
+}
+
+#[test]
+fn explicit_files_are_unchanged_and_sources_cannot_be_combined() {
+    let files = Files::from([
+        ("src/main.rs".into(), "fn main() {}\n".into()),
+        ("Cargo.toml".into(), "[package]\n".into()),
+    ]);
+    let snapshot = resolve(Some(files.clone()), None, None).unwrap();
+    assert_eq!(snapshot.files, files);
+    assert_eq!(snapshot.file_count, 2);
+    assert_eq!(
+        snapshot.file_paths,
+        ["Cargo.toml".to_owned(), "src/main.rs".to_owned()]
+    );
+    let empty = resolve(Some(Files::new()), None, None).unwrap();
+    assert!(empty.files.is_empty());
+    for sources in [
+        (None, None, None),
+        (Some(files.clone()), Some("."), None),
+        (Some(files.clone()), None, Some("HEAD")),
+        (None, Some("."), Some("HEAD")),
+        (Some(files), Some("."), Some("HEAD")),
+    ] {
+        let error = resolve(sources.0, sources.1, sources.2).unwrap_err();
+        assert!(error.to_string().contains("exactly one"), "{error}");
+    }
+}
+
+#[test]
+fn directory_honors_gitignore_and_always_excludes_sensitive_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    write(
+        root,
+        ".gitignore",
+        "*.log\n!important.log\n.env\n!.env\nkeys/\n!keys/private.key\n",
+    );
+    write(root, ".git/info/exclude", "excluded.txt\n");
+    write(root, ".git/description", "fixture\n");
+    write(root, "Cargo.toml", "[package]\n");
+    write(root, "src/main.rs", "fn main() {}\n");
+    write(root, "debug.log", "ignored\n");
+    write(root, "nested/.gitignore", "nested.log\n");
+    write(root, "nested/kept.rs", "pub fn kept() {}\n");
+    write(root, "nested/nested.log", "ignored\n");
+    write(root, "important.log", "included by negation\n");
+    write(root, "excluded.txt", "ignored\n");
+    write(root, ".env", "SECRET=value\n");
+    write(root, ".env.production", "SECRET=value\n");
+    write(root, ".airgap/state", "private\n");
+    write(root, "keys/private.key", "private\n");
+    write(root, "keys/id_ed25519.pub", "private\n");
+    write(root, "credentials.json", "{}\n");
+    write(root, ".ssh/config", "private\n");
+    write(root, "binary.bin", [0, 159, 146, 150]);
+    write(
+        root,
+        "large.txt",
+        "x".repeat(MAX_DISCOVERED_FILE_BYTES as usize + 1),
+    );
+
+    in_dir(root, || {
+        let snapshot = resolve(None, Some("."), None).unwrap();
+        assert_eq!(
+            snapshot.file_paths,
+            [
+                ".gitignore".to_owned(),
+                "Cargo.toml".to_owned(),
+                "important.log".to_owned(),
+                "nested/.gitignore".to_owned(),
+                "nested/kept.rs".to_owned(),
+                "src/main.rs".to_owned(),
+            ]
+        );
+        assert_eq!(snapshot.file_count, 6, "{:?}", snapshot.file_paths);
+    });
+}
+
+#[test]
+fn directory_rejects_traversal_and_linked_roots() {
+    for path in [
+        "../outside",
+        "nested/../../outside",
+        "nested\\..\\outside",
+        "/absolute",
+        "C:\\absolute",
+        "bad\0path",
+    ] {
+        assert!(resolve(None, Some(path), None).is_err(), "{path}");
+    }
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), "real/file.txt", "content\n");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("real", temp.path().join("linked")).unwrap();
+        in_dir(temp.path(), || {
+            let error = resolve(None, Some("linked"), None).unwrap_err();
+            assert!(error.to_string().contains("symlink or junction"));
+            let error = resolve(None, Some("linked/nested"), None).unwrap_err();
+            assert!(error.to_string().contains("symlink or junction"));
+        });
+        in_dir(&temp.path().join("linked"), || {
+            let error = resolve(None, Some("."), None).unwrap_err();
+            assert!(error.to_string().contains("symlink or junction"));
+        });
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_global_excludes_are_honored_without_overriding_sensitive_rules() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    write(temp.path(), ".gitignore", "!.env\n");
+    write(temp.path(), "kept.txt", "kept\n");
+    write(temp.path(), "global.tmp", "ignored\n");
+    write(temp.path(), ".env", "SECRET=value\n");
+    write(home.path(), ".config/git/ignore", "*.tmp\n");
+    in_dir(temp.path(), || {
+        let previous_home = std::env::var_os("HOME");
+        let previous_profile = std::env::var_os("USERPROFILE");
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("USERPROFILE", home.path());
+        let snapshot = resolve(None, Some("."), None).unwrap();
+        if let Some(value) = previous_home {
+            std::env::set_var("HOME", value);
+        } else {
+            std::env::remove_var("HOME");
+        }
+        if let Some(value) = previous_profile {
+            std::env::set_var("USERPROFILE", value);
+        } else {
+            std::env::remove_var("USERPROFILE");
+        }
+        assert_eq!(snapshot.file_paths, [".gitignore", "kept.txt"]);
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_does_not_follow_file_or_directory_symlinks() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), "real.txt", "included\n");
+    write(temp.path(), "nested/real.txt", "excluded\n");
+    std::os::unix::fs::symlink("real.txt", temp.path().join("link.txt")).unwrap();
+    std::os::unix::fs::symlink("nested", temp.path().join("linked-dir")).unwrap();
+    in_dir(temp.path(), || {
+        let snapshot = resolve(None, Some("."), None).unwrap();
+        assert_eq!(snapshot.file_paths, ["real.txt"]);
+    });
+}
+
+#[test]
+fn git_ref_reads_committed_tree_and_skips_sensitive_and_invalid_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q"]);
+    write(root, "Cargo.toml", "[package]\n");
+    write(root, "src/lib.rs", "pub fn committed() {}\n");
+    write(root, ".env", "SECRET=committed\n");
+    write(root, ".airgap/state", "private\n");
+    write(root, "key.pem", "private\n");
+    write(root, "credentials.json", "{}\n");
+    write(root, "binary.dat", [0, 159, 146, 150]);
+    commit(root);
+    write(root, "src/lib.rs", "pub fn dirty() {}\n");
+    write(root, "untracked.rs", "pub fn untracked() {}\n");
+
+    in_dir(root, || {
+        let snapshot = resolve(None, None, Some("HEAD")).unwrap();
+        assert_eq!(
+            snapshot.file_paths,
+            ["Cargo.toml".to_owned(), "src/lib.rs".to_owned()]
+        );
+        assert_eq!(
+            snapshot.files["src/lib.rs"].replace("\r\n", "\n"),
+            "pub fn committed() {}\n"
+        );
+        assert!(!snapshot.files.contains_key("untracked.rs"));
+        assert!(resolve(None, None, Some("not-a-revision")).is_err());
+        assert!(resolve(None, None, Some("a")).is_err());
+        assert!(resolve(None, None, Some("--help")).is_err());
+    });
+    let plain = tempfile::tempdir().unwrap();
+    in_dir(plain.path(), || {
+        assert!(resolve(None, None, Some("HEAD")).is_err());
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn git_ref_rejects_a_committed_symlink() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q"]);
+    write(root, "real.txt", "included\n");
+    std::os::unix::fs::symlink("real.txt", root.join("link.txt")).unwrap();
+    commit(root);
+    in_dir(root, || {
+        let error = resolve(None, None, Some("HEAD")).unwrap_err();
+        assert!(error.to_string().contains("symlink"), "{error}");
+    });
+}
+
+#[test]
+fn git_ref_rejects_an_ambiguous_short_object_prefix() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q"]);
+    write(root, "one.txt", "one\n");
+    commit(root);
+    write(root, "two.txt", "two\n");
+    commit(root);
+    let tree = Command::new("git")
+        .args(["rev-parse", "HEAD^{tree}"])
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let tree = String::from_utf8(tree.stdout).unwrap();
+    let prefix = &tree.trim()[..4];
+    let mut collisions = 0;
+    for value in 0..200 {
+        let blob = Command::new("git")
+            .args(["hash-object", "-w", "--stdin"])
+            .current_dir(root)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        blob.stdin
+            .as_ref()
+            .unwrap()
+            .write_all(format!("collision-{value}-{prefix}").as_bytes())
+            .unwrap();
+        let blob = blob.wait_with_output().unwrap();
+        assert!(blob.status.success());
+        let hash = String::from_utf8(blob.stdout).unwrap();
+        collisions += usize::from(hash.starts_with(prefix));
+        if collisions > 0 {
+            break;
+        }
+    }
+    if collisions == 0 {
+        return;
+    }
+    in_dir(root, || {
+        assert!(resolve(None, None, Some(prefix)).is_err());
+    });
+}
+
+#[test]
+fn git_ref_rejects_a_committed_submodule() {
+    let temp = tempfile::tempdir().unwrap();
+    let inner = tempfile::tempdir().unwrap();
+    git(inner.path(), &["init", "-q"]);
+    write(inner.path(), "inside.txt", "inside\n");
+    commit(inner.path());
+    git(temp.path(), &["init", "-q"]);
+    write(temp.path(), ".gitignore", "\n");
+    git(
+        temp.path(),
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            inner.path().to_str().unwrap(),
+            "module",
+        ],
+    );
+    let head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(inner.path())
+        .output()
+        .unwrap();
+    assert!(head.status.success());
+    let head = String::from_utf8(head.stdout).unwrap();
+    git(
+        temp.path(),
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},module", head.trim()),
+        ],
+    );
+    commit(temp.path());
+    let tree = Command::new("git")
+        .args(["ls-tree", "-r", "HEAD"])
+        .current_dir(temp.path())
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&tree.stdout).contains("160000 commit"));
+    in_dir(temp.path(), || {
+        let error = resolve(None, None, Some("HEAD")).unwrap_err();
+        assert!(error.to_string().contains("submodule"), "{error}");
+    });
+}
+
+#[test]
+fn git_ref_rejects_a_file_over_the_discovered_file_cap() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q"]);
+    write(
+        root,
+        "large.txt",
+        "x".repeat(MAX_DISCOVERED_FILE_BYTES as usize + 1),
+    );
+    commit(root);
+    in_dir(root, || {
+        let error = resolve(None, None, Some("HEAD")).unwrap_err();
+        assert!(error.to_string().contains("1 MiB"), "{error}");
+    });
+}
+
+#[test]
+fn source_loader_has_no_network_or_provider_dependency() {
+    let temp = tempfile::tempdir().unwrap();
+    write(temp.path(), "file.txt", "local\n");
+    in_dir(temp.path(), || {
+        let snapshot = airgap::tools::snapshot::load(Source::Directory(".")).unwrap();
+        assert_eq!(snapshot.file_count, 1);
+        assert_eq!(snapshot.file_paths, ["file.txt"]);
+    });
+    let execution = airgap::gmi::agentbox::ExecutionResult {
+        exit_code: 0,
+        stdout: String::new(),
+        stderr: String::new(),
+        duration_ms: 0,
+        passed: true,
+        stdout_truncated: false,
+        stderr_truncated: false,
+        cleanup_warning: None,
+    };
+    let output = serde_json::to_value(SandboxResult {
+        execution,
+        snapshot_file_count: 1,
+        snapshot_file_paths: vec!["file.txt".into()],
+    })
+    .unwrap();
+    assert_eq!(output["passed"], json!(true));
+    assert_eq!(output["snapshot_file_count"], json!(1));
+    assert_eq!(output["snapshot_file_paths"], json!(["file.txt"]));
+}
