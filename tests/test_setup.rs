@@ -506,3 +506,11 @@ fn symlinked_editor_directories_cannot_redirect_credentials() {
     .is_err());
     assert!(!elsewhere.path().join("mcp.json").exists());
 }
+
+#[test]
+fn star_prompt_is_claimed_only_once_per_home() {
+    let home = tempfile::tempdir().unwrap();
+    assert!(setup::claim_star_prompt(home.path()));
+    assert!(!setup::claim_star_prompt(home.path()));
+    assert!(home.path().join(".airgap/star-prompt-shown").is_file());
+}

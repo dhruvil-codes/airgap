@@ -745,6 +745,30 @@ a:hover > .star-ic {
   fill: #f5a524;
   transform: rotate(-12deg) scale(1.08);
 }
+.star-count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--card);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--ink-2);
+  animation: star-in 0.3s var(--ease) both;
+}
+@keyframes star-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .star-count {
+    animation: none;
+  }
+}
 .nav-action--primary {
   color: var(--ink);
 }

@@ -236,6 +236,9 @@ pub fn run(verbose: bool) -> Result<()> {
             client_names(&paths).join(", ")
         );
     }
+    if failed == 0 {
+        setup::star_prompt_once(setup::home_dir().as_deref());
+    }
     ensure!(
         failed == 0,
         "{failed} check{} failed{}",

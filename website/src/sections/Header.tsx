@@ -35,9 +35,48 @@ function MenuLinks({ items }: { items: NavLink[] }) {
   );
 }
 
+const STARS_KEY = "airgap:gh-stars";
+const STARS_TTL_MS = 60 * 60 * 1000;
+
+const compact = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, "")}k`);
+
+// Fetched after mount so the prerendered header matches the first client render. Cached per tab for an hour to stay
+// well inside GitHub's unauthenticated rate limit.
+function useStarCount() {
+  const [stars, setStars] = useState<number | null>(null);
+  useEffect(() => {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(STARS_KEY) ?? "null") as { n: number; at: number } | null;
+      if (cached && Date.now() - cached.at < STARS_TTL_MS) {
+        setStars(cached.n);
+        return;
+      }
+    } catch {
+      // Ignore unreadable cache and refetch.
+    }
+    const ctrl = new AbortController();
+    fetch("https://api.github.com/repos/dhruvil-codes/airgap", { signal: ctrl.signal, headers: { Accept: "application/vnd.github+json" } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((repo: { stargazers_count?: unknown } | null) => {
+        const n = repo?.stargazers_count;
+        if (typeof n !== "number") return;
+        setStars(n);
+        try {
+          sessionStorage.setItem(STARS_KEY, JSON.stringify({ n, at: Date.now() }));
+        } catch {
+          // Storage blocked; the count still shows for this page view.
+        }
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, []);
+  return stars;
+}
+
 export function Header() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+  const stars = useStarCount();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -98,6 +137,11 @@ export function Header() {
           <a className="nav-action hide-sm" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
             <Star size={15} strokeWidth={1.8} className="star-ic" />
             Star on GitHub
+            {stars !== null && (
+              <span className="star-count" aria-label={`${stars} stars`}>
+                {compact(stars)}
+              </span>
+            )}
           </a>
           <Dialog.Root open={open} onOpenChange={setOpen}>
             <Dialog.Trigger className="menu-btn" aria-label="Open menu">

@@ -1,0 +1,35 @@
+{
+  "name": "airgap",
+  "displayName": "airgap",
+  "version": "0.2.1",
+  "description": "Zero-trust microVM execution boundary for AI coding agents. Verify PRs, test patches, scan for prompt injection, audit dependency manifests, and scrub secrets from logs.",
+  "author": { "name": "Dhruvil Mistry", "url": "https://github.com/dhruvil-codes" },
+  "homepage": "https://www.useairgap.dev",
+  "repository": "https://github.com/dhruvil-codes/airgap",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["security", "sandbox", "microvm", "mcp", "prompt-injection", "supply-chain", "secret-redaction"],
+  "mcpServers": {
+    "airgap": {
+      "command": "npx",
+      "args": ["-y", "airgap-mcp"],
+      "env": {
+        "GMI_AGENTBOX_API_KEY": "${user_config.gmi_agentbox_api_key}",
+        "GMI_MAAS_API_KEY": "${user_config.gmi_maas_api_key}"
+      }
+    }
+  },
+  "userConfig": {
+    "gmi_agentbox_api_key": {
+      "type": "string",
+      "title": "GMI AgentBox API key",
+      "description": "Needed for airgap_sandbox_run, airgap_verify_patch, airgap_verify_pr and airgap_audit_repo. Leave empty to use only the local scanners.",
+      "sensitive": true
+    },
+    "gmi_maas_api_key": {
+      "type": "string",
+      "title": "GMI MaaS API key",
+      "description": "Needed for airgap_scan_injection and airgap_audit_repo. Leave empty to use only the local scanners.",
+      "sensitive": true
+    }
+  }
+}

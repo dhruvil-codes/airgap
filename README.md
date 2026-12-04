@@ -9,9 +9,16 @@
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)](#quickstart)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 [![M8ven Verified](https://m8ven.ai/badge/mcp/dhruvil-codes-airgap-18iqsu?v=16768bd47f5aa81878ca6f0ee5389a3e&variant=verified)](https://m8ven.ai/mcp/dhruvil-codes-airgap-18iqsu?s=readme)
+[![dhruvil-codes/airgap MCP server](https://glama.ai/mcp/servers/dhruvil-codes/airgap/badges/score.svg)](https://glama.ai/mcp/servers/dhruvil-codes/airgap)
 [![airgap MCP on mcprush](https://mcprush.com/badge/dhruvil-codes-airgap-mcp/score.svg)](https://mcprush.com/to/dhruvil-codes-airgap-mcp?ref=badge)
 
-**Disposable GMI AgentBox microVM execution, supply-chain auditing, and secret-redacting security boundary for AI coding agents.**
+**Let your agent run anything. Just not on your machine.** airgap runs your coding agent's installs, builds and tests in disposable microVMs, scans untrusted text for prompt injection, and scrubs secrets from logs.
+
+<p align="center">
+  <img src="docs/assets/demo-verify-pr.gif" alt="An agent is asked to verify a GitHub pull request; airgap scans it, checks out the PR in a microVM, runs the tests and returns a verified result card." width="100%">
+</p>
+
+<p align="center">If airgap keeps something nasty off your machine, <a href="https://github.com/dhruvil-codes/airgap/stargazers">a ⭐ on GitHub</a> helps other people find it.</p>
 
 ## What is airgap?
 
@@ -106,6 +113,15 @@ npx -y airgap-mcp                 # start the stdio MCP server
 npx -y airgap-mcp setup --yes     # or run the normal setup flow
 ```
 
+In Claude Code you can also install it as a plugin, which prompts for the GMI keys:
+
+```sh
+claude plugin marketplace add dhruvil-codes/airgap
+claude plugin install airgap@useairgap
+```
+
+If you also run `airgap setup` for Claude Code, remove one of the two `airgap` server entries.
+
 If no release is published yet, or you prefer source, use Cargo (Rust 1.89+ and a native linker):
 
 ```sh
@@ -140,6 +156,7 @@ Reload your editor and prompt normally. The server instructions and routing rule
 
 | You say | The agent calls |
 | --- | --- |
+| "use airgap to verify PR #2313" | `airgap_verify_pr`: injection scan and manifest audit, then a SHA-pinned checkout, build and tests in one microVM |
 | "use airgap and run tests" | `airgap_audit_supply` on the manifest, then `airgap_sandbox_run` |
 | "use airgap to verify this PR diff" | `airgap_verify_patch` (falls back to `airgap_sandbox_run` on a provider error) |
 | "use airgap to audit dependencies" | `airgap_audit_supply` |
@@ -237,6 +254,7 @@ Sandbox and verification cards have the same frame. Their duration includes remo
 
 | Tool | Runs in | What it does |
 | --- | --- | --- |
+| `airgap_verify_pr` | AgentBox + MaaS | Verifies a GitHub pull request in one call: scans the PR text for prompt injection and audits changed manifests in parallel, then checks out the exact audited head SHA inside a microVM, builds if needed and runs the tests (only the changed tests when it can pick them safely). Blocks before provisioning if the audit finds high-risk install scripts. |
 | `airgap_sandbox_run` | AgentBox | Runs a command against an explicit file snapshot. Picks a Rust, Node.js or Python image from the files, or uses `image`. Returns exit code, redacted stdout/stderr and duration. |
 | `airgap_verify_patch` | AgentBox | Applies a unified diff to a clean base snapshot and runs the test command. Verified only with exit 0, untruncated logs and a recognized Rust or pytest summary. If the provider returns an error (currently HTTP 403 on the tested account), agents are told to apply the diff and run tests with `airgap_sandbox_run`. |
 | `airgap_scan_injection` | MaaS | Classifies issue, PR, log or feedback text as clean, suspicious or malicious. Text is redacted locally first; malformed model output never yields a clean verdict. |
@@ -264,6 +282,7 @@ Read the [threat model](docs/security-model.md) and the [security policy](SECURI
 - [Architecture and source map](docs/architecture.md)
 - [Threat model](docs/security-model.md)
 - [Validation results and known limitations](docs/validation.md)
+- [Browse the tools in Glama's MCP Inspector](https://glama.ai/mcp/servers/dhruvil-codes/airgap)
 - [Releasing](docs/releasing.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md)
 
 ## Development
@@ -283,8 +302,15 @@ Tests run offline against local HTTP mocks and a real stdio child process; they 
 > [!NOTE]
 > AI coding agents such as Claude Code, Cursor, Droid and Windsurf routinely run untrusted scripts, build unfamiliar repositories, reproduce issues and execute test suites. Doing that on a developer workstation exposes it to malicious install hooks, supply-chain attacks and credential theft. airgap is a local [Model Context Protocol](https://modelcontextprotocol.io/) server that moves that execution into disposable GMI cloud microVMs, and scrubs secrets locally before logs or untrusted text are shown or sent to a model. Submitted commands never run on your machine.
 
-> [!WARNING]
-> Early development. Offline tests and release builds pass on Linux, macOS and Windows. Live sandbox runs and inference work on the tested account; live patch verification currently gets HTTP 403 from GMI. See the [validation record](docs/validation.md).
+## Known limitations
+
+airgap is in early development. Offline tests and release builds pass on Linux, macOS and Windows. Live sandbox runs and inference work on the tested account, but live `airgap_verify_patch` runs currently get HTTP 403 from GMI, so agents fall back to `airgap_sandbox_run`. The first run for each image builds a template, which can take minutes. See the [validation record](docs/validation.md) for what has been tested.
+
+## Star history
+
+<a href="https://star-history.com/#dhruvil-codes/airgap&Date">
+  <img src="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date" alt="Star history chart for dhruvil-codes/airgap" width="100%">
+</a>
 
 ## License
 

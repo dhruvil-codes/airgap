@@ -67,7 +67,9 @@ Rules cannot disable other tools, approve a server or guarantee agent behavior. 
 
 When every check passes, doctor prints a two-line summary. Failed checks are always printed with a suggested fix. `--verbose` or `-v` lists every check and registered config path. In a terminal, a spinner runs on stderr while the network checks are in flight.
 
-Sub-second completion is not guaranteed. Doctor is read-only: it does not launch a sandbox, run an inference completion, prove isolation or verify client approvals. The known live patch-verification HTTP 403 can still occur after eligibility checks pass.
+Sub-second completion is not guaranteed. Doctor does not change any editor or provider state: it does not launch a sandbox, run an inference completion, prove isolation or verify client approvals. The known live patch-verification HTTP 403 can still occur after eligibility checks pass.
+
+The first time setup completes or doctor passes in an interactive terminal, airgap prints one line asking for a GitHub star and creates `~/.airgap/star-prompt-shown` so it never asks again. It is skipped when output is not a terminal, when `CI` is set, or when `AIRGAP_NO_STAR_PROMPT` is set.
 
 ## Installer options
 

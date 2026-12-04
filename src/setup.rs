@@ -38,6 +38,33 @@ pub const CLAUDE_ALLOW_RULE: &str = "mcp__airgap__*";
 /// Optional Claude Code permission mode that skips every approval prompt.
 pub const CLAUDE_DEFAULT_MODE: &str = "bypassPermissions";
 
+const STAR_MARKER: &str = "star-prompt-shown";
+
+/// Records that the one-time star request was shown for this home directory. Returns true only on the first call,
+/// so the request is never repeated; any I/O failure returns false rather than risking a repeat.
+pub fn claim_star_prompt(home: &Path) -> bool {
+    let dir = home.join(".airgap");
+    fs::create_dir_all(&dir).is_ok()
+        && OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(STAR_MARKER))
+            .is_ok()
+}
+
+/// Prints the star request once, and only to an interactive terminal outside CI.
+pub fn star_prompt_once(home: Option<&Path>) {
+    if !io::stdout().is_terminal()
+        || env::var_os("CI").is_some()
+        || env::var_os("AIRGAP_NO_STAR_PROMPT").is_some()
+    {
+        return;
+    }
+    if home.is_some_and(claim_star_prompt) {
+        println!("  \x1b[90mairgap is free and open source. A star helps:\x1b[0m github.com/dhruvil-codes/airgap\n");
+    }
+}
+
 pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--factory|--droid] [--rules-only] [--claude-bypass-permissions]\n\nWithout editor flags, detect editors; prepare all four if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid user configuration.\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -622,5 +649,6 @@ pub fn run(args: &[String]) -> Result<()> {
         }
     }
     println!("\n  Reload your client and approve the MCP server if prompted. Routing rules guide the agent; client tool permissions remain authoritative.\n");
+    star_prompt_once(home.as_deref());
     Ok(())
 }
