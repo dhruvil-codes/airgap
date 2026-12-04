@@ -277,18 +277,20 @@ fn read_git_blobs(blobs: &[(Vec<u8>, String)]) -> Result<Snapshot> {
         .stdin
         .take()
         .context("git cat-file stdin unavailable")?;
+    let object_ids = blobs.iter().map(|(oid, _)| oid.clone()).collect::<Vec<_>>();
+    let writer = std::thread::spawn(move || -> std::io::Result<()> {
+        for oid in object_ids {
+            input.write_all(&oid)?;
+            input.write_all(b"\n")?;
+        }
+        input.flush()
+    });
     let mut output = BufReader::new(
         child
             .stdout
             .take()
             .context("git cat-file stdout unavailable")?,
     );
-    for (oid, _) in blobs {
-        input.write_all(oid)?;
-        input.write_all(b"\n")?;
-    }
-    input.flush()?;
-    drop(input);
     let mut files = Files::new();
     let mut total_bytes = 0usize;
     for (expected_oid, path) in blobs {
@@ -326,6 +328,9 @@ fn read_git_blobs(blobs: &[(Vec<u8>, String)]) -> Result<Snapshot> {
             "duplicate git tree path"
         );
     }
+    writer
+        .join()
+        .map_err(|_| anyhow::anyhow!("git cat-file writer stopped"))??;
     let status = child.wait().context("could not wait for git cat-file")?;
     ensure!(status.success(), "git cat-file failed");
     Snapshot::new(files)

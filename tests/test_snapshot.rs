@@ -355,6 +355,22 @@ fn git_ref_rejects_an_ambiguous_short_object_prefix() {
 }
 
 #[test]
+fn git_ref_drains_blob_output_while_writing_many_object_ids() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q"]);
+    for index in 0..2000 {
+        write(root, &format!("src/file-{index:04}.txt"), "x".repeat(1024));
+    }
+    commit(root);
+    in_dir(root, || {
+        let snapshot = resolve(None, None, Some("HEAD")).unwrap();
+        assert_eq!(snapshot.file_count, 2000);
+        assert_eq!(snapshot.files["src/file-1999.txt"].len(), 1024);
+    });
+}
+
+#[test]
 fn git_ref_rejects_a_committed_submodule() {
     let temp = tempfile::tempdir().unwrap();
     let inner = tempfile::tempdir().unwrap();
