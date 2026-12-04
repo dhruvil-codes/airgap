@@ -270,7 +270,7 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Check the raw text of a package.json, requirements.txt or Cargo.toml for install-time code (npm lifecycle scripts, Cargo build scripts) and dependencies from git URLs, local paths or other non-registry sources. Runs locally with heuristics only (no advisory database, scripts are not executed or read). Returns risk_score (low or high) and flagged_scripts; it only reports and never blocks anything itself. TRIGGER AUTOMATICALLY before installing dependencies of an unfamiliar repository; airgap_verify_pr already runs it for PRs.",
+        description = "Check the raw text of a package.json, requirements.txt or Cargo.toml for install-time code (npm lifecycle scripts, Cargo build scripts) dependencies from git URLs, local paths or other non-registry sources, and dependency names one edit away from a popular npm, PyPI or crates.io package (possible typosquats). Runs locally with heuristics only (no advisory database, scripts are not executed or read). Returns risk_score (low or high) and flagged_scripts; it only reports and never blocks anything itself. TRIGGER AUTOMATICALLY before installing dependencies of an unfamiliar repository; airgap_verify_pr already runs it for PRs.",
         annotations(
             title = "Audit a dependency manifest",
             read_only_hint = true,

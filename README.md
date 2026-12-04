@@ -259,7 +259,7 @@ Sandbox and verification cards have the same frame. Their duration includes remo
 | `airgap_verify_patch` | AgentBox | Applies a unified diff to a clean base snapshot and runs the test command. Verified only with exit 0, untruncated logs and a recognized Rust or pytest summary. On the tested account GMI currently rejects this execution with HTTP 403; the error says so and the diff is reported as untested. |
 | `airgap_scan_injection` | MaaS + Local | Classifies issue, PR, log or feedback text as clean, suspicious or malicious. Local pattern heuristics always run; text is redacted before it goes to the model. A heuristic hit or malformed model output never yields a clean verdict. Without `GMI_MAAS_API_KEY` only the heuristics run and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | Local | Scrubs private keys, known token formats, credential assignments and high-entropy strings. Sends nothing to the cloud. |
-| `airgap_audit_supply` | Local | Flags install-time scripts and alternate dependency sources in `package.json`, `requirements.txt` or `Cargo.toml`. Heuristics only; no advisory database. |
+| `airgap_audit_supply` | Local | Flags install-time scripts, alternate dependency sources and possible typosquats (names one edit away from a popular package) in `package.json`, `requirements.txt` or `Cargo.toml`. Heuristics only; no advisory database. |
 | `airgap_configure` | Local | Changes the default model and timeout (1–1800 s) for later calls. |
 | `airgap_audit_repo` | AgentBox + MaaS | Six-phase defensive static review of explicit files. Findings must quote the exact source line; runtime exploitability is not tested. |
 

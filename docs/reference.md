@@ -66,7 +66,7 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 | `airgap_verify_patch` | `diff`, `test_command`, **`files`**; optional `image`, `timeout_secs` | Applies a diff to the supplied base snapshot using `git apply --check` and `git apply`, then runs tests. Returns execution evidence and an unsigned SHA-256 receipt. |
 | `airgap_scan_injection` | `text_content`; optional `source_label` | MaaS classification into clean, suspicious, or malicious, plus local pattern heuristics reported in `heuristic_findings`. Invalid, truncated or refused output is an error, never a clean verdict, and any heuristic hit upgrades clean to suspicious. Without `GMI_MAAS_API_KEY` only the heuristics run: `model_scanned` is false and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | `raw_text` | Local regex and entropy scrubbing with a merged-match count. |
-| `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content` | Local review of lifecycle hooks, explicit build scripts and alternate dependency sources. |
+| `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content` | Local review of lifecycle hooks, explicit build scripts, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). |
 | `airgap_configure` | optional `model`, `timeout_seconds` | Atomically changes defaults for subsequent requests. Does not change provider URLs or credentials. |
 | `airgap_audit_repo` | `files`; optional `image` | Fixed remote inventory followed by six defensive static-review phases. Returns report Markdown, source-reviewed findings, rejected hypotheses and a receipt. |
 
