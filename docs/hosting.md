@@ -38,7 +38,7 @@ airgap serve --host 0.0.0.0 --port 8080 --require-byok
 
 Endpoints:
 - `POST /mcp`, `GET /mcp`, `DELETE /mcp`: MCP Streamable HTTP / SSE transport (16 MiB body limit).
-- `GET /healthz`: unauthenticated JSON health check (`{"status":"ok","service":"airgap","version":"0.2.0"}`).
+- `GET /healthz`: unauthenticated JSON health check (`{"status":"ok","service":"airgap","version":"0.3.0"}`).
 
 ### Deploying to Fly.io
 
