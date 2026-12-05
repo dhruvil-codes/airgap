@@ -107,6 +107,7 @@ async fn run_resolves_directory_snapshot_when_starting_kept_sandbox() {
     let result = airgap::tools::sandbox::run(
         &agentbox,
         airgap::tools::sandbox::SandboxRequest {
+            max_output_chars: None,
             command: "cargo test".into(),
             files: None,
             dir: Some(".".into()),

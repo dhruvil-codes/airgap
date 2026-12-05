@@ -500,6 +500,7 @@ fn source_loader_has_no_network_or_provider_dependency() {
             snapshot_file_paths: vec!["file.txt".into()],
             snapshot_paths_truncated: false,
         },
+        output_compacted: false,
     })
     .unwrap();
     assert_eq!(output["passed"], json!(true));

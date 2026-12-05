@@ -233,6 +233,7 @@ fn pr_target_parsing_rejects_non_github_and_traversal() {
     use airgap::tools::pr::{build_pr_script, parse_pr_target, PrVerifyRequest};
 
     let req = PrVerifyRequest {
+        max_output_chars: None,
         pr_url: Some("https://github.com/Nano-Collective/nanocoder/pull/2313/files".into()),
         repo: None,
         pr_number: None,

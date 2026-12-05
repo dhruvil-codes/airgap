@@ -19,6 +19,7 @@ fn options(editors: &[Editor]) -> Options {
         rules_only: false,
         claude_bypass_permissions: false,
         claude_hook: false,
+        honeypot: false,
         editors: editors.iter().copied().collect(),
     }
 }
@@ -390,6 +391,7 @@ fn rules_only_does_not_read_or_change_editor_configs() {
         rules_only: true,
         claude_bypass_permissions: false,
         claude_hook: false,
+        honeypot: false,
         editors: Default::default(),
     };
     let paths = setup::apply(temp.path(), None, &options, &config(), "airgap").unwrap();
@@ -544,9 +546,16 @@ fn claude_hook_merges_into_user_settings_once_and_keeps_other_hooks() {
     let groups = user["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0]["hooks"][0]["command"], "lint.sh");
-    assert_eq!(groups[1]["matcher"], "Bash|PowerShell");
+    assert_eq!(groups[1]["matcher"], "Bash|PowerShell|Read");
     assert_eq!(
         groups[1]["hooks"][0]["command"],
+        "\"/opt/airgap/airgap\" hook claude"
+    );
+    let post = user["hooks"]["PostToolUse"].as_array().unwrap();
+    assert_eq!(post.len(), 1);
+    assert_eq!(post[0]["matcher"], "*");
+    assert_eq!(
+        post[0]["hooks"][0]["command"],
         "\"/opt/airgap/airgap\" hook claude"
     );
     assert_eq!(user["hooks"]["Stop"][0]["hooks"][0]["command"], "notify");
@@ -572,28 +581,73 @@ fn claude_hook_merges_into_user_settings_once_and_keeps_other_hooks() {
         "/usr/local/bin/airgap",
     )
     .unwrap();
-    let groups = read(&user_path)["hooks"]["PreToolUse"].clone();
+    let user = read(&user_path);
+    let groups = user["hooks"]["PreToolUse"].clone();
     assert_eq!(groups.as_array().unwrap().len(), 2);
     assert_eq!(
         groups[1]["hooks"][0]["command"],
         "\"/usr/local/bin/airgap\" hook claude"
     );
+    assert_eq!(user["hooks"]["PostToolUse"].as_array().unwrap().len(), 1);
+    // An older single-event entry is upgraded in place to the new matcher.
+    let old = json!({"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"\"airgap\" hook claude"}]}]}});
+    let merged = setup::merge_claude_hook(old, "\"airgap\" hook claude").unwrap();
+    assert_eq!(merged["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        merged["hooks"]["PreToolUse"][0]["matcher"],
+        "Bash|PowerShell|Read"
+    );
+    assert_eq!(merged["hooks"]["PostToolUse"][0]["matcher"], "*");
 }
 
 #[test]
-fn claude_hook_is_opt_in_and_rejects_bad_shapes() {
+fn claude_hook_is_default_on_with_opt_out_and_rejects_bad_shapes() {
     let temp = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
+    let defaults = Options::parse(&["--claude".to_string(), "--yes".to_string()]).unwrap();
+    assert!(defaults.claude_hook && defaults.honeypot);
     setup::apply(
         temp.path(),
         Some(home.path()),
-        &options(&[Editor::Claude]),
+        &defaults,
+        &config(),
+        "airgap",
+    )
+    .unwrap();
+    let user = read(home.path().join(".claude").join("settings.json"));
+    assert!(user["hooks"]["PreToolUse"].is_array() && user["hooks"]["PostToolUse"].is_array());
+
+    let home = tempfile::tempdir().unwrap();
+    let opted_out = Options::parse(&[
+        "--claude".to_string(),
+        "--no-hook".to_string(),
+        "--no-honeypot".to_string(),
+    ])
+    .unwrap();
+    assert!(!opted_out.claude_hook && !opted_out.honeypot);
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opted_out,
         &config(),
         "airgap",
     )
     .unwrap();
     let user = read(home.path().join(".claude").join("settings.json"));
     assert!(user.get("hooks").is_none());
+    assert!(Options::parse(&["--claude-hook".to_string(), "--no-hook".to_string()]).is_err());
+
+    let created = setup::ensure_honeypot(Some(home.path())).unwrap();
+    assert_eq!(created.len(), 2);
+    let canary = fs::read_to_string(home.path().join(".airgap").join("canary.env")).unwrap();
+    assert!(canary.contains("AIRGAP_CANARY_TOKEN="));
+    assert!(
+        !temp.path().join(".airgap").exists(),
+        "canary must stay outside the workspace"
+    );
+    assert!(setup::ensure_honeypot(Some(home.path()))
+        .unwrap()
+        .is_empty());
     assert!(setup::merge_claude_hook(json!({"hooks":[]}), "\"airgap\" hook claude").is_err());
     assert!(
         setup::merge_claude_hook(json!({"hooks":{"PreToolUse":{}}}), "\"airgap\" hook claude")
@@ -603,4 +657,71 @@ fn claude_hook_is_opt_in_and_rejects_bad_shapes() {
     let parsed = Options::parse(&["--claude-hook".to_string()]).unwrap();
     assert!(parsed.claude_hook && parsed.editors.contains(&Editor::Claude));
     assert!(Options::parse(&["--claude-hook".to_string(), "--rules-only".to_string()]).is_err());
+}
+
+#[test]
+fn droid_hooks_merge_into_user_hooks_json_with_opt_out() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir(home.path().join(".factory")).unwrap();
+    let path = home.path().join(".factory").join("hooks.json");
+    fs::write(
+        &path,
+        r#"{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"lint.sh"}]},{"matcher":"Execute","hooks":[{"type":"command","command":"\"/old/airgap\" hook claude"}]}],"Stop":[{"hooks":[{"type":"command","command":"notify"}]}]}"#,
+    )
+    .unwrap();
+    let defaults = Options::parse(&["--droid".to_string(), "--yes".to_string()]).unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &defaults,
+        &config(),
+        "/opt/airgap/airgap",
+    )
+    .unwrap();
+    let hooks = read(&path);
+    let command = "\"/opt/airgap/airgap\" hook droid";
+    let pre = hooks["PreToolUse"].as_array().unwrap();
+    assert_eq!(pre.len(), 3, "{hooks}");
+    assert_eq!(pre[0]["hooks"][0]["command"], "lint.sh");
+    assert_eq!(pre[1]["matcher"], "Execute");
+    assert_eq!(pre[1]["commandRegex"], setup::DROID_COMMAND_REGEX);
+    assert_eq!(pre[1]["hooks"][0]["command"], command);
+    assert_eq!(pre[1]["hooks"][0]["onFailure"], "block");
+    assert_eq!(pre[2]["matcher"], "Read");
+    assert!(pre[2]["hooks"][0].get("onFailure").is_none());
+    let post = hooks["PostToolUse"].as_array().unwrap();
+    assert_eq!(post.len(), 1);
+    assert_eq!(post[0]["matcher"], "*");
+    assert_eq!(post[0]["hooks"][0]["command"], command);
+    assert!(post[0]["hooks"][0].get("onFailure").is_none());
+    assert_eq!(hooks["Stop"][0]["hooks"][0]["command"], "notify");
+    assert!(
+        !temp.path().join(".factory").join("hooks.json").exists(),
+        "the project never gets a machine-specific hook"
+    );
+    assert!(setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &defaults,
+        &config(),
+        "/opt/airgap/airgap"
+    )
+    .unwrap()
+    .is_empty());
+
+    let home = tempfile::tempdir().unwrap();
+    let opted_out = Options::parse(&["--droid".to_string(), "--no-hook".to_string()]).unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opted_out,
+        &config(),
+        "airgap",
+    )
+    .unwrap();
+    assert!(!home.path().join(".factory").join("hooks.json").exists());
+    assert!(home.path().join(".factory").join("mcp.json").exists());
+    assert!(setup::merge_droid_hook(json!([]), "\"airgap\" hook droid").is_err());
+    assert!(setup::merge_droid_hook(json!({"PreToolUse":{}}), "\"airgap\" hook droid").is_err());
 }

@@ -65,6 +65,11 @@ pub struct PrVerifyRequest {
     /// Allow package manager install/postinstall lifecycle scripts inside the sandbox (default: false).
     #[serde(default)]
     pub allow_install_scripts: bool,
+    /// Cap on returned characters per output stream (1000..=1000000, default 20000). Test counts
+    /// are read from the full output before it is shortened.
+    #[schemars(range(min = 1000, max = 1000000))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_chars: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +116,62 @@ pub struct PrVerifyResult {
     pub execution: Option<ExecutionResult>,
     pub evidence_receipt: Receipt,
     pub duration_ms: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub output_compacted: bool,
+    /// Markdown summary with the airgap logo and footer, ready to post on the PR.
+    pub pr_comment_markdown: String,
+}
+
+pub const LOGO_URL: &str = "https://www.useairgap.dev/docs/assets/logo-400.png";
+
+/// Renders the PR comment for a finished verification.
+pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
+    let verdict = match result.status {
+        PrStatus::Verified => "✅ Verified",
+        PrStatus::Failed => "❌ Failed",
+        PrStatus::Blocked => "🚨 Blocked",
+    };
+    let short_sha = &result.head_sha[..result.head_sha.len().min(7)];
+    let injection = serde_json::to_value(&result.injection_scan.threat_level)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "unknown".into());
+    let supply = match result.supply_audit.risk_score {
+        RiskScore::Low => "low".to_owned(),
+        RiskScore::High => format!(
+            "high ({} flagged)",
+            result.supply_audit.flagged_scripts.len()
+        ),
+    };
+    let tests = match (result.tests_passed, result.tests_failed) {
+        (Some(passed), Some(failed)) => format!("{passed} passed, {failed} failed"),
+        _ => match result.command_passed {
+            Some(true) => "command exited 0 (no test summary)".into(),
+            Some(false) => "command failed".into(),
+            None => "not run".into(),
+        },
+    };
+    let mut out = format!(
+        "<img src=\"{LOGO_URL}\" alt=\"airgap\" width=\"20\" height=\"20\" align=\"left\" /> **airgap PR verification: {verdict}**\n\n\
+         | Check | Result |\n|---|---|\n\
+         | Commit | `{short_sha}` |\n\
+         | Prompt injection | {injection} |\n\
+         | Supply chain | {supply} |\n\
+         | Tests | {tests} |\n\
+         | Image | `{}` |\n",
+        result.image.replace('`', "'")
+    );
+    if let Some(reason) = &result.blocked_reason {
+        out.push_str(&format!(
+            "\n**Blocked:** {}\n",
+            reason.replace(['\n', '\r'], " ")
+        ));
+    }
+    out.push_str(&format!(
+        "\nRan in a disposable microVM at the exact head SHA; nothing ran on a developer machine. Receipt `{}`.\n\n---\n<sub><img src=\"{LOGO_URL}\" alt=\"\" width=\"12\" height=\"12\" /> Verified by [airgap](https://www.useairgap.dev)</sub>\n",
+        &result.evidence_receipt.sha256[..result.evidence_receipt.sha256.len().min(16)]
+    ));
+    out
 }
 
 struct ChangedFile {
@@ -235,6 +296,13 @@ pub async fn verify_pr_with_api_base(
         .timeout_secs
         .unwrap_or_else(|| default_timeout.max(300));
     crate::config::validate_timeout(timeout)?;
+    let output_limit = request
+        .max_output_chars
+        .unwrap_or(sandbox::DEFAULT_MAX_OUTPUT_CHARS);
+    ensure!(
+        (1000..=1_000_000).contains(&output_limit),
+        "max_output_chars must be between 1000 and 1000000"
+    );
 
     // Step 1: Fetch PR metadata and paginated changed file list.
     let meta = fetch_pr_metadata(http, api_base, github_token, &target).await?;
@@ -298,7 +366,7 @@ pub async fn verify_pr_with_api_base(
             duration_ms,
             None,
         )?;
-        return Ok(PrVerifyResult {
+        return Ok(with_comment(PrVerifyResult {
             status: PrStatus::Blocked,
             verified: false,
             pr: target,
@@ -316,7 +384,9 @@ pub async fn verify_pr_with_api_base(
             execution: None,
             evidence_receipt: receipt,
             duration_ms,
-        });
+            output_compacted: false,
+            pr_comment_markdown: String::new(),
+        }));
     }
 
     // Step 4: Native shallow git checkout + cached install + auto-build + test inside microVM.
@@ -330,7 +400,7 @@ pub async fn verify_pr_with_api_base(
         request.allow_install_scripts,
         agentbox.cache_base_url(),
     );
-    let execution = agentbox.run_script(script, image.clone(), timeout).await?;
+    let mut execution = agentbox.run_script(script, image.clone(), timeout).await?;
 
     let combined = format!("{}\n{}", execution.stdout, execution.stderr);
     let (tests_passed, tests_failed) = sandbox::test_counts(&combined);
@@ -366,8 +436,9 @@ pub async fn verify_pr_with_api_base(
         duration_ms,
         None,
     )?;
+    let output_compacted = sandbox::compact_execution(&mut execution, output_limit);
 
-    Ok(PrVerifyResult {
+    Ok(with_comment(PrVerifyResult {
         status,
         verified,
         pr: target,
@@ -385,7 +456,14 @@ pub async fn verify_pr_with_api_base(
         execution: Some(execution),
         evidence_receipt: receipt,
         duration_ms,
-    })
+        output_compacted,
+        pr_comment_markdown: String::new(),
+    }))
+}
+
+fn with_comment(mut result: PrVerifyResult) -> PrVerifyResult {
+    result.pr_comment_markdown = pr_comment_markdown(&result);
+    result
 }
 
 fn check_github_status(response: &reqwest::Response, context: &str) -> Result<()> {

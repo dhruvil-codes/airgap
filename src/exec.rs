@@ -12,6 +12,7 @@ use crate::{
         agentbox::{detect_image, validate_files, AgentBox, Files},
         http_client,
     },
+    honeypot::Honeytokens,
     tools::{sandbox::resolve, snapshot::Snapshot},
 };
 
@@ -32,6 +33,8 @@ command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
                       --file, --dir and --git-ref cannot be combined
       --image IMAGE   container image; default picks Node.js, Python or Rust from the files
       --timeout SECS  command timeout, 1..1800 (default 120)
+      --no-echo-token leave the matched honeytoken out of tripwire errors
+                      (same as AIRGAP_HONEYTOKEN_NO_ECHO=1)
 
 Output is redacted before it is printed. Exits with the command's exit code, or 1 when it was
 killed or the run failed. Requires GMI_AGENTBOX_API_KEY (or GMI_API_KEY). The VM has outbound
@@ -44,6 +47,7 @@ pub struct ExecArgs {
     pub git_ref: Option<String>,
     pub image: Option<String>,
     pub timeout_secs: u64,
+    pub no_echo_token: bool,
     pub command: String,
 }
 
@@ -55,6 +59,7 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
         git_ref: None,
         image: None,
         timeout_secs: 120,
+        no_echo_token: false,
         command: String::new(),
     };
     let mut args = args.iter();
@@ -81,6 +86,7 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
                     .context("--timeout must be a whole number of seconds")?;
                 validate_timeout(parsed.timeout_secs)?;
             }
+            "--no-echo-token" => parsed.no_echo_token = true,
             "--" => {
                 parsed.command = args.map(String::as_str).collect::<Vec<_>>().join(" ");
                 break;
@@ -161,6 +167,12 @@ pub fn run(args: &[String]) -> Result<i32> {
         .image
         .clone()
         .unwrap_or_else(|| detect_image(&files).into());
+    let mut honeytokens = Honeytokens::load();
+    if parsed.no_echo_token {
+        honeytokens = honeytokens.without_echo();
+    }
+    honeytokens.check_outgoing("the sandbox command", &parsed.command)?;
+    honeytokens.check_files(&files)?;
     eprintln!(
         "airgap: running in {}; {} file(s) uploaded",
         config.describe_sandbox(&image),
@@ -171,7 +183,8 @@ pub fn run(args: &[String]) -> Result<i32> {
         .enable_all()
         .build()?;
     let outcome = runtime.block_on(async {
-        let agentbox = AgentBox::new(http_client()?, Arc::new(config));
+        let agentbox =
+            AgentBox::new(http_client()?, Arc::new(config)).with_honeytokens(Arc::new(honeytokens));
         let outcome = tokio::select! {
             result = agentbox.run(parsed.command, files, Some(image), parsed.timeout_secs) => result,
             _ = tokio::signal::ctrl_c() => Err(anyhow::anyhow!("interrupted; the sandbox was deleted")),
@@ -243,6 +256,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(parsed.dir.as_deref(), Some("src"));
+        assert!(!parsed.no_echo_token);
+        assert!(
+            parse(&args(&["--no-echo-token", "--", "ls"]))
+                .unwrap()
+                .unwrap()
+                .no_echo_token
+        );
         assert!(parsed.files.is_empty() && parsed.git_ref.is_none());
         let parsed = parse(&args(&["--git-ref", "HEAD~1", "--", "ls"]))
             .unwrap()

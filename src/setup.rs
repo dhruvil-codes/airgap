@@ -65,7 +65,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
     }
 }
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--factory|--droid] [--rules-only] [--claude-bypass-permissions] [--claude-hook]\n\nWithout editor flags, detect editors; prepare all four if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid user configuration.\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--claude-hook adds a PreToolUse hook to ~/.claude/settings.json that blocks host installs, builds and\ntests in Bash and PowerShell and tells the agent to use airgap_sandbox_run (implies --claude).\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--factory|--droid] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all four if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid user configuration.\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -75,27 +75,47 @@ pub enum Editor {
     Factory,
 }
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Options {
     pub yes: bool,
     pub rules_only: bool,
     pub claude_bypass_permissions: bool,
+    /// Install the Claude Code and Factory Droid hooks for the agents being configured
+    /// (default on; `--no-hook` turns both off).
     pub claude_hook: bool,
+    /// Create the default honeytoken and canary file (default on).
+    pub honeypot: bool,
     pub editors: BTreeSet<Editor>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            yes: false,
+            rules_only: false,
+            claude_bypass_permissions: false,
+            claude_hook: true,
+            honeypot: true,
+            editors: BTreeSet::new(),
+        }
+    }
 }
 
 impl Options {
     pub fn parse(args: &[String]) -> Result<Self> {
         let mut options = Self::default();
+        let mut explicit_hook = false;
         for arg in args {
             match arg.as_str() {
                 "--yes" | "-y" => options.yes = true,
                 "--rules-only" => options.rules_only = true,
                 "--claude-bypass-permissions" => options.claude_bypass_permissions = true,
                 "--claude-hook" => {
-                    options.claude_hook = true;
+                    explicit_hook = true;
                     options.editors.insert(Editor::Claude);
                 }
+                "--no-hook" => options.claude_hook = false,
+                "--no-honeypot" => options.honeypot = false,
                 "--cursor" => {
                     options.editors.insert(Editor::Cursor);
                 }
@@ -112,8 +132,12 @@ impl Options {
             }
         }
         ensure!(
-            !(options.rules_only && options.claude_hook),
+            !(options.rules_only && explicit_hook),
             "--claude-hook cannot be combined with --rules-only"
+        );
+        ensure!(
+            options.claude_hook || !explicit_hook,
+            "--claude-hook cannot be combined with --no-hook"
         );
         Ok(options)
     }
@@ -341,6 +365,15 @@ pub fn merge_claude_permissions(mut document: Value, bypass_permissions: bool) -
 /// Shell command Claude Code runs for the hook. Forward slashes keep a Windows path valid in
 /// both Git Bash and cmd, which Claude Code may use to run hooks.
 pub fn claude_hook_command(executable: &str) -> Result<String> {
+    hook_command(executable, "claude")
+}
+
+/// Shell command Factory Droid runs for the hook; Droid uses cmd.exe on Windows.
+pub fn droid_hook_command(executable: &str) -> Result<String> {
+    hook_command(executable, "droid")
+}
+
+fn hook_command(executable: &str, client: &str) -> Result<String> {
     ensure!(
         !executable.contains('"'),
         "executable path contains a double quote"
@@ -350,42 +383,126 @@ pub fn claude_hook_command(executable: &str) -> Result<String> {
     } else {
         executable.to_string()
     };
-    Ok(format!("\"{path}\" hook claude"))
+    Ok(format!("\"{path}\" hook {client}"))
 }
 
 fn is_airgap_hook(handler: &Value) -> bool {
-    handler["command"]
-        .as_str()
-        .is_some_and(|command| command.ends_with(" hook claude") && command.contains("airgap"))
+    handler["command"].as_str().is_some_and(|command| {
+        (command.ends_with(" hook claude") || command.ends_with(" hook droid"))
+            && command.contains("airgap")
+    })
 }
 
-/// Add or update the airgap PreToolUse hook in Claude Code settings, in place, keeping every
-/// other hook and setting.
+/// Tool matchers for the airgap hooks, by Claude Code hook event.
+pub const CLAUDE_HOOK_MATCHERS: [(&str, &str); 2] =
+    [("PreToolUse", "Bash|PowerShell|Read"), ("PostToolUse", "*")];
+
+/// Add or update the airgap PreToolUse and PostToolUse hooks in Claude Code settings, in place,
+/// keeping every other hook and setting.
 pub fn merge_claude_hook(mut document: Value, command: &str) -> Result<Value> {
-    let groups = document
+    let events = document
         .as_object_mut()
         .context("Claude settings must be a JSON object")?
         .entry("hooks")
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .context("Claude hooks must be a JSON object")?
-        .entry("PreToolUse")
-        .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .context("Claude hooks.PreToolUse must be an array")?;
-    let handler = json!({"type": "command", "command": command, "timeout": 30});
-    for group in groups.iter_mut() {
-        let Some(handlers) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        if let Some(existing) = handlers.iter_mut().find(|h| is_airgap_hook(h)) {
-            *existing = handler;
-            group["matcher"] = json!("Bash|PowerShell");
-            return Ok(document);
+        .context("Claude hooks must be a JSON object")?;
+    for (event, matcher) in CLAUDE_HOOK_MATCHERS {
+        let groups = events
+            .entry(event)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .with_context(|| format!("Claude hooks.{event} must be an array"))?;
+        let handler = json!({"type": "command", "command": command, "timeout": 30});
+        let existing = groups.iter_mut().find_map(|group| {
+            let index = group
+                .get("hooks")
+                .and_then(Value::as_array)?
+                .iter()
+                .position(is_airgap_hook)?;
+            Some((group, index))
+        });
+        match existing {
+            Some((group, index)) => {
+                group["hooks"][index] = handler;
+                group["matcher"] = json!(matcher);
+            }
+            None => groups.push(json!({"matcher": matcher, "hooks": [handler]})),
         }
     }
-    groups.push(json!({"matcher": "Bash|PowerShell", "hooks": [handler]}));
     Ok(document)
+}
+
+/// JavaScript regular expression Droid tests against each `Execute` command before it starts
+/// the airgap `PreToolUse` hook: every program the hook can block, nested shells, canary paths,
+/// and common network senders a token could leave through. A broader match only costs a hook
+/// run; the hook itself makes the decision.
+pub const DROID_COMMAND_REGEX: &str = r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|make|gmake|cmake|ninja|gradle|gradlew|mvn|mvnw|rake|node|pip|pip3|uv|poetry|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|bash|sh|zsh|dash|pwsh|powershell|cmd|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b|canary|honeytokens|\.airgap";
+
+/// Add or update the airgap hooks in a Factory Droid `hooks.json` (keyed by event name), in
+/// place, keeping every other hook. `PreToolUse` runs on `Execute` commands that match
+/// [`DROID_COMMAND_REGEX`] and fails closed, plus on `Read` for canary reads; `PostToolUse`
+/// runs on every tool and fails open, so a missing binary cannot block every tool result.
+pub fn merge_droid_hook(mut document: Value, command: &str) -> Result<Value> {
+    let events = document
+        .as_object_mut()
+        .context("Droid hooks.json must be a JSON object")?;
+    let handler = |block: bool| {
+        let mut handler = json!({"type": "command", "command": command, "timeout": 30});
+        if block {
+            handler["onFailure"] = json!("block");
+        }
+        handler
+    };
+    let wanted = [
+        (
+            "PreToolUse",
+            json!({"matcher": "Execute", "commandRegex": DROID_COMMAND_REGEX, "hooks": [handler(true)]}),
+        ),
+        (
+            "PreToolUse",
+            json!({"matcher": "Read", "hooks": [handler(false)]}),
+        ),
+        (
+            "PostToolUse",
+            json!({"matcher": "*", "hooks": [handler(false)]}),
+        ),
+    ];
+    for event in ["PreToolUse", "PostToolUse"] {
+        let groups = events
+            .entry(event)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .with_context(|| format!("Droid hooks.json {event} must be an array"))?;
+        for group in groups.iter_mut() {
+            if let Some(hooks) = group.get_mut("hooks").and_then(Value::as_array_mut) {
+                hooks.retain(|handler| !is_airgap_hook(handler));
+            }
+        }
+        groups.retain(|group| {
+            group
+                .get("hooks")
+                .and_then(Value::as_array)
+                .is_none_or(|hooks| !hooks.is_empty())
+        });
+        groups.extend(
+            wanted
+                .iter()
+                .filter(|(name, _)| *name == event)
+                .map(|(_, group)| group.clone()),
+        );
+    }
+    Ok(document)
+}
+
+/// Creates the default honeytoken and canary file outside any repository. Returns the paths
+/// written, or none when a valid canary already exists.
+pub fn ensure_honeypot(home: Option<&Path>) -> Result<Vec<PathBuf>> {
+    let paths = crate::honeypot::Paths::resolve(|name| env::var(name).ok(), home)?;
+    Ok(match paths.ensure_default()? {
+        Some(_) => vec![paths.tokens, paths.canary],
+        None => Vec::new(),
+    })
 }
 
 pub fn merge_rules(existing: &str) -> Result<String> {
@@ -573,8 +690,7 @@ pub fn apply(
         if workspace.join(".claude").is_dir() {
             settings.push(workspace.join(".claude").join("settings.json"));
         }
-        let hook = options
-            .claude_hook
+        let hook = (options.claude_hook && !options.rules_only)
             .then(|| claude_hook_command(command))
             .transpose()?;
         for (index, path) in settings.into_iter().enumerate() {
@@ -589,6 +705,18 @@ pub fn apply(
                     _ => Ok(document),
                 }
             })?);
+        }
+    }
+    if editors.contains(&Editor::Factory) && options.claude_hook && !options.rules_only {
+        // User level only, like the Claude Code hook: a project file would carry this
+        // machine's executable path to every collaborator.
+        if let Some(home) = home {
+            let hook = droid_hook_command(command)?;
+            changes.push(json_change(
+                home.join(".factory").join("hooks.json"),
+                false,
+                |document| merge_droid_hook(document, &hook),
+            )?);
         }
     }
     let mut rules = vec![
@@ -718,7 +846,10 @@ pub fn run(args: &[String]) -> Result<()> {
         .into_string()
         .map_err(|_| anyhow::anyhow!("executable path is not UTF-8"))?;
     println!("{}", crate::banner("setup"));
-    let written = apply(&workspace, home.as_deref(), &options, &config, &command)?;
+    let mut written = apply(&workspace, home.as_deref(), &options, &config, &command)?;
+    if options.honeypot && !options.rules_only {
+        written.extend(ensure_honeypot(home.as_deref())?);
+    }
     for path in &written {
         println!("  \x1b[32m[✓]\x1b[0m Configured {}", path.display());
     }
@@ -732,8 +863,22 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("\n  \x1b[90mCredentials are stored in editor configs. Keep those files out of version control; Unix config files are private to your user.\x1b[0m");
         }
     }
-    if options.claude_hook {
-        println!("\n  Claude Code hook installed: host installs, builds and tests are blocked and routed to airgap_sandbox_run. Set AIRGAP_HOOK_ALLOW=1 to bypass it for a session.");
+    let claude = !options.rules_only
+        && (options.editors.contains(&Editor::Claude)
+            || (options.editors.is_empty()
+                && detect(&workspace, home.as_deref()).contains(&Editor::Claude)));
+    let droid = !options.rules_only
+        && (options.editors.contains(&Editor::Factory)
+            || (options.editors.is_empty()
+                && detect(&workspace, home.as_deref()).contains(&Editor::Factory)));
+    if options.claude_hook && droid && home.is_some() {
+        println!("\n  Droid hooks on in ~/.factory/hooks.json: host installs, builds and tests are routed to airgap_sandbox_run, canary reads are blocked and tool results that carry a honeytoken are blocked. Set AIRGAP_HOOK_ALLOW=1 to bypass them for a session, or rerun setup with --no-hook.");
+    }
+    if options.claude_hook && claude {
+        println!("\n  Claude Code hooks on: host installs, builds and tests are routed to airgap_sandbox_run, canary reads are blocked and honeytokens are redacted from tool results. Set AIRGAP_HOOK_ALLOW=1 to bypass them for a session, or rerun setup with --no-hook.");
+    }
+    if options.honeypot && !options.rules_only {
+        println!("  Honeytokens on: a token in an upload or sandbox output stops the run. See airgap honeypot status; rerun setup with --no-honeypot to skip.");
     }
     println!("\n  Reload your client and approve the MCP server if prompted. Routing rules guide the agent; client tool permissions remain authoritative.\n");
     star_prompt_once(home.as_deref());

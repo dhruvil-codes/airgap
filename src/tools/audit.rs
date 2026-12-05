@@ -80,6 +80,8 @@ pub async fn audit(
         !request.files.is_empty(),
         "audit requires an explicit file snapshot"
     );
+    // Before redaction, which can rewrite a high-entropy token.
+    agentbox.honeytokens().check_files(&request.files)?;
     let start = std::time::Instant::now();
     let files: Files = request
         .files

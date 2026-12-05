@@ -98,6 +98,9 @@ impl Config {
                             | "E2B_API_URL"
                             | "E2B_SANDBOX_URL"
                             | "AIRGAP_E2B_TEMPLATE"
+                            | "AIRGAP_HONEYTOKENS_FILE"
+                            | "AIRGAP_HONEYTOKEN_NO_ECHO"
+                            | "AIRGAP_HOOK_ALLOW"
                     ) {
                         continue;
                     }

@@ -604,6 +604,7 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
         let result = verify(
             &agent,
             VerifyRequest {
+                max_output_chars: None,
                 diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
                 test_command: "cargo test".into(),
                 files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -660,6 +661,7 @@ async fn provider_403_on_patch_execution_is_explained_not_hidden() {
     let error = verify(
         &agent,
         VerifyRequest {
+            max_output_chars: None,
             diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
             test_command: "cargo test".into(),
             files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -694,6 +696,7 @@ async fn truncated_logs_and_failed_status_cannot_verify_a_patch() {
         let result = verify(
             &agent,
             VerifyRequest {
+                max_output_chars: None,
                 diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
                 test_command: "cargo test".into(),
                 files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -965,6 +968,7 @@ async fn pr_verify_blocks_on_malicious_injection_before_launching_sandbox() {
         "model",
         120,
         PrVerifyRequest {
+            max_output_chars: None,
             pr_url: Some("https://github.com/Nano-Collective/nanocoder/pull/2313".into()),
             repo: None,
             pr_number: None,
@@ -1057,6 +1061,7 @@ async fn pr_verify_blocks_on_high_risk_postinstall_manifest() {
         "model",
         120,
         PrVerifyRequest {
+            max_output_chars: None,
             pr_url: None,
             repo: Some("Nano-Collective/nanocoder".into()),
             pr_number: Some(2313),
@@ -1190,6 +1195,7 @@ async fn pr_verify_runs_single_script_and_parses_vitest_summary() {
         "model",
         120,
         PrVerifyRequest {
+            max_output_chars: None,
             pr_url: Some("https://github.com/Nano-Collective/nanocoder/pull/2313".into()),
             repo: None,
             pr_number: None,
@@ -1315,6 +1321,7 @@ async fn pr_verify_surfaces_github_rate_limit_and_fails_closed_on_manifest_error
         "model",
         120,
         PrVerifyRequest {
+            max_output_chars: None,
             pr_url: Some("https://github.com/org/repo/pull/7".into()),
             repo: None,
             pr_number: None,
@@ -1396,6 +1403,7 @@ async fn pr_verify_surfaces_github_rate_limit_and_fails_closed_on_manifest_error
         "model",
         120,
         PrVerifyRequest {
+            max_output_chars: None,
             pr_url: Some("https://github.com/org/repo/pull/8".into()),
             repo: None,
             pr_number: None,
@@ -1438,6 +1446,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
         "model",
         120,
         PrVerifyRequest {
+            max_output_chars: None,
             pr_url: Some("https://github.com/org/repo/pull/9".into()),
             repo: None,
             pr_number: None,
@@ -1498,6 +1507,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
         "model",
         120,
         PrVerifyRequest {
+            max_output_chars: None,
             pr_url: Some("https://github.com/org/repo/pull/10".into()),
             repo: None,
             pr_number: None,
@@ -1548,6 +1558,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
         "model",
         120,
         PrVerifyRequest {
+            max_output_chars: None,
             pr_url: Some("https://github.com/org/repo/pull/11".into()),
             repo: None,
             pr_number: None,

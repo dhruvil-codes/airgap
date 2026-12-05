@@ -23,6 +23,7 @@ use crate::{
     backend::{self, RawOutput, SandboxHandle},
     config::{validate_timeout, Backend, Config},
     gmi::response_json,
+    honeypot::{is_tripwire, Honeytokens},
     tools::secrets::redact,
 };
 
@@ -35,6 +36,25 @@ pub const MAX_KEEP_ALIVE_SECS: u64 = 1800;
 pub const KEPT_LIFETIME_SECS: u64 = 3600;
 pub const MAX_KEPT_PER_OWNER: usize = 2;
 const REAP_INTERVAL: Duration = Duration::from_secs(15);
+const CLEANUP_WARNING: &str =
+    "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)";
+
+/// Where a one-shot job sends its result early when cleanup runs in the background.
+type Delivery = Option<oneshot::Sender<Result<ExecutionResult>>>;
+
+/// Ready templates by provider URL, key fingerprint, image and instance type.
+type TemplateCache = StdMutex<HashMap<(String, String, String, String), String>>;
+
+/// Status polls start fast because most short commands finish within a second.
+fn poll_delay(elapsed: Duration) -> Duration {
+    if elapsed < Duration::from_millis(500) {
+        Duration::from_millis(50)
+    } else if elapsed < Duration::from_secs(2) {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_millis(250)
+    }
+}
 const OWNER_LOCAL: &str = "local";
 
 // /tmp is a 1 GiB tmpfs; package managers need the 20 GiB root disk.
@@ -160,6 +180,9 @@ pub struct AgentBox {
     template_lock: Arc<Mutex<()>>,
     owner: Arc<str>,
     kept: Arc<KeptRegistry>,
+    honeytokens: Arc<Honeytokens>,
+    templates: Arc<TemplateCache>,
+    background_cleanup: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,7 +213,38 @@ impl AgentBox {
             template_lock: Arc::new(Mutex::new(())),
             owner: OWNER_LOCAL.into(),
             kept: Arc::default(),
+            honeytokens: Arc::new(Honeytokens::load()),
+            templates: Arc::default(),
+            background_cleanup: false,
         }
+    }
+
+    /// Replaces the honeytokens loaded from the user's tokens file.
+    pub fn with_honeytokens(mut self, honeytokens: Arc<Honeytokens>) -> Self {
+        self.honeytokens = honeytokens;
+        self
+    }
+
+    /// Returns one-shot results before their sandbox is deleted; the deletion still runs as a
+    /// tracked job that `shutdown` waits for. For long-lived servers, not the one-shot CLI.
+    pub fn with_background_cleanup(mut self) -> Self {
+        self.background_cleanup = true;
+        self
+    }
+
+    pub fn honeytokens(&self) -> &Honeytokens {
+        &self.honeytokens
+    }
+
+    fn check_upload(&self, command: &str, files: &Files) -> Result<()> {
+        self.honeytokens
+            .check_outgoing("the sandbox command", command)?;
+        self.honeytokens.check_files(files)
+    }
+
+    fn scan_output(&self, stdout: &str, stderr: &str) -> Result<()> {
+        self.honeytokens.check_incoming("sandbox stdout", stdout)?;
+        self.honeytokens.check_incoming("sandbox stderr", stderr)
     }
 
     /// Scopes kept sandboxes to `owner`: other owners cannot see, run in or close them.
@@ -224,6 +278,9 @@ impl AgentBox {
             template_lock,
             owner: self.owner.clone(),
             kept: self.kept.clone(),
+            honeytokens: self.honeytokens.clone(),
+            templates: self.templates.clone(),
+            background_cleanup: self.background_cleanup,
         }
     }
 
@@ -280,6 +337,7 @@ impl AgentBox {
         validate_timeout(timeout_seconds)?;
         validate_command(&command)?;
         validate_files(&files)?;
+        self.check_upload(&command, &files)?;
         self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         let permit = self
@@ -297,7 +355,9 @@ impl AgentBox {
         let guard = cancel.drop_guard();
         // A cancelled MCP caller cancels execution immediately while cleanup still runs to completion.
         self.jobs.spawn(async move {
+            // Held until the sandbox is deleted, including a background deletion.
             let _permit = permit;
+            let mut sender = Some(sender);
             let result = this
                 .run_job(
                     command,
@@ -306,10 +366,13 @@ impl AgentBox {
                     timeout_seconds,
                     false,
                     worker_cancel,
+                    &mut sender,
                 )
                 .await
                 .map(|(execution, _)| execution);
-            let _ = sender.send(result);
+            if let Some(sender) = sender {
+                let _ = sender.send(result);
+            }
         });
         let result = receiver.await.context("sandbox worker stopped")?;
         guard.disarm();
@@ -330,6 +393,7 @@ impl AgentBox {
         validate_keep_alive(keep_alive_secs)?;
         validate_command(&command)?;
         validate_files(&files)?;
+        self.check_upload(&command, &files)?;
         self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         let reservation = {
@@ -375,6 +439,7 @@ impl AgentBox {
                         timeout_seconds,
                         true,
                         worker_cancel,
+                        &mut None,
                     )
                     .await?;
                 let task_id = task_id.context("sandbox was not kept")?;
@@ -415,6 +480,7 @@ impl AgentBox {
         }
         validate_command(&command)?;
         validate_files(&files)?;
+        self.check_upload(&command, &files)?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         let (task_id, config, busy, created) = {
             let mut state = self.kept.lock();
@@ -480,6 +546,17 @@ impl AgentBox {
                 _ = worker_cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
                 result = tokio::time::timeout(Duration::from_secs(timeout_seconds + 120), job) => result.context("sandbox execution deadline exceeded").and_then(|r| r),
             };
+            if result.as_ref().is_err_and(is_tripwire) {
+                // A sandbox that returned a honeytoken is never reused.
+                let removed = this.kept.lock().sandboxes.remove(&id);
+                if let Some(kept) = removed {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(30),
+                        this.cleanup(Some(&kept.sandbox)),
+                    )
+                    .await;
+                }
+            }
             let info = {
                 let mut state = this.kept.lock();
                 state.sandboxes.get_mut(&id).map(|kept| {
@@ -616,6 +693,8 @@ impl AgentBox {
             !script.trim().is_empty() && script.len() <= 128 * 1024 && !script.contains('\0'),
             "script must contain 1..131072 bytes without NUL"
         );
+        self.honeytokens
+            .check_outgoing("the sandbox script", &script)?;
         self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         validate_image(&image)?;
@@ -632,10 +711,13 @@ impl AgentBox {
         // A cancelled MCP caller cancels execution immediately while cleanup still runs to completion.
         self.jobs.spawn(async move {
             let _permit = permit;
+            let mut sender = Some(sender);
             let result = this
-                .run_script_job(script, image, timeout_seconds, worker_cancel)
+                .run_script_job(script, image, timeout_seconds, worker_cancel, &mut sender)
                 .await;
-            let _ = sender.send(result);
+            if let Some(sender) = sender {
+                let _ = sender.send(result);
+            }
         });
         let result = receiver.await.context("sandbox worker stopped")?;
         guard.disarm();
@@ -650,6 +732,7 @@ impl AgentBox {
         self.config.cache_base_url.as_deref()
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_job(
         &self,
         command: String,
@@ -658,6 +741,7 @@ impl AgentBox {
         seconds: u64,
         keep: bool,
         cancel: CancellationToken,
+        early: &mut Delivery,
     ) -> Result<(ExecutionResult, Option<SandboxHandle>)> {
         let mut sandbox = None;
         let start = Instant::now();
@@ -689,7 +773,7 @@ impl AgentBox {
                 Ok((execution, Some(id)))
             }
             (_, result, sandbox) => self
-                .finalize_job(result, sandbox.as_ref(), start)
+                .finalize_job(result, sandbox.as_ref(), start, early)
                 .await
                 .map(|execution| (execution, None)),
         }
@@ -700,6 +784,7 @@ impl AgentBox {
         image: String,
         seconds: u64,
         cancel: CancellationToken,
+        early: &mut Delivery,
     ) -> Result<ExecutionResult> {
         let mut sandbox = None;
         let start = Instant::now();
@@ -724,7 +809,8 @@ impl AgentBox {
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
         let result = result.map(|execution| self.with_note(execution));
-        self.finalize_job(result, sandbox.as_ref(), start).await
+        self.finalize_job(result, sandbox.as_ref(), start, early)
+            .await
     }
 
     fn with_note(&self, mut execution: ExecutionResult) -> ExecutionResult {
@@ -746,7 +832,17 @@ impl AgentBox {
         match self.config.backend {
             Backend::AgentBox => {
                 let agent_slug = self.template(image).await?;
-                let id = self.launch_task(&agent_slug, task_seconds).await?;
+                let id = match self.launch_task(&agent_slug, task_seconds).await {
+                    // A cached template deleted on the provider side: look it up again once.
+                    Err(error)
+                        if error.to_string().ends_with("HTTP 404")
+                            && self.forget_template(image, &agent_slug) =>
+                    {
+                        let agent_slug = self.template(image).await?;
+                        self.launch_task(&agent_slug, task_seconds).await?
+                    }
+                    result => result?,
+                };
                 Ok(SandboxHandle { id, token: None })
             }
             Backend::E2b => backend::e2b::create(&self.client, &self.config, task_seconds).await,
@@ -778,6 +874,7 @@ impl AgentBox {
     }
 
     async fn wait_running(&self, id: &str) -> Result<()> {
+        let start = Instant::now();
         loop {
             let state = self
                 .request(Method::GET, &format!("/tasks/{id}"), None)
@@ -791,7 +888,7 @@ impl AgentBox {
                 Some("error" | "deleted" | "stopped" | "stopping") => {
                     bail!("AgentBox sandbox failed to start")
                 }
-                _ => tokio::time::sleep(Duration::from_millis(250)).await,
+                _ => tokio::time::sleep(poll_delay(start.elapsed())).await,
             }
         }
     }
@@ -801,12 +898,25 @@ impl AgentBox {
         result: Result<ExecutionResult>,
         sandbox: Option<&SandboxHandle>,
         start: Instant,
+        early: &mut Delivery,
     ) -> Result<ExecutionResult> {
+        // Successful results go back first; failures (tripwires included) wait for the delete.
+        if let (true, Some(_), Ok(execution)) = (self.background_cleanup, sandbox, &result) {
+            if let Some(sender) = early.take() {
+                let mut execution = execution.clone();
+                execution.duration_ms = start.elapsed().as_millis() as u64;
+                let _ = sender.send(Ok(execution.clone()));
+                let cleanup =
+                    tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
+                if !matches!(cleanup, Ok(Ok(()))) {
+                    eprintln!("airgap: {CLEANUP_WARNING}");
+                }
+                return Ok(execution);
+            }
+        }
         // Explicit awaited cleanup, including failures. Drop cannot await network IO.
         let cleanup = tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
         let cleanup_failed = !matches!(cleanup, Ok(Ok(())));
-        const CLEANUP_WARNING: &str =
-            "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)";
         match result {
             Ok(mut result) => {
                 result.duration_ms = start.elapsed().as_millis() as u64;
@@ -823,6 +933,46 @@ impl AgentBox {
     /// Returns the slug of a ready template for `image`, reusing a warm one when the
     /// provider already has it. Templates are never deleted, so later runs skip the build.
     async fn template(&self, image: &str) -> Result<String> {
+        let key = self.template_key(image);
+        if let Some(slug) = self.cached_templates().get(&key).cloned() {
+            return Ok(slug);
+        }
+        let slug = self.resolve_template(image).await?;
+        self.cached_templates().insert(key, slug.clone());
+        Ok(slug)
+    }
+
+    fn cached_templates(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<(String, String, String, String), String>> {
+        self.templates
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn template_key(&self, image: &str) -> (String, String, String, String) {
+        // Different keys can belong to different GMI accounts with different templates.
+        let account = crate::receipt::fingerprint(&self.config.agentbox_key).unwrap_or_default();
+        (
+            self.config.agentbox_base_url.clone(),
+            account,
+            image.to_owned(),
+            self.config.instance_type.clone(),
+        )
+    }
+
+    /// Drops `slug` from the cache; true when it was the cached template for `image`.
+    fn forget_template(&self, image: &str, slug: &str) -> bool {
+        let key = self.template_key(image);
+        let mut cache = self.cached_templates();
+        if cache.get(&key).is_some_and(|cached| cached == slug) {
+            cache.remove(&key);
+            return true;
+        }
+        false
+    }
+
+    async fn resolve_template(&self, image: &str) -> Result<String> {
         // Serialize template lookup and creation so concurrent cold runs do not race
         // to create duplicate permanent templates on GMI Cloud.
         let _guard = self.template_lock.lock().await;
@@ -960,6 +1110,11 @@ impl AgentBox {
             }
             Backend::Docker => backend::docker::execute(sandbox, command, seconds).await?,
         };
+        // Scan before redaction, which can rewrite a high-entropy token.
+        self.scan_output(
+            &String::from_utf8_lossy(&raw.stdout),
+            &String::from_utf8_lossy(&raw.stderr),
+        )?;
         Ok(self.finish(raw, start))
     }
 
@@ -1013,6 +1168,16 @@ impl AgentBox {
                         | "canceled"
                         | "timed_out"
                 ) {
+                    self.scan_output(
+                        execution
+                            .get("stdout")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        execution
+                            .get("stderr")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                    )?;
                     // Timed-out, cancelled and errored runs report a null exit code.
                     let exit_code = match execution.get("exit_code").and_then(Value::as_i64) {
                         Some(code) => i32::try_from(code).unwrap_or(-1),
@@ -1060,7 +1225,7 @@ impl AgentBox {
                         sandbox_note: None,
                     });
                 }
-                tokio::time::sleep(Duration::from_millis(250)).await;
+                tokio::time::sleep(poll_delay(start.elapsed())).await;
                 execution = self
                     .request(
                         Method::GET,

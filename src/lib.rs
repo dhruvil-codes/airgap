@@ -3,6 +3,7 @@ pub mod config;
 pub mod doctor;
 pub mod exec;
 pub mod gmi;
+pub mod honeypot;
 pub mod hook;
 pub mod receipt;
 pub mod serve;

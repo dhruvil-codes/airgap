@@ -49,6 +49,10 @@ pub struct SandboxRequest {
     /// `sandbox_id` returned by an earlier call that set keep_alive_secs: run in that same microVM
     /// instead of a fresh one. Snapshot files are extracted over /workspace first; `image` cannot change.
     pub sandbox_id: Option<String>,
+    /// Cap on returned characters per output stream (1000..=1000000, default 20000). Longer output
+    /// keeps its head, its tail and error and test-summary lines from the middle.
+    #[schemars(range(min = 1000, max = 1000000))]
+    pub max_output_chars: Option<usize>,
 }
 
 /// Result of `airgap_sandbox_run`; the kept-sandbox fields appear only when the VM stays open.
@@ -60,6 +64,89 @@ pub struct RunResult {
     pub sandbox: Option<KeptSandbox>,
     #[serde(flatten)]
     pub manifest: SnapshotManifest,
+    /// True when stdout or stderr was shortened to `max_output_chars`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub output_compacted: bool,
+}
+
+pub const DEFAULT_MAX_OUTPUT_CHARS: usize = 20_000;
+
+fn output_limit(requested: Option<usize>) -> Result<usize> {
+    let limit = requested.unwrap_or(DEFAULT_MAX_OUTPUT_CHARS);
+    ensure!(
+        (1000..=1_000_000).contains(&limit),
+        "max_output_chars must be between 1000 and 1000000"
+    );
+    Ok(limit)
+}
+
+/// Shortens both streams to `limit` characters each; true when either changed.
+pub fn compact_execution(execution: &mut ExecutionResult, limit: usize) -> bool {
+    let mut changed = false;
+    for stream in [&mut execution.stdout, &mut execution.stderr] {
+        if let Some(short) = compact_output(stream, limit) {
+            *stream = short;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Keeps the first quarter and last half of `limit`, plus error and test-summary lines from the
+/// part in between. `None` when `text` already fits.
+pub fn compact_output(text: &str, limit: usize) -> Option<String> {
+    static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:error|fail(?:ed|ure)?|panic(?:ked)?|exception|traceback|assert|test result|tests?:|passed|killed)\b")
+            .expect("static regex")
+    });
+    let total = text.chars().count();
+    if total <= limit {
+        return None;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let width = |line: &str| line.chars().count() + 1;
+    let (head_budget, tail_budget) = (limit / 4, limit / 2);
+    let mut key_budget = limit - head_budget - tail_budget;
+    let mut head = 0;
+    let mut used = 0;
+    while head < lines.len() && used + width(lines[head]) <= head_budget {
+        used += width(lines[head]);
+        head += 1;
+    }
+    let mut tail = lines.len();
+    used = 0;
+    while tail > head && used + width(lines[tail - 1]) <= tail_budget {
+        used += width(lines[tail - 1]);
+        tail -= 1;
+    }
+    if head == 0 && tail == lines.len() {
+        // One huge line, e.g. minified output: fall back to characters.
+        let start: String = text.chars().take(head_budget).collect();
+        let end: String = text.chars().skip(total - tail_budget).collect();
+        return Some(format!(
+            "{start}\n… [{} characters omitted by airgap; raise max_output_chars to see more] …\n{end}",
+            total - head_budget - tail_budget
+        ));
+    }
+    let mut out: Vec<String> = lines[..head].iter().map(|l| (*l).to_owned()).collect();
+    let middle = &lines[head..tail];
+    let mut kept = Vec::new();
+    for line in middle.iter().filter(|line| KEY_LINE.is_match(line)) {
+        let line: String = line.chars().take(500).collect();
+        if width(&line) > key_budget {
+            break;
+        }
+        key_budget -= width(&line);
+        kept.push(line);
+    }
+    out.push(format!(
+        "… [{} of {} lines omitted by airgap; error and test-summary lines kept; raise max_output_chars to see more] …",
+        middle.len() - kept.len(),
+        middle.len()
+    ));
+    out.extend(kept);
+    out.extend(lines[tail..].iter().map(|l| (*l).to_owned()));
+    Some(out.join("\n"))
 }
 
 pub async fn run(
@@ -80,6 +167,7 @@ pub async fn run(
     let manifest = snapshot.manifest();
     let files = snapshot.files;
     let timeout = request.timeout_secs.unwrap_or(default_timeout);
+    let limit = output_limit(request.max_output_chars)?;
     let (execution, sandbox) = match (request.sandbox_id, request.keep_alive_secs) {
         (Some(id), keep_alive) => {
             let (execution, kept) = agentbox
@@ -107,10 +195,13 @@ pub async fn run(
             None,
         ),
     };
+    let mut execution = execution;
+    let output_compacted = compact_execution(&mut execution, limit);
     Ok(RunResult {
         execution,
         sandbox,
         manifest,
+        output_compacted,
     })
 }
 
@@ -156,6 +247,11 @@ pub struct VerifyRequest {
     /// Execution timeout in seconds (1..=1800). Defaults to the configured timeout.
     #[schemars(range(min = 1, max = 1800))]
     pub timeout_secs: Option<u64>,
+    /// Cap on returned characters per output stream (1000..=1000000, default 20000). Test counts
+    /// are read from the full output before it is shortened.
+    #[schemars(range(min = 1000, max = 1000000))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_chars: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -168,6 +264,8 @@ pub struct VerifyResult {
     pub execution: ExecutionResult,
     #[serde(flatten)]
     pub manifest: SnapshotManifest,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub output_compacted: bool,
 }
 
 pub fn resolve(files: Option<Files>, dir: Option<&str>, git_ref: Option<&str>) -> Result<Snapshot> {
@@ -196,6 +294,7 @@ pub async fn verify(
             && !request.test_command.contains('\0'),
         "invalid test command"
     );
+    let limit = output_limit(request.max_output_chars)?;
     let snapshot = resolve(
         request.files.clone(),
         request.dir.as_deref(),
@@ -228,6 +327,9 @@ pub async fn verify(
         )
         .await
         .map_err(|error| {
+            if crate::honeypot::is_tripwire(&error) {
+                return error;
+            }
             let message = if error.to_string().ends_with("/executions: provider returned HTTP 403") {
                 format!("{error}. GMI AgentBox rejects patch-verification executions on some accounts. This is a known provider limitation (see docs/validation.md), not a result for the patch; the diff was not tested.")
             } else {
@@ -242,6 +344,8 @@ pub async fn verify(
         && passed.is_some_and(|n| n > 0)
         && failed == Some(0);
     let receipt = Receipt::from_input_hash(input_hash, &execution, execution.duration_ms, None)?;
+    let mut execution = execution;
+    let output_compacted = compact_execution(&mut execution, limit);
     Ok(VerifyResult {
         verified,
         command_passed: execution.passed,
@@ -250,6 +354,7 @@ pub async fn verify(
         evidence_receipt: receipt,
         execution,
         manifest,
+        output_compacted,
     })
 }
 
@@ -384,5 +489,31 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
         (Some(passed), Some(failed))
     } else {
         (None, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_output_keeps_head_tail_and_key_lines() {
+        assert_eq!(compact_output("short", 1000), None);
+        let mut lines: Vec<String> = (0..2000).map(|i| format!("noise line {i}")).collect();
+        lines[1000] = "error[E0308]: mismatched types".into();
+        lines[1500] = "test result: FAILED. 3 passed; 1 failed;".into();
+        let text = lines.join("\n");
+        let short = compact_output(&text, 4000).unwrap();
+        assert!(short.chars().count() <= 4000 + 200, "{}", short.len());
+        assert!(short.starts_with("noise line 0\n"));
+        assert!(short.ends_with("noise line 1999"));
+        assert!(short.contains("error[E0308]: mismatched types"));
+        assert!(short.contains("test result: FAILED. 3 passed; 1 failed;"));
+        assert!(short.contains("lines omitted by airgap"));
+        assert_eq!(test_counts(&short), (Some(3), Some(1)));
+
+        let blob = "x".repeat(10_000);
+        let short = compact_output(&blob, 1000).unwrap();
+        assert!(short.contains("characters omitted") && short.len() < 1200);
     }
 }
