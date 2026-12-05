@@ -1,4 +1,9 @@
-use std::{fs, path::Path, process::Command, sync::Mutex};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::{Mutex, OnceLock},
+};
 
 use airgap::{
     gmi::agentbox::Files,
@@ -26,11 +31,29 @@ fn in_dir<T>(root: &Path, action: impl FnOnce() -> T) -> T {
     result.unwrap()
 }
 
+/// An empty home with an empty global Git config. Fixture commands run outside the `CWD`
+/// lock, while a test holding it rewrites the process-wide HOME and GIT_CONFIG_GLOBAL, so they
+/// must not read either from the environment.
+fn fixture_home() -> &'static Path {
+    static HOME: OnceLock<tempfile::TempDir> = OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join("gitconfig"), "").unwrap();
+        home
+    })
+    .path()
+}
+
 fn git(root: &Path, args: &[&str]) {
+    let home = fixture_home();
     let output = Command::new("git")
         .args(args)
         .current_dir(root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("XDG_CONFIG_HOME", home)
         .output()
         .unwrap();
     assert!(
