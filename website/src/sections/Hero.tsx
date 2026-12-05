@@ -188,7 +188,7 @@ export function Hero() {
             </a>
           </div>
           <ul className="hero-proof" aria-label="What you get">
-            {["MIT OR Apache-2.0", "8 MCP tools", "6 prebuilt targets", "Local scanners need no keys"].map((t) => (
+            {["MIT OR Apache-2.0", "9 MCP tools", "6 prebuilt targets", "Local scanners need no keys"].map((t) => (
               <li key={t}>
                 <Check size={13} strokeWidth={2} /> {t}
               </li>

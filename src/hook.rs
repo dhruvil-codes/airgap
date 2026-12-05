@@ -200,8 +200,10 @@ fn post_tool_use(event: &Value, tokens: &Honeytokens, client: Client) -> Option<
             }
         }),
         // Droid sends the block reason to the model after the result, so additionalContext
-        // would only repeat it.
+        // would only repeat it. continue: false cancels the message's remaining tool calls (or
+        // the running script) and ends the turn.
         Client::Droid => json!({
+            "continue": false,
             "decision": "block",
             "reason": reason,
             "updatedToolOutput": REDACTED_OUTPUT,

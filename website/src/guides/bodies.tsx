@@ -34,7 +34,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       <>
         <p>
           <strong>Short answer:</strong> Paste the prompt below into Claude Code, Cursor, VS Code, Factory Droid or Windsurf.
-          The agent installs airgap 0.3.0 or newer, registers it with that client, has you add the GMI Cloud keys in your
+          The agent installs airgap 0.3.1 or newer, registers it with that client, has you add the GMI Cloud keys in your
           own terminal so they never pass through the chat, runs {c("airgap doctor")}, and checks the tools with a free
           redaction call. Expect about five minutes.
         </p>
@@ -70,7 +70,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             {c(".cursorrules")} or {c(".github/copilot-instructions.md")}.
           </li>
           <li>GMI keys stored only in user-level client configs, never in the chat or in files tracked by git.</li>
-          <li>A doctor run, a check that all 8 tools are listed, and a free {c("airgap_redact_secrets")} smoke test.</li>
+          <li>A doctor run, a check that all 9 tools are listed, and a free {c("airgap_redact_secrets")} smoke test.</li>
           <li>A short report of what was installed, what works, and what is left for you to do.</li>
         </ul>
 
@@ -846,7 +846,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <h3>Step 4: Shared or hosted HTTP deployment</h3>
         <p>
           For teams that prefer centralized key management over per-laptop keys, run {c("airgap serve")} to expose the same
-          8 MCP tools over Streamable HTTP behind your internal network and auth proxy. See{" "}
+          9 MCP tools over Streamable HTTP behind your internal network and auth proxy. See{" "}
           <a href={at("/docs")}>the full Docs</a> and{" "}
           <a href={LINKS.hosting} target="_blank" rel="noopener noreferrer">
             the hosting guide

@@ -92,13 +92,16 @@ fn post_tool_use_blocks_results_that_carry_a_token() {
     let out = droid(&event, none).unwrap();
     assert!(!out.to_string().contains(TOKEN), "{out}");
     assert_eq!(out["decision"], "block");
+    assert_eq!(out["continue"], false);
     assert_eq!(out["updatedToolOutput"], REDACTED_OUTPUT);
     let reason = out["reason"].as_str().unwrap();
     assert!(reason.contains("HONEYTOKEN TRIPWIRE") && reason.contains("Execute"));
     assert!(out.get("hookSpecificOutput").is_none());
 
     let nested = json!({"hook_event_name":"PostToolUse","tool_name":"mcp__x__y","tool_response":{"content":[{"type":"text","text":TOKEN}]}});
-    assert_eq!(droid(&nested, none).unwrap()["decision"], "block");
+    let nested = droid(&nested, none).unwrap();
+    assert_eq!(nested["decision"], "block");
+    assert_eq!(nested["continue"], false);
     let clean = json!({"hook_event_name":"PostToolUse","tool_name":"Read","tool_response":"fine"});
     assert_eq!(droid(&clean, none), None);
 }
@@ -132,6 +135,7 @@ fn binary_speaks_the_droid_protocol_over_stdio() {
     let post = json!({"hook_event_name":"PostToolUse","tool_name":"Read","tool_response":TOKEN});
     let block: Value = serde_json::from_str(run(&post).trim()).unwrap();
     assert_eq!(block["updatedToolOutput"], REDACTED_OUTPUT);
+    assert_eq!(block["continue"], false);
     assert_eq!(run(&execute("git status")), "");
 }
 

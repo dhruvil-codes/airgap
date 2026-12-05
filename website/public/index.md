@@ -1,7 +1,7 @@
 ---
 title: airgap
 description: Run your coding agent's installs, builds and tests in disposable Linux microVMs, not on your machine.
-version: 0.3.0
+version: 0.3.1
 license: MIT OR Apache-2.0
 repository: https://github.com/dhruvil-codes/airgap
 url: https://www.useairgap.dev/
@@ -33,7 +33,13 @@ airgap setup --claude --yes     # or --cursor, --vscode, --droid
 airgap doctor
 ```
 
-`airgap setup` writes routing blocks into AGENTS.md, CLAUDE.md and .cursorrules (and .github/copilot-instructions.md for VS Code).
+`airgap setup` writes routing blocks into AGENTS.md, CLAUDE.md and .cursorrules (and .github/copilot-instructions.md for VS Code). It also installs hooks for Claude Code and Factory Droid that block host installs, builds and tests (`--no-hook` skips them) and writes a honeytoken to `~/.airgap/honeytokens` (`--no-honeypot` skips it).
+
+To run one command in a fresh microVM straight from the terminal:
+
+```sh
+airgap exec --dir . -- npm test
+```
 
 For other MCP clients, such as Windsurf:
 
@@ -63,7 +69,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 | Gate | Tool | Runs on | What it does |
 | --- | --- | --- | --- |
-| Injection | `airgap_scan_injection` | GMI MaaS | Classifies text as clean, suspicious or malicious |
+| Injection | `airgap_scan_injection` | local, GMI MaaS | Classifies text as clean, suspicious or malicious |
 | Supply chain | `airgap_audit_supply` | local | Flags lifecycle scripts; `allow_install_scripts` defaults to false |
 | Isolation | `airgap_sandbox_run` and others | microVM | Fresh gmi.sandbox.medium (2 vCPU, 4 GiB) per run, deleted afterwards |
 | Secrets | `airgap_redact_secrets` | local | Replaces credentials with `[REDACTED]` |
@@ -75,11 +81,22 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 | `airgap_verify_pr` | A GitHub PR needs verifying | GMI MaaS, local, microVM |
 | `airgap_verify_patch` | A local diff needs testing against clean base files | microVM |
 | `airgap_sandbox_run` | Ad-hoc run, build, test, reproduce or scrape | microVM |
-| `airgap_scan_injection` | Before acting on untrusted issue or PR text | GMI MaaS |
+| `airgap_sandbox_close` | Delete a sandbox kept open with `keep_alive_secs` | microVM |
+| `airgap_scan_injection` | Before acting on untrusted issue or PR text | local, GMI MaaS |
 | `airgap_audit_supply` | Before installing from a manifest you did not write | local |
 | `airgap_redact_secrets` | Before showing logs, diffs or env vars | local |
 | `airgap_audit_repo` | Defensive security review (six static phases) | microVM, GMI MaaS |
 | `airgap_configure` | Change default model or request timeout | local |
+
+## What's new in 0.3.1
+
+- **Kept sandboxes.** `airgap_sandbox_run` takes `keep_alive_secs` and returns a `sandbox_id`; later calls reuse the same VM in about 1 s. `airgap_sandbox_close` deletes it, and kept VMs are deleted when idle or one hour after start anyway.
+- **Upload a directory or git ref.** `dir` honors .gitignore and skips secrets and build folders; `git_ref` uploads only committed files.
+- **Output budgets.** `max_output_chars` keeps the head, tail and error lines of long output.
+- **`airgap exec`** runs one command in a fresh microVM from the terminal.
+- **More backends.** `AIRGAP_SANDBOX_BACKEND=e2b` or `docker` (local containers that share the host kernel; `airgap serve` refuses it).
+- **Honeytokens and hooks**, on by default, stop calls that would leak a planted token.
+- **`pr_comment_markdown`** from `airgap_verify_pr`, ready to post on the PR.
 
 ## Compared with your shell and local Docker
 
@@ -100,7 +117,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 - **What leaves your machine:** only the files, command and text passed in a tool call.
 - **It does not disable your agent's own terminal.** Routing rules make the agent prefer airgap; restrict client tool permissions if all execution must go through it.
 - **Requirements:** the binary and a GMI Cloud account (AgentBox key for sandboxes, inference key for scans and audits). Local scanners need no credentials.
-- **Speed:** the first run per image builds a template; commands default to 120 s, up to 1800 s; up to 4 sandbox jobs in parallel.
+- **Speed:** templates are cached per image and instance type; commands default to 120 s, up to 1800 s; up to 4 sandbox jobs in parallel; a kept sandbox lives at most one hour.
 - **Cost:** airgap is free; GMI Cloud bills sandbox time and inference.
 - **VERIFIED is strong evidence, not proof.** Receipts are unsigned SHA-256 records; zero-test runs are never marked verified.
 - **Not an official GMI Cloud product.** An independent project by [Dhruvil Mistry](https://github.com/dhruvil-codes).

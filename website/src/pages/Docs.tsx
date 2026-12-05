@@ -54,10 +54,10 @@ const SECTIONS: DocSection[] = [
         <DocTable
           head={["Client", "Command", "Config written"]}
           rows={[
-            ["Claude Code", c("airgap setup --claude --yes"), <>{c(".mcp.json")}, {c("~/.claude.json")}</>],
+            ["Claude Code", c("airgap setup --claude --yes"), <>{c(".mcp.json")}, {c("~/.claude.json")}, {c("~/.claude/settings.json")} (hooks)</>],
             ["Cursor", c("airgap setup --cursor --yes"), <>{c(".cursor/mcp.json")}, {c("~/.cursor/mcp.json")}</>],
             ["VS Code", c("airgap setup --vscode --yes"), <>{c(".vscode/mcp.json")}, {c(".mcp.json")}, {c(".github/copilot-instructions.md")}</>],
-            ["Factory Droid", c("airgap setup --droid --yes"), <>{c(".factory/mcp.json")}, {c("~/.factory/mcp.json")}</>],
+            ["Factory Droid", c("airgap setup --droid --yes"), <>{c(".factory/mcp.json")}, {c("~/.factory/mcp.json")}, {c("~/.factory/hooks.json")}</>],
             ["Rules only", c("airgap setup --rules-only --yes"), <>{c(".cursorrules")}, {c("CLAUDE.md")}, {c("AGENTS.md")}</>],
           ]}
         />
@@ -66,6 +66,17 @@ const SECTIONS: DocSection[] = [
         <p>
           Adding an MCP server does not disable an agent's own terminal. If every command must go through airgap, restrict
           your client's tool permissions too.
+        </p>
+        <p>
+          Setup also installs client hooks for Claude Code and Factory Droid. They block host installs, builds and tests
+          and reads of the canary file, and they stop tool results that carry a honeytoken. Skip them with{" "}
+          {c("--no-hook")}, or set {c("AIRGAP_HOOK_ALLOW=1")} to turn them off for one session.
+        </p>
+        <p>
+          Setup writes a random honeytoken to {c("~/.airgap/honeytokens")} and a decoy {c("~/.airgap/canary.env")} (skip
+          with {c("--no-honeypot")}). A token in an upload or command stops the call before anything is sent. A token in
+          sandbox output suppresses the output, deletes the sandbox and returns a tripwire error. Manage tokens with{" "}
+          {c("airgap honeypot status|rotate|add|init")}.
         </p>
       </>
     ),
@@ -103,6 +114,25 @@ const SECTIONS: DocSection[] = [
     ),
   },
   {
+    id: "exec",
+    title: "Run one command from the terminal",
+    body: (
+      <>
+        <p>
+          {c("airgap exec")} runs one command in a fresh microVM without an MCP client. It prints the redacted output and
+          exits with the remote exit code. Ctrl-C deletes the VM.
+        </p>
+        <Cmd>{`airgap exec --dir . -- npm test\nairgap exec --git-ref HEAD --image node:20-bookworm --timeout 300 -- npm ci\nairgap exec --file Cargo.toml --file src/lib.rs -- cargo test --quiet`}</Cmd>
+        <p>
+          Pass files with {c("--file PATH")} (repeatable), {c("--dir DIR")} or {c("--git-ref REF")}. {c("--dir")} honors{" "}
+          {c(".gitignore")} and skips {c(".env*")}, keys, credentials, {c(".git/")}, {c("node_modules/")} and{" "}
+          {c("target/")}. {c("--git-ref")} uploads the committed tree only. {c("--no-echo-token")} hides a matched
+          honeytoken in errors.
+        </p>
+      </>
+    ),
+  },
+  {
     id: "tools",
     title: "Tools",
     body: (
@@ -112,7 +142,8 @@ const SECTIONS: DocSection[] = [
           [c("airgap_verify_pr"), "A GitHub PR needs verifying in one call", "GMI MaaS, local, microVM"],
           [c("airgap_verify_patch"), "A local diff needs testing against clean base files", "microVM"],
           [c("airgap_sandbox_run"), "Ad-hoc run, build, test, reproduce or scrape", "microVM"],
-          [c("airgap_scan_injection"), "Before acting on untrusted issue or PR text", "GMI MaaS"],
+          [c("airgap_sandbox_close"), "Delete a sandbox kept open with keep_alive_secs", "microVM"],
+          [c("airgap_scan_injection"), "Before acting on untrusted issue or PR text", "local, GMI MaaS"],
           [c("airgap_audit_supply"), "Before installing from a manifest you did not write", "local"],
           [c("airgap_redact_secrets"), "Before showing logs, diffs or env vars", "local"],
           [c("airgap_audit_repo"), "Defensive security review in six static phases", "microVM, GMI MaaS"],
@@ -139,8 +170,16 @@ const SECTIONS: DocSection[] = [
             [c("GMI_DEFAULT_IDC"), c("us-central-iowa16")],
             [c("GMI_AGENTBOX_INSTANCE_TYPE"), <>{c("gmi.sandbox.medium")} (2 vCPU, 4 GiB)</>],
             [c("GMI_MODEL"), c("deepseek-ai/DeepSeek-V4.1-Flash")],
+            [c("AIRGAP_SANDBOX_BACKEND"), <>GMI AgentBox by default; {c("e2b")} or {c("docker")}</>],
+            [c("E2B_API_KEY"), <>Required for the {c("e2b")} backend</>],
+            [c("AIRGAP_E2B_TEMPLATE"), <>E2B template, default {c("base")}</>],
           ]}
         />
+        <p>
+          The {c("docker")} backend runs local containers with no host mounts, dropped capabilities and capped CPU, memory
+          and processes. Containers share the host kernel, so {c("airgap serve")} refuses this backend. A workspace{" "}
+          {c(".env")} cannot set the backend.
+        </p>
       </>
     ),
   },
@@ -155,7 +194,20 @@ const SECTIONS: DocSection[] = [
           Default images: {c("rust:1-bookworm")} for a root Cargo.toml, {c("node:20-bookworm")} for a root package.json,
           otherwise {c("python:3.12-bookworm")}.
         </li>
-        <li>The first run for an image builds a template. Later runs reuse it.</li>
+        <li>Templates are cached per image and instance type. The first run for an image builds one; later runs reuse it.</li>
+        <li>
+          A sandbox is one-shot by default. With {c("keep_alive_secs")} (60 to 1800), {c("airgap_sandbox_run")} keeps the VM
+          open and returns a {c("sandbox_id")}; later calls with it reuse the VM in about 1 s instead of about 7 s. Kept VMs
+          are deleted when idle, one hour after start, on {c("airgap_sandbox_close")}, or on server shutdown. Two per owner.
+        </li>
+        <li>
+          Exactly one of {c("files")}, {c("dir")} or {c("git_ref")} per call. {c("dir")} and {c("git_ref")} work for local
+          stdio callers only, not for remote {c("airgap serve")} tenants. {c("dir")} caps each file at 1 MiB.
+        </li>
+        <li>
+          Output defaults to 20000 characters ({c("max_output_chars")} 1000 to 1000000). Longer output keeps the head, the
+          tail and error or test-summary lines, and the result sets {c("output_compacted")}.
+        </li>
         <li>VERIFIED needs exit 0, a recognized test summary, at least one passing test and zero failures. Zero-test runs are never verified.</li>
       </ul>
     ),
@@ -188,7 +240,7 @@ export function DocsPage() {
     <DocPage
       badge="Docs"
       title="Install, register, run."
-      lead="Everything you need to put airgap between your agent and your machine: install, client setup, credentials, the 8 tools and their defaults."
+      lead="Everything you need to put airgap between your agent and your machine: install, client setup, credentials, the 9 tools and their defaults."
       sections={SECTIONS}
     />
   );

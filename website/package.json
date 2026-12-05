@@ -1,7 +1,7 @@
 {
   "name": "airgap-website",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Marketing and documentation site for airgap, the zero-trust microVM execution boundary for AI coding agents.",
   "type": "module",
   "scripts": {

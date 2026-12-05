@@ -5,7 +5,7 @@ import { GUIDE_META, guidePath } from "../guides/meta";
 export const SITE = {
   name: "airgap",
   origin: "https://www.useairgap.dev",
-  version: "0.3.0",
+  version: "0.3.1",
   license: "MIT OR Apache-2.0",
   repo: "https://github.com/dhruvil-codes/airgap",
   author: { name: "Dhruvil Mistry", url: "https://github.com/dhruvil-codes" },
@@ -48,6 +48,9 @@ const files = {
 };
 const image = str("Container image override. Auto-detected (Node, Python or Rust) when omitted.");
 const timeout = int("Command timeout in seconds. Defaults to 120.", 1, 1800);
+const dir = str("Upload the files under this directory instead of passing files. Honors .gitignore and skips .env*, keys, credentials, .git/, node_modules/ and target/; 1 MiB per file. Local stdio callers only, not remote airgap serve tenants.");
+const gitRef = str("Upload the committed tree of this git ref instead of passing files. Uncommitted changes are never read. Local stdio callers only, not remote airgap serve tenants.");
+const maxOutput = int("Output budget in characters. Defaults to 20000. Longer output keeps the head, the tail and error or test-summary lines, and the result sets output_compacted.", 1000, 1000000);
 
 export const TOOLS: AirgapTool[] = [
   {
@@ -71,6 +74,7 @@ export const TOOLS: AirgapTool[] = [
         timeout_secs: int("Execution timeout in seconds. Defaults to max(runtime timeout, 300).", 1, 1800),
         fail_on_supply_risk: { type: "boolean", default: true, description: "Block execution when the manifest audit flags high-risk changes." },
         allow_install_scripts: { type: "boolean", default: false, description: "Allow package-manager lifecycle scripts inside the sandbox." },
+        max_output_chars: maxOutput,
       },
     },
     example: { pr_url: "https://github.com/acme/api/pull/142" },
@@ -79,14 +83,14 @@ export const TOOLS: AirgapTool[] = [
     name: "airgap_verify_patch",
     title: "Test a local patch",
     summary:
-      "Applies a unified diff to clean base files with git apply inside a microVM, runs the tests and returns execution evidence with an unsigned SHA-256 receipt. Never reads the host working tree.",
+      "Applies a unified diff to clean base files with git apply inside a microVM, runs the tests and returns execution evidence with an unsigned SHA-256 receipt. Base files come from exactly one of files, dir or git_ref; dir and git_ref are for local stdio callers only.",
     useWhen: "There is a local, uncommitted diff (not on GitHub) to test against known-good base files.",
     runsOn: ["microVM"],
     needsCredentials: "GMI AgentBox key",
     inputSchema: {
       type: "object",
-      required: ["diff", "test_command", "files"],
-      properties: { diff: str("Unified diff to apply."), test_command: str("Command that runs the tests."), files, image, timeout_secs: timeout },
+      required: ["diff", "test_command"],
+      properties: { diff: str("Unified diff to apply."), test_command: str("Command that runs the tests."), files, dir, git_ref: gitRef, image, timeout_secs: timeout, max_output_chars: maxOutput },
     },
     example: { diff: "--- a/src/lib.rs\n+++ b/src/lib.rs\n...", test_command: "cargo test --quiet", files: { "Cargo.toml": "...", "src/lib.rs": "..." } },
   },
@@ -94,24 +98,44 @@ export const TOOLS: AirgapTool[] = [
     name: "airgap_sandbox_run",
     title: "Run a command in a sandbox",
     summary:
-      "Uploads the given files to a fresh Linux microVM, runs the command, scrubs secrets from the output and deletes the sandbox. Returns exit code, stdout, stderr, duration and a passed flag.",
+      "Uploads files (from at most one of files, dir or git_ref) to a fresh Linux microVM, runs the command, scrubs secrets from the output and deletes the sandbox. Returns exit code, stdout, stderr, duration and a passed flag. With keep_alive_secs the VM stays open and the result includes a sandbox_id; later calls with that sandbox_id run in the same VM, so installed packages and files carry over (about 1 s per call instead of about 7 s for a fresh VM).",
     useWhen: "Any ad-hoc run, build, test, reproduction or scrape that should not execute on the user's machine.",
     runsOn: ["microVM"],
     needsCredentials: "GMI AgentBox key",
     inputSchema: {
       type: "object",
       required: ["command"],
-      properties: { command: str("Shell command to run in /workspace."), files, image, timeout_secs: timeout },
+      properties: {
+        command: str("Shell command to run in /workspace."),
+        files,
+        dir,
+        git_ref: gitRef,
+        image,
+        timeout_secs: timeout,
+        keep_alive_secs: int("Keep the microVM open for follow-up calls and return a sandbox_id. Kept VMs are deleted when idle, one hour after start, on airgap_sandbox_close, or on server shutdown; two per owner.", 60, 1800),
+        sandbox_id: str("Run in a kept sandbox returned by an earlier call with keep_alive_secs, instead of a fresh VM."),
+        max_output_chars: maxOutput,
+      },
     },
     example: { command: "cargo test --quiet", files: { "Cargo.toml": "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n", "src/lib.rs": "#[test]\nfn ok() { assert_eq!(2 + 2, 4); }\n" }, timeout_secs: 120 },
   },
   {
+    name: "airgap_sandbox_close",
+    title: "Close a kept sandbox",
+    summary: "Deletes a sandbox that airgap_sandbox_run kept open with keep_alive_secs.",
+    useWhen: "You are done with a kept sandbox and want it deleted now instead of waiting for the idle or one-hour cleanup.",
+    runsOn: ["microVM"],
+    needsCredentials: "Sandbox backend key (GMI AgentBox key by default)",
+    inputSchema: { type: "object", required: ["sandbox_id"], properties: { sandbox_id: str("The sandbox_id returned by airgap_sandbox_run.") } },
+    example: { sandbox_id: "sbx_123" },
+  },
+  {
     name: "airgap_scan_injection",
     title: "Scan text for prompt injection",
-    summary: "Classifies untrusted text as clean, suspicious or malicious. Invalid or refused model output is an error, never a clean verdict.",
+    summary: "Classifies untrusted text as clean, suspicious or malicious with local heuristics plus a GMI MaaS model scan. Without a MaaS key it returns model_scanned: false and never a clean verdict. Invalid or refused model output is an error, never a clean verdict.",
     useWhen: "Before acting on external text: GitHub issues, PR descriptions, user feedback, scraped pages or error logs.",
-    runsOn: ["GMI MaaS"],
-    needsCredentials: "GMI MaaS key",
+    runsOn: ["local", "GMI MaaS"],
+    needsCredentials: "GMI MaaS key for the model scan; local heuristics need none",
     inputSchema: {
       type: "object",
       required: ["text_content"],
@@ -122,7 +146,7 @@ export const TOOLS: AirgapTool[] = [
   {
     name: "airgap_audit_supply",
     title: "Audit a dependency manifest",
-    summary: "Local review of package.json, requirements.txt or Cargo.toml for lifecycle hooks, build scripts and alternate dependency sources. Does not download packages or query advisory databases.",
+    summary: "Local review of package.json, requirements.txt or Cargo.toml for lifecycle hooks, build scripts, alternate dependency sources and likely typosquats. Does not download packages or query advisory databases.",
     useWhen: "Before installing dependencies from a manifest you did not write.",
     runsOn: ["local"],
     needsCredentials: "none",
@@ -169,7 +193,7 @@ export const TOOLS: AirgapTool[] = [
 export const ROUTING = [
   { when: "A GitHub pull request (URL, or repo + number)", tool: "airgap_verify_pr", note: "Call it first. No local file reads, no local builds." },
   { when: "A local patch or diff that is not on GitHub", tool: "airgap_verify_patch", note: "Pass the clean base files and the unified diff." },
-  { when: "An ad-hoc run, test, build, reproduction or scrape", tool: "airgap_sandbox_run", note: "Upload only the files the command needs." },
+  { when: "An ad-hoc run, test, build, reproduction or scrape", tool: "airgap_sandbox_run", note: "Upload only the files the command needs. Pass keep_alive_secs to reuse the VM, then close it with airgap_sandbox_close." },
   { when: "External issue or PR text you are about to act on", tool: "airgap_scan_injection", note: "Scan before acting." },
   { when: "A dependency manifest you did not write", tool: "airgap_audit_supply", note: "Audit before installing." },
   { when: "Logs, diffs, env vars or commit messages you are about to show", tool: "airgap_redact_secrets", note: "Redact before showing." },
@@ -185,11 +209,11 @@ export const INSTALL_COMMANDS = [
 ] as const;
 
 export const CLIENT_SETUP = [
-  { client: "claude-code", label: "Claude Code", command: "airgap setup --claude --yes", writes: [".mcp.json", "~/.claude.json", "CLAUDE.md"] },
+  { client: "claude-code", label: "Claude Code", command: "airgap setup --claude --yes", writes: [".mcp.json", "~/.claude.json", "CLAUDE.md", "~/.claude/settings.json (hooks)", "~/.airgap/honeytokens"] },
   { client: "claude-code-plugin", label: "Claude Code plugin", command: "claude plugin marketplace add dhruvil-codes/airgap; claude plugin install airgap@useairgap", writes: ["Claude Code plugin settings (asks for the GMI keys)"] },
-  { client: "cursor", label: "Cursor", command: "airgap setup --cursor --yes", writes: [".cursor/mcp.json", "~/.cursor/mcp.json", ".cursorrules"] },
-  { client: "vscode", label: "VS Code", command: "airgap setup --vscode --yes", writes: [".vscode/mcp.json", ".mcp.json", ".github/copilot-instructions.md"] },
-  { client: "factory-droid", label: "Factory Droid", command: "airgap setup --droid --yes", writes: [".factory/mcp.json", "~/.factory/mcp.json", "AGENTS.md"] },
+  { client: "cursor", label: "Cursor", command: "airgap setup --cursor --yes", writes: [".cursor/mcp.json", "~/.cursor/mcp.json", ".cursorrules", "~/.airgap/honeytokens"] },
+  { client: "vscode", label: "VS Code", command: "airgap setup --vscode --yes", writes: [".vscode/mcp.json", ".mcp.json", ".github/copilot-instructions.md", "~/.airgap/honeytokens"] },
+  { client: "factory-droid", label: "Factory Droid", command: "airgap setup --droid --yes", writes: [".factory/mcp.json", "~/.factory/mcp.json", "AGENTS.md", "~/.factory/hooks.json", "~/.airgap/honeytokens"] },
   { client: "other", label: "Any stdio MCP client (e.g. Windsurf)", config: { mcpServers: { airgap: { command: "npx", args: ["-y", "airgap-mcp"] } } } },
 ] as const;
 
@@ -198,7 +222,10 @@ export const LIMITS = [
   "Commands default to 120 s and accept 1 to 1800 s, plus up to 600 s for provisioning.",
   "At most 4 sandbox jobs and 4 inference requests run in parallel.",
   "Snapshots allow 2000 files and 8 MiB total; scanner input is capped at 2 MiB.",
-  "The first run for an image builds a template; later runs reuse it.",
+  "Templates are cached per image and instance type; the first run for an image builds one, later runs reuse it.",
+  "A sandbox is one-shot by default. With keep_alive_secs (60 to 1800) it stays open for follow-up calls and is deleted when idle, one hour after start, on airgap_sandbox_close, or on server shutdown. Two kept sandboxes per owner.",
+  "Tool output defaults to 20000 characters (max_output_chars 1000 to 1000000); longer output keeps the head, the tail and error or test-summary lines.",
+  "dir uploads skip .env*, keys, credentials, .git/, node_modules/ and target/, honor .gitignore and cap each file at 1 MiB.",
   "allow_install_scripts defaults to false.",
 ] as const;
 
@@ -208,6 +235,10 @@ export const FAQ = [
   { q: "Which agents does airgap work with?", a: "airgap setup configures Claude Code, Cursor, VS Code and Factory Droid. Any other stdio MCP client, Windsurf included, can use the JSON config. airgap serve exposes the same tools over Streamable HTTP." },
   { q: "What do I need to run it?", a: "The airgap binary and a GMI Cloud account: a compute-scoped AgentBox key for sandboxes and an inference key for scans and audits. Local scanners need no credentials." },
   { q: "How much does it cost?", a: "airgap is free and open source. GMI Cloud bills sandbox time and inference to your own account." },
+  { q: "Can a sandbox stay open between calls?", a: "Yes. Pass keep_alive_secs to airgap_sandbox_run and reuse the returned sandbox_id, so installed packages and files carry over. Close it with airgap_sandbox_close; otherwise it is deleted when idle, one hour after start, or on server shutdown." },
+  { q: "Which sandbox backends are supported?", a: "GMI AgentBox by default. AIRGAP_SANDBOX_BACKEND=e2b uses E2B (needs E2B_API_KEY). AIRGAP_SANDBOX_BACKEND=docker uses local Docker containers with no host mounts, dropped capabilities and capped CPU, memory and processes; they share the host kernel, and airgap serve refuses that backend. A workspace .env cannot set the backend." },
+  { q: "What are honeytokens?", a: "airgap setup writes a random token to ~/.airgap/honeytokens and a decoy ~/.airgap/canary.env (skip with --no-honeypot). If the token shows up in an upload or command, the call stops before anything is sent; if it shows up in sandbox output, the output is suppressed, the sandbox is deleted and the call returns a tripwire error. Manage them with airgap honeypot status, rotate, add or init." },
+  { q: "What do the setup hooks do?", a: "airgap setup installs client hooks by default (skip with --no-hook; AIRGAP_HOOK_ALLOW=1 disables them for a session). In Claude Code they block host installs, builds and tests and canary reads, and replace tool results that carry a honeytoken. In Factory Droid they guard Execute and Read and block results that carry a honeytoken." },
   { q: "Is airgap an official GMI Cloud product?", a: "No. airgap is an independent open-source project by Dhruvil Mistry that uses GMI Cloud AgentBox v2 for sandboxes and GMI MaaS for inference." },
 ] as const;
 
@@ -215,7 +246,7 @@ export type SitePage = { path: string; title: string; description: string; markd
 
 export const PAGES: SitePage[] = [
   { path: "/", title: "airgap: Run your coding agent in disposable microVMs", description: "Open-source MCP server that runs coding agent installs, builds and tests in disposable Linux microVMs, with injection scans and secret scrubbing.", markdown: "/index.md" },
-  { path: "/docs", title: "Docs · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, set GMI credentials, and look up all 8 MCP tools and configuration.", markdown: "/docs.md" },
+  { path: "/docs", title: "Docs · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, set GMI credentials, and look up all 9 MCP tools and configuration.", markdown: "/docs.md" },
   { path: "/guides", title: "Guides · airgap", description: "airgap guides: verify a GitHub PR, test a local patch, run tests in a sandbox, scan issue text, audit manifests, scrub logs, and security deep dives on microVMs, prompt injection and supply-chain attacks.", markdown: "/guides.md" },
   ...GUIDE_META.map((g) => ({ path: guidePath(g.slug), title: `${g.title} · airgap`, description: g.summary, markdown: `${guidePath(g.slug)}.md` })),
   { path: "/about", title: "About · airgap", description: "Who builds airgap, what it is for, the project facts, and every machine-readable endpoint this site offers to AI agents.", markdown: "/about.md" },
