@@ -330,7 +330,7 @@ pub async fn verify(
             if crate::honeypot::is_tripwire(&error) {
                 return error;
             }
-            let message = if error.to_string().ends_with("/executions: provider returned HTTP 403") {
+            let message = if error.to_string().ends_with("/executions returned HTTP 403") {
                 format!("{error}. GMI AgentBox rejects patch-verification executions on some accounts. This is a known provider limitation (see docs/validation.md), not a result for the patch; the diff was not tested.")
             } else {
                 error.to_string()

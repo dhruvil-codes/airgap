@@ -68,16 +68,18 @@ pub async fn create(client: &Client, config: &Config, lifetime_secs: u64) -> Res
         .send()
         .await
         .map_err(|_| anyhow!("E2B POST /v2/sandboxes: network request failed"))?;
-    let created = response_json(response).await.map_err(|error| {
-        if error.to_string().ends_with("HTTP 404") {
-            anyhow!(
-                "E2B POST /v2/sandboxes: template {} not found; set AIRGAP_E2B_TEMPLATE",
-                config.e2b_template
-            )
-        } else {
-            anyhow!("E2B POST /v2/sandboxes: {error}")
-        }
-    })?;
+    let created = response_json(response, "E2B POST /v2/sandboxes")
+        .await
+        .map_err(|error| {
+            if error.to_string().ends_with("HTTP 404") {
+                anyhow!(
+                    "E2B POST /v2/sandboxes: template {} not found; set AIRGAP_E2B_TEMPLATE",
+                    config.e2b_template
+                )
+            } else {
+                error
+            }
+        })?;
     let id = created
         .get("sandboxID")
         .and_then(Value::as_str)
@@ -113,10 +115,10 @@ pub async fn upload(
         .timeout(Duration::from_secs(120))
         .send()
         .await
-        .map_err(|_| anyhow!("E2B file upload failed"))?;
+        .map_err(|_| anyhow!("E2B POST /files: network request failed"))?;
     ensure!(
         response.status().is_success(),
-        "E2B file upload: provider returned HTTP {}",
+        "E2B POST /files returned HTTP {}",
         response.status().as_u16()
     );
     Ok(())
@@ -169,10 +171,10 @@ async fn run_process(
         .body(frame(&start))
         .send()
         .await
-        .map_err(|_| anyhow!("E2B process start: network request failed"))?;
+        .map_err(|_| anyhow!("E2B POST /process.Process/Start: network request failed"))?;
     ensure!(
         response.status().is_success(),
-        "E2B process start: provider returned HTTP {}",
+        "E2B POST /process.Process/Start returned HTTP {}",
         response.status().as_u16()
     );
     let mut output = RawOutput::default();

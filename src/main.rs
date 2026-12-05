@@ -1,6 +1,17 @@
 use airgap::{config::Config, doctor, exec, hook, setup, tools::Airgap};
 use rmcp::{transport::io::stdio_pipes, ServiceExt};
 
+const HELP: &str = "Usage: airgap <command>
+
+  setup      Register airgap with Claude Code, Cursor, VS Code and Droid
+  doctor     Check version, backend, keys, honeytokens and clients
+  exec       Run one command in a fresh sandbox
+  honeypot   Show or rotate the honeytoken tripwire
+  serve      Serve MCP over Streamable HTTP for remote hosting
+  --mcp      Serve MCP over stdio (the default with no command)
+
+Run airgap <command> --help for options.";
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -23,19 +34,23 @@ fn main() -> anyhow::Result<()> {
             return runtime.block_on(airgap::serve::run(&args[1..], shutdown_signal()));
         }
         Some("doctor")
+            if matches!(args.get(1).map(String::as_str), Some("--help" | "-h"))
+                && args.len() == 2 =>
+        {
+            print!("{}", doctor::HELP);
+            return Ok(());
+        }
+        Some("doctor")
             if args[1..]
                 .iter()
-                .all(|arg| arg == "--verbose" || arg == "-v") =>
+                .all(|arg| matches!(arg.as_str(), "--verbose" | "-v" | "--offline")) =>
         {
-            return doctor::run(
-                args[1..]
-                    .iter()
-                    .any(|arg| arg == "--verbose" || arg == "-v"),
-            );
+            let has = |flag: &[&str]| args[1..].iter().any(|arg| flag.contains(&arg.as_str()));
+            return doctor::run(has(&["--verbose", "-v"]), has(&["--offline"]));
         }
         Some("--help" | "-h" | "help") if args.len() == 1 => {
             let banner = airgap::banner("security boundary for AI coding agents");
-            println!("{banner}\nUsage: airgap [--mcp]\n       airgap serve [options]\n       airgap init|setup [options]\n       airgap doctor [--verbose|-v]\n       airgap exec [options] -- COMMAND\n       airgap hook claude [--only-with-key]\n       airgap honeypot status|rotate|add|init\n       airgap --version\n\nNo arguments or --mcp: serve MCP JSON-RPC over stdio.\nserve: run native Streamable HTTP / SSE MCP server for remote/cloud hosting.\ninit/setup: configure editors and agent routing rules.\ndoctor: check credentials, gateways, model access and editor registration.\nexec: run one command in a fresh microVM from the terminal.\nhook: Claude Code hook that blocks host installs, builds, tests and canary reads, and redacts honeytokens.\nhoneypot: manage the honeytokens that stop any upload or sandbox output carrying them.\n\nRun airgap setup --help, airgap serve --help or airgap exec --help for options.");
+            println!("{banner}\n{HELP}");
             return Ok(());
         }
         Some("--version" | "-v" | "-V") if args.len() == 1 => {

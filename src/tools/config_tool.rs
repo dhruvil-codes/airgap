@@ -24,6 +24,55 @@ pub struct ConfigureResult {
     pub timeout_seconds: u64,
 }
 
+/// Which credentials are set. Booleans only: values never leave the server.
+#[derive(Serialize)]
+pub struct KeysPresent {
+    pub agentbox: bool,
+    pub maas: bool,
+    pub e2b: bool,
+    pub github: bool,
+}
+
+#[derive(Serialize)]
+pub struct ConfigCheck {
+    pub version: &'static str,
+    pub active_backend: &'static str,
+    pub supported_backends: Vec<&'static str>,
+    /// True when the active backend has the credentials it needs to start a sandbox.
+    pub sandbox_ready: bool,
+    pub honeypot_active: bool,
+    pub honeypot_tokens: usize,
+    pub keys_present: KeysPresent,
+    pub active_model: String,
+    pub timeout_seconds: u64,
+}
+
+pub fn check(
+    config: &crate::config::Config,
+    honeytokens: &crate::honeypot::Honeytokens,
+    state: &RuntimeConfig,
+) -> ConfigCheck {
+    ConfigCheck {
+        version: env!("CARGO_PKG_VERSION"),
+        active_backend: config.backend.name(),
+        supported_backends: crate::config::Backend::ALL
+            .iter()
+            .map(|backend| backend.name())
+            .collect(),
+        sandbox_ready: config.compute_ready().is_ok(),
+        honeypot_active: !honeytokens.is_empty(),
+        honeypot_tokens: honeytokens.len(),
+        keys_present: KeysPresent {
+            agentbox: config.agentbox_key.is_some(),
+            maas: config.maas_key.is_some(),
+            e2b: config.e2b_key.is_some(),
+            github: config.github_token.is_some(),
+        },
+        active_model: state.model.clone(),
+        timeout_seconds: state.timeout_seconds,
+    }
+}
+
 pub fn configure(
     state: &mut RuntimeConfig,
     request: ConfigureRequest,

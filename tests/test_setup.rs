@@ -17,6 +17,7 @@ fn options(editors: &[Editor]) -> Options {
     Options {
         yes: true,
         rules_only: false,
+        project: false,
         claude_bypass_permissions: false,
         claude_hook: false,
         honeypot: false,
@@ -77,10 +78,8 @@ fn test_setup_claude_merge() {
         "airgap",
     )
     .unwrap();
-    let project = read(temp.path().join(".mcp.json"));
-    assert_eq!(project["mcpServers"]["airgap"]["command"], "airgap");
-    assert_eq!(project["mcpServers"]["airgap"]["args"], json!(["--mcp"]));
-    assert!(project["mcpServers"]["airgap"].get("env").is_none());
+    // A keyless project .mcp.json would shadow the keys in ~/.claude.json.
+    assert!(!temp.path().join(".mcp.json").exists());
     assert_eq!(
         read(home.path().join(".claude.json"))["hasCompletedOnboarding"],
         true
@@ -92,6 +91,66 @@ fn test_setup_claude_merge() {
     assert_eq!(
         read(home.path().join(".claude.json"))["mcpServers"]["airgap"]["env"]["GMI_MAAS_API_KEY"],
         "synthetic-inference"
+    );
+}
+
+#[test]
+fn claude_project_config_is_created_only_with_project_flag_and_kept_updated() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut with_project = options(&[Editor::Claude]);
+    with_project.project = true;
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &with_project,
+        &config(),
+        "airgap",
+    )
+    .unwrap();
+    let project = read(temp.path().join(".mcp.json"));
+    assert_eq!(project["mcpServers"]["airgap"]["command"], "airgap");
+    assert_eq!(project["mcpServers"]["airgap"]["args"], json!(["--mcp"]));
+    assert!(project["mcpServers"]["airgap"].get("env").is_none());
+    assert!(Options::parse(&["--project".into()]).unwrap().project);
+
+    // An existing project file is still refreshed without --project.
+    fs::write(
+        temp.path().join(".mcp.json"),
+        r#"{"mcpServers":{"airgap":{"command":"old","env":{"GMI_MAAS_API_KEY":"leaked"}}}}"#,
+    )
+    .unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &options(&[Editor::Claude]),
+        &config(),
+        "airgap",
+    )
+    .unwrap();
+    let project = read(temp.path().join(".mcp.json"));
+    assert_eq!(project["mcpServers"]["airgap"]["command"], "airgap");
+    assert!(project["mcpServers"]["airgap"].get("env").is_none());
+}
+
+#[test]
+fn installed_hooks_reports_claude_code_and_droid() {
+    let home = tempfile::tempdir().unwrap();
+    assert!(setup::installed_hooks(Some(home.path())).is_empty());
+    fs::create_dir_all(home.path().join(".claude")).unwrap();
+    fs::create_dir_all(home.path().join(".factory")).unwrap();
+    let claude = setup::merge_claude_hook(json!({}), "\"/bin/airgap\" hook claude").unwrap();
+    fs::write(
+        home.path().join(".claude/settings.json"),
+        claude.to_string(),
+    )
+    .unwrap();
+    assert_eq!(setup::installed_hooks(Some(home.path())), ["Claude Code"]);
+    let droid = setup::merge_droid_hook(json!({}), "\"/bin/airgap\" hook droid").unwrap();
+    fs::write(home.path().join(".factory/hooks.json"), droid.to_string()).unwrap();
+    assert_eq!(
+        setup::installed_hooks(Some(home.path())),
+        ["Claude Code", "Droid"]
     );
 }
 
@@ -241,7 +300,6 @@ fn configured_paths_name_each_client_and_scope_with_native_separators() {
             "Cursor (user)",
             home.path().join(".cursor").join("mcp.json"),
         ),
-        ("Claude (project)", temp.path().join(".mcp.json")),
         (
             "Cursor (project)",
             temp.path().join(".cursor").join("mcp.json"),
@@ -389,6 +447,7 @@ fn rules_only_does_not_read_or_change_editor_configs() {
     let options = Options {
         yes: true,
         rules_only: true,
+        project: false,
         claude_bypass_permissions: false,
         claude_hook: false,
         honeypot: false,
@@ -431,14 +490,9 @@ fn credential_files_are_private_and_symlinks_are_refused() {
         fs::Permissions::from_mode(0o600),
     )
     .unwrap();
-    setup::apply(
-        temp.path(),
-        None,
-        &options(&[Editor::Claude]),
-        &config(),
-        "airgap",
-    )
-    .unwrap();
+    let mut claude = options(&[Editor::Claude]);
+    claude.project = true;
+    setup::apply(temp.path(), None, &claude, &config(), "airgap").unwrap();
     assert_eq!(
         fs::metadata(temp.path().join(".mcp.json"))
             .unwrap()

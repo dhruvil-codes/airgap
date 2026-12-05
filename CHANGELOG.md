@@ -4,6 +4,25 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-05
+
+### Added
+
+- `airgap_config_check`, a read-only tool that reports `version`, `active_backend`, `supported_backends`, `sandbox_ready`, `honeypot_active`, `honeypot_tokens`, `keys_present` (`agentbox`, `maas`, `e2b`, `github` booleans, never values), `active_model` and `timeout_seconds`. The server now has 10 tools.
+- MCP `serverInfo` carries `title`, `websiteUrl` and `icons` (SVG favicon and a 400x400 PNG), per the 2025-11-25 spec.
+- `airgap doctor` checks npm (then the latest GitHub release) for a newer version, in parallel with the other checks and with a 2-second limit; `--offline` skips it.
+- `airgap setup --project` creates the workspace `.mcp.json` for Claude Code.
+
+### Changed
+
+- Provider errors name the provider and a sanitized endpoint, e.g. `GMI AgentBox POST /deployments/.../tasks returned HTTP 404` or `GMI MaaS POST /chat/completions returned HTTP 404`, instead of a bare `provider returned HTTP 404` that agents could mistake for a GitHub 404. E2B and AgentBox cleanup errors follow the same form.
+- `airgap setup` no longer creates a keyless project `.mcp.json` when it configures Claude Code, because Claude Code ranks it above the keys in `~/.claude.json`. An existing one is still updated; pass `--project` to create one.
+- Every tool description uses one layout: summary, `Best for`, `Inputs`, `Returns`, `Next`, `Instead use`.
+- `airgap doctor` prints a short summary: version and update status, active and supported backends, keys, gateways, honeytokens, installed Claude Code and Droid hooks, connected clients and a star link. Failed checks still expand with a remedy.
+- `airgap --help` lists only `setup`, `doctor`, `exec`, `honeypot`, `serve` and `--mcp`, one line each.
+- `airgap honeypot status` and `rotate` print three plain lines: `Honeytokens`, `Bait file` and `Guarding`.
+- Brand refresh: the terminal banner uses the site palette (`#ff5714` and `#f3f2ee`) with a stacked-layers mark, tool result cards use `◈` instead of the shield emoji, and the star prompt starts with `⭐`.
+
 ## [0.3.1] - 2026-12-05
 
 ### Added

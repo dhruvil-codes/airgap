@@ -148,6 +148,7 @@ const SECTIONS: DocSection[] = [
           [c("airgap_redact_secrets"), "Before showing logs, diffs or env vars", "local"],
           [c("airgap_audit_repo"), "Defensive security review in six static phases", "microVM, GMI MaaS"],
           [c("airgap_configure"), "Change the default model or request timeout", "local"],
+          [c("airgap_config_check"), "Check the version, backend, which keys are set and honeytoken status", "local"],
         ]}
       />
     ),
@@ -240,7 +241,7 @@ export function DocsPage() {
     <DocPage
       badge="Docs"
       title="Install, register, run."
-      lead="Everything you need to put airgap between your agent and your machine: install, client setup, credentials, the 9 tools and their defaults."
+      lead="Everything you need to put airgap between your agent and your machine: install, client setup, credentials, the 10 tools and their defaults."
       sections={SECTIONS}
     />
   );

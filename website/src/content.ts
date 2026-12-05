@@ -5,7 +5,7 @@ import { BookOpen, Compass, FileText, Layers, Package, Scale, Server, ShieldChec
 export const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 export const at = (path: string) => BASE + path;
 
-export const VERSION = "0.3.1";
+export const VERSION = "0.3.2";
 export const REPO = "https://github.com/dhruvil-codes/airgap";
 export const RAW = "https://raw.githubusercontent.com/dhruvil-codes/airgap/main/scripts";
 
@@ -43,9 +43,9 @@ export const PRODUCT_NAV: NavLink[] = [
 ];
 
 export const RESOURCE_NAV: NavLink[] = [
-  { href: at("/docs"), title: "Docs", desc: "Install, setup, credentials, all 9 tools and config", icon: BookOpen },
+  { href: at("/docs"), title: "Docs", desc: "Install, setup, credentials, all 10 tools and config", icon: BookOpen },
   { href: at("/guides"), title: "Guides", desc: "Step-by-step: verify a PR, test a patch, scrub logs", icon: Compass },
-  { href: LINKS.changelog, title: "Changelog", desc: "Everything that shipped in v0.3.1", icon: FileText, external: true },
+  { href: LINKS.changelog, title: "Changelog", desc: "Everything that shipped in v0.3.2", icon: FileText, external: true },
   { href: LINKS.npm, title: "npm package", desc: "Run airgap with npx, no global install needed", icon: Package, external: true },
   { href: LINKS.mcpservers, title: "mcpservers.org directory", desc: "Browse the approved community directory listing", icon: Server, external: true },
   { href: at("/terms"), title: "Terms & conditions", desc: "License, warranty, data and usage conditions", icon: Scale },

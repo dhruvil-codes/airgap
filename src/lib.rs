@@ -11,23 +11,30 @@ pub mod setup;
 pub mod tenant;
 pub mod tools;
 
+/// One-column brand mark: a plate on a plate, after the stacked layers in `favicon.svg`.
+pub const MARK: &str = "◈";
+
+/// Brand accent orange `#ff5714` from `website/src/site.css`, as a 24-bit ANSI foreground.
+pub const ACCENT: &str = "\x1b[38;2;255;87;20m";
+/// Brand warm off-white `#f3f2ee`.
+pub const PAPER: &str = "\x1b[38;2;243;242;238m";
+pub const RESET: &str = "\x1b[0m";
+
 /// Terminal-only header for help, setup and doctor; never sent over MCP.
 pub fn banner(subtitle: &str) -> String {
-    let row0 = "\x1b[38;2;56;189;248m▄▀█ █ █▀█ █▀▀ ▄▀█ █▀█\x1b[0m";
-    let row1 = "\x1b[38;2;129;140;248m█▀█ █ █▀▄ █▄█ █▀█ █▀▀\x1b[0m";
+    // Two stacked chevrons beside the wordmark: the two layers of the favicon.
+    let row0 = format!("{PAPER}▄▀▀▄{RESET}  {ACCENT}▄▀█ █ █▀█ █▀▀ ▄▀█ █▀█{RESET}");
+    let row1 = format!("{ACCENT}▄▀▀▄{RESET}  {ACCENT}█▀█ █ █▀▄ █▄█ █▀█ █▀▀{RESET}");
 
     let desc = match subtitle {
-        "doctor" => "doctor · GMI AgentBox v2",
+        "doctor" => "doctor",
         "setup" => "setup · client configuration",
         other => other,
     };
 
     format!(
-        "\n  {}\n  {}\n  \x1b[1;32m🛡️\x1b[0m  \x1b[1mairgap\x1b[0m \x1b[90mv{} · {}\x1b[0m\n",
-        row0,
-        row1,
+        "\n  {row0}\n  {row1}\n  {PAPER}\x1b[1mairgap{RESET} \x1b[90mv{} · {desc}{RESET}\n",
         env!("CARGO_PKG_VERSION"),
-        desc
     )
 }
 

@@ -533,7 +533,13 @@ async fn authentication_and_redirect_errors_do_not_echo_body() {
             .unwrap_err()
             .to_string();
         assert!(message.contains(&status.to_string()));
-        assert!(message.contains("AgentBox POST /deployments"));
+        assert!(
+            message.contains(&format!(
+                "GMI AgentBox POST /deployments returned HTTP {status}"
+            )),
+            "{message}"
+        );
+        assert!(!message.contains("provider returned"));
         assert!(!message.contains("sensitive-key"));
         agent.shutdown().await;
     }

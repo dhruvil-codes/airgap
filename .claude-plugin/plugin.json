@@ -1,7 +1,7 @@
 {
   "name": "airgap",
   "displayName": "airgap",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Zero-trust microVM execution boundary for AI coding agents. Verify PRs, test patches, scan for prompt injection, audit dependency manifests, and scrub secrets from logs.",
   "author": { "name": "Dhruvil Mistry", "url": "https://github.com/dhruvil-codes" },
   "homepage": "https://www.useairgap.dev",

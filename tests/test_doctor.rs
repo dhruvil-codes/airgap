@@ -91,3 +91,64 @@ async fn diagnostic_timeouts_run_concurrently_instead_of_waiting_twice() {
         "three-second requests must run concurrently"
     );
 }
+
+#[test]
+fn update_check_compares_release_versions() {
+    assert!(doctor::is_newer("0.3.2", "0.3.1"));
+    assert!(doctor::is_newer("1.0.0", "0.9.9"));
+    assert!(doctor::is_newer("0.10.0", "0.9.0"));
+    assert!(!doctor::is_newer("0.3.1", "0.3.1"));
+    assert!(!doctor::is_newer("0.3.0", "0.3.1"));
+    assert!(!doctor::is_newer("garbage", "0.3.1"));
+    assert!(!doctor::is_newer("0.3", "0.3.1"));
+}
+
+#[tokio::test]
+async fn latest_version_prefers_npm_and_falls_back_to_github_releases() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/npm"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version":"9.8.7"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/gh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"tag_name":"v9.9.9"})))
+        .mount(&server)
+        .await;
+    let client = http_client().unwrap();
+    let npm = format!("{}/npm", server.uri());
+    let gh = format!("{}/gh", server.uri());
+    let missing = format!("{}/missing", server.uri());
+    assert_eq!(
+        doctor::latest_version(&client, &npm, &gh).await.as_deref(),
+        Some("9.8.7")
+    );
+    assert_eq!(
+        doctor::latest_version(&client, &missing, &gh)
+            .await
+            .as_deref(),
+        Some("9.9.9")
+    );
+    assert_eq!(
+        doctor::latest_version(&client, &missing, &missing).await,
+        None
+    );
+    assert_eq!(
+        doctor::update_status(&client, true).await,
+        doctor::Update::Skipped
+    );
+}
+
+#[test]
+fn honeypot_status_lines_are_plain_english() {
+    use airgap::honeypot::{guarding, state_label};
+    assert_eq!(state_label(0), "OFF -> run airgap setup");
+    assert_eq!(state_label(1), "ON (1 trap token)");
+    assert_eq!(state_label(3), "ON (3 trap tokens)");
+    assert_eq!(
+        guarding(&["Claude Code", "Droid"]),
+        "uploads, sandbox logs, Claude Code & Droid"
+    );
+    assert_eq!(guarding(&[]), "uploads, sandbox logs");
+}

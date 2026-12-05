@@ -22,7 +22,7 @@ Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interact
 | Selection | Workspace | User |
 | --- | --- | --- |
 | Cursor | `.cursor/mcp.json`, under `mcpServers` | `~/.cursor/mcp.json`, under `mcpServers` |
-| Claude Code | `.mcp.json`, under `mcpServers` | `~/.claude.json`, under `mcpServers` |
+| Claude Code | `.mcp.json`, under `mcpServers`, only with `--project` or when it already exists | `~/.claude.json`, under `mcpServers` |
 | VS Code | `.vscode/mcp.json`, under `servers`, plus portable `.mcp.json` | None |
 | Factory Droid | `.factory/mcp.json`, under `mcpServers` | `~/.factory/mcp.json`, under `mcpServers` |
 

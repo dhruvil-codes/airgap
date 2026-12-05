@@ -28,7 +28,7 @@ and stops any sandbox run whose output contains one: the output is suppressed, t
 deleted and the tool returns a tripwire error. The Claude Code hook also blocks reads of the
 canary file and redacts tool results that contain a token.
 
-  status       show the tokens file, how many tokens it holds and the canary file
+  status       show whether honeytokens are on, the bait file and what they guard
   rotate       replace the canary token with a new random one
   add TOKEN    add your own token (8..256 printable ASCII, no spaces or \" \\ / < > &)
   init PATH    plant a decoy file at PATH holding the canary token (opt-in; never overwrites)
@@ -388,6 +388,36 @@ pub fn mask(token: &str) -> String {
     format!("{}…{}", &token[..4], &token[token.len() - 2..])
 }
 
+/// Plain-English on/off line, e.g. `ON (1 trap token)` or `OFF -> run airgap setup`.
+pub fn state_label(tokens: usize) -> String {
+    match tokens {
+        0 => "OFF -> run airgap setup".into(),
+        1 => "ON (1 trap token)".into(),
+        n => format!("ON ({n} trap tokens)"),
+    }
+}
+
+/// What the tripwire covers: every upload and sandbox log, plus each client hook installed.
+pub fn guarding(hooks: &[&str]) -> String {
+    if hooks.is_empty() {
+        "uploads, sandbox logs".into()
+    } else {
+        format!("uploads, sandbox logs, {}", hooks.join(" & "))
+    }
+}
+
+fn print_status(paths: &Paths, headline: &str) -> Result<()> {
+    let bait = match paths.canary_token()? {
+        Some(_) => paths.canary.display().to_string(),
+        None => "missing -> run airgap honeypot rotate".into(),
+    };
+    let hooks = crate::setup::installed_hooks(crate::setup::home_dir().as_deref());
+    println!("Honeytokens: {headline}");
+    println!("Bait file:   {bait}");
+    println!("Guarding:    {}", guarding(&hooks));
+    Ok(())
+}
+
 pub fn run(args: &[String]) -> Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if matches!(args.as_slice(), [] | ["--help" | "-h" | "help"]) {
@@ -397,37 +427,24 @@ pub fn run(args: &[String]) -> Result<()> {
     let paths = Paths::from_env()?;
     match args.as_slice() {
         ["status"] => {
-            let text = paths.tokens_text()?;
-            let (tokens, invalid) = parse(&text);
-            println!("tokens file  {}", paths.tokens.display());
-            println!("tokens       {}", tokens.len());
-            for token in &tokens {
-                println!("             {}", mask(token));
-            }
+            let (tokens, invalid) = parse(&paths.tokens_text()?);
+            print_status(&paths, &state_label(tokens.len()))?;
             if !invalid.is_empty() {
-                println!("ignored      lines {invalid:?} are not valid tokens");
-            }
-            match paths.canary_token()? {
-                Some(token) => {
-                    println!("canary file  {} ({})", paths.canary.display(), mask(&token))
-                }
-                None => println!("canary file  missing; run airgap honeypot rotate"),
-            }
-            if tokens.is_empty() {
-                println!("\nscanning is off: no tokens. Run airgap honeypot rotate to create one.");
-            } else {
-                println!("\nscanning is on for uploads, sandbox output and the Claude Code hook.");
+                println!(
+                    "Skipped lines {invalid:?} in {}: not valid tokens.",
+                    paths.tokens.display()
+                );
             }
         }
         ["rotate"] => {
             let token = paths.rotate()?;
-            println!(
-                "New canary token {} written to {} and {}.",
-                mask(&token),
-                paths.tokens.display(),
-                paths.canary.display()
-            );
-            println!("Restart MCP clients so running servers load it. Decoys planted with init keep the old token.");
+            print_status(
+                &paths,
+                &format!(
+                    "ON (new trap token {}; restart MCP clients to load it)",
+                    mask(&token)
+                ),
+            )?;
         }
         ["add", token] => {
             if paths.add(token)? {

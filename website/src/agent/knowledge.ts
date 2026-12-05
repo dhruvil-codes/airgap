@@ -5,7 +5,7 @@ import { GUIDE_META, guidePath } from "../guides/meta";
 export const SITE = {
   name: "airgap",
   origin: "https://www.useairgap.dev",
-  version: "0.3.1",
+  version: "0.3.2",
   license: "MIT OR Apache-2.0",
   repo: "https://github.com/dhruvil-codes/airgap",
   author: { name: "Dhruvil Mistry", url: "https://github.com/dhruvil-codes" },
@@ -188,6 +188,17 @@ export const TOOLS: AirgapTool[] = [
     inputSchema: { type: "object", properties: { model: str("Inference model id available to the GMI account."), timeout_seconds: int("Default timeout in seconds.", 1, 1800) } },
     example: { timeout_seconds: 600 },
   },
+  {
+    name: "airgap_config_check",
+    title: "Check configuration",
+    summary:
+      "Read-only status: airgap version, active and supported sandbox backends (agentbox, e2b, docker), whether the sandbox is ready, which keys are present (booleans for AgentBox, MaaS, E2B and GitHub, never values), honeytoken status and count, the active model and the timeout. No network calls.",
+    useWhen: "A tool reports a missing key or backend problem, or the user asks whether airgap is set up or which version is running.",
+    runsOn: ["local"],
+    needsCredentials: "none",
+    inputSchema: { type: "object", properties: {} },
+    example: {},
+  },
 ];
 
 export const ROUTING = [
@@ -198,6 +209,7 @@ export const ROUTING = [
   { when: "A dependency manifest you did not write", tool: "airgap_audit_supply", note: "Audit before installing." },
   { when: "Logs, diffs, env vars or commit messages you are about to show", tool: "airgap_redact_secrets", note: "Redact before showing." },
   { when: "A security audit or vulnerability review", tool: "airgap_audit_repo", note: "Static and defensive only." },
+  { when: "A missing key, backend error or setup question", tool: "airgap_config_check", note: "Read-only; reports versions, keys present and honeytoken status." },
 ] as const;
 
 export const INSTALL_COMMANDS = [
@@ -246,7 +258,7 @@ export type SitePage = { path: string; title: string; description: string; markd
 
 export const PAGES: SitePage[] = [
   { path: "/", title: "airgap: Run your coding agent in disposable microVMs", description: "Open-source MCP server that runs coding agent installs, builds and tests in disposable Linux microVMs, with injection scans and secret scrubbing.", markdown: "/index.md" },
-  { path: "/docs", title: "Docs · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, set GMI credentials, and look up all 9 MCP tools and configuration.", markdown: "/docs.md" },
+  { path: "/docs", title: "Docs · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, set GMI credentials, and look up all 10 MCP tools and configuration.", markdown: "/docs.md" },
   { path: "/guides", title: "Guides · airgap", description: "airgap guides: verify a GitHub PR, test a local patch, run tests in a sandbox, scan issue text, audit manifests, scrub logs, and security deep dives on microVMs, prompt injection and supply-chain attacks.", markdown: "/guides.md" },
   ...GUIDE_META.map((g) => ({ path: guidePath(g.slug), title: `${g.title} · airgap`, description: g.summary, markdown: `${guidePath(g.slug)}.md` })),
   { path: "/about", title: "About · airgap", description: "Who builds airgap, what it is for, the project facts, and every machine-readable endpoint this site offers to AI agents.", markdown: "/about.md" },

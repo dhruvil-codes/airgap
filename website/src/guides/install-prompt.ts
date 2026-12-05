@@ -16,7 +16,7 @@ Step 1: Work out the environment
 Tell me what you found in one line.
 
 Step 2: Install airgap
-- With Node.js 18+: nothing to install. "npx -y airgap-mcp" downloads the release binary for this platform, checks its SHA-256 checksum and caches it. Run "npx -y airgap-mcp --version" and confirm it prints "airgap 0.3.1" or newer.
+- With Node.js 18+: nothing to install. "npx -y airgap-mcp" downloads the release binary for this platform, checks its SHA-256 checksum and caches it. Run "npx -y airgap-mcp --version" and confirm it prints "airgap 0.3.2" or newer.
 - Without Node.js: use the standalone installer, which also verifies the checksum. macOS or Linux: curl -fsSL https://raw.githubusercontent.com/dhruvil-codes/airgap/main/scripts/install.sh | bash. Windows PowerShell: irm https://raw.githubusercontent.com/dhruvil-codes/airgap/main/scripts/install.ps1 | iex. These pipe a remote script into a shell, so show me the command and wait for my OK first. Then run "airgap --version".
 In the steps below, "airgap" means "npx -y airgap-mcp" if you used Node.js.
 
@@ -34,7 +34,7 @@ Step 4: GMI Cloud keys (ask me)
 Ask whether I want sandboxes now. They need two keys from my GMI Cloud account:
 - GMI_AGENTBOX_API_KEY (compute): airgap_sandbox_run, airgap_verify_patch, airgap_verify_pr, airgap_audit_repo.
 - GMI_MAAS_API_KEY (inference): airgap_scan_injection, airgap_audit_repo.
-Without keys, airgap_redact_secrets, airgap_audit_supply and airgap_configure still work, so it is fine to stop here.
+Without keys, airgap_redact_secrets, airgap_audit_supply, airgap_configure and airgap_config_check still work, so it is fine to stop here.
 If I want sandboxes, give me the one command to run in my own terminal, filled in for this OS and client. It stores the keys only in user-level client configs:
 - macOS or Linux: GMI_AGENTBOX_API_KEY=... GMI_MAAS_API_KEY=... airgap setup --yes --<client>
 - Windows PowerShell: $env:GMI_AGENTBOX_API_KEY="..."; $env:GMI_MAAS_API_KEY="..."; airgap setup --yes --<client>
@@ -42,7 +42,7 @@ If I want sandboxes, give me the one command to run in my own terminal, filled i
 
 Step 5: Check it
 - Run "airgap doctor". It is read-only, creates no billable resources and never prints key values. Report every line that is not a pass.
-- Ask me to reload the client. Then confirm these 9 tools are listed: airgap_verify_pr, airgap_verify_patch, airgap_sandbox_run, airgap_sandbox_close, airgap_scan_injection, airgap_audit_supply, airgap_redact_secrets, airgap_audit_repo, airgap_configure.
+- Ask me to reload the client. Then confirm these 10 tools are listed: airgap_verify_pr, airgap_verify_patch, airgap_sandbox_run, airgap_sandbox_close, airgap_scan_injection, airgap_audit_supply, airgap_redact_secrets, airgap_audit_repo, airgap_configure, airgap_config_check.
 - Free smoke test: call airgap_redact_secrets with raw_text "TOKEN=sk-test-1234567890abcdef". The result must contain [REDACTED] and must not contain the token.
 - Only if keys are set, and only after my OK, because it bills a few seconds of GMI compute: call airgap_sandbox_run with command "uname -a" and report the exit code.
 

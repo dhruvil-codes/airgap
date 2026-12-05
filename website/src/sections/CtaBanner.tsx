@@ -49,7 +49,7 @@ export function OgCard() {
         <GateStack active={1} idp="og" className="og-stack" />
       </div>
       <span className="og-foot" aria-hidden="true">
-        MIT OR Apache-2.0 &nbsp;&middot;&nbsp; 9 MCP tools &nbsp;&middot;&nbsp; GMI AgentBox v2
+        MIT OR Apache-2.0 &nbsp;&middot;&nbsp; 10 MCP tools &nbsp;&middot;&nbsp; GMI AgentBox v2
       </span>
     </div>
   );

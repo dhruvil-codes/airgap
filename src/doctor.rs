@@ -27,7 +27,9 @@ pub async fn check(config: &Config, client: &Client) -> Report {
             .send()
             .await
             .ok()?;
-        gmi::response_json(response).await.ok()
+        gmi::response_json(response, "GMI MaaS GET /models")
+            .await
+            .ok()
     };
     let agentbox_eligible = async {
         let key = config.agentbox_key.as_deref()?;
@@ -38,7 +40,7 @@ pub async fn check(config: &Config, client: &Client) -> Report {
             .send()
             .await
             .ok()?;
-        gmi::response_json(response)
+        gmi::response_json(response, "GMI AgentBox GET /eligibility")
             .await
             .ok()?
             .get("eligible")?
@@ -96,25 +98,92 @@ fn check_line(check: &Check) {
 
 const SPINNER: [char; 10] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
-async fn check_with_spinner(config: &Config, client: &Client) -> Report {
+pub const HELP: &str = "Usage: airgap doctor [--verbose|-v] [--offline]
+
+Checks the version, sandbox backend, keys, gateways, honeytokens, hooks and connected clients.
+  --verbose, -v  list every check, not only the summary and failures
+  --offline      skip the update check against npm and GitHub
+";
+
+const NPM_LATEST: &str = "https://registry.npmjs.org/airgap-mcp/latest";
+const GITHUB_LATEST: &str = "https://api.github.com/repos/dhruvil-codes/airgap/releases/latest";
+
+/// Result of the update check.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Update {
+    UpToDate,
+    Available(String),
+    Skipped,
+    Unknown,
+}
+
+/// Latest published version: npm first, then the latest GitHub release. Two seconds per source.
+pub async fn latest_version(client: &Client, npm_url: &str, github_url: &str) -> Option<String> {
+    let fetch = |url: String, field: &'static str| async move {
+        let response = client
+            .get(url)
+            .header("Accept", "application/json")
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let value: Value = response.json().await.ok()?;
+        let version = value.get(field)?.as_str()?.trim().trim_start_matches('v');
+        parse_version(version).map(|_| version.to_owned())
+    };
+    match fetch(npm_url.to_owned(), "version").await {
+        Some(version) => Some(version),
+        None => fetch(github_url.to_owned(), "tag_name").await,
+    }
+}
+
+fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
+    let core = version.split(['-', '+']).next()?;
+    let mut parts = core.split('.').map(|part| part.parse::<u64>().ok());
+    let parsed = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(parsed)
+}
+
+/// True when `latest` is a strictly higher release than `current`.
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    matches!((parse_version(latest), parse_version(current)), (Some(l), Some(c)) if l > c)
+}
+
+pub async fn update_status(client: &Client, offline: bool) -> Update {
+    if offline {
+        return Update::Skipped;
+    }
+    let current = env!("CARGO_PKG_VERSION");
+    match latest_version(client, NPM_LATEST, GITHUB_LATEST).await {
+        Some(latest) if is_newer(&latest, current) => Update::Available(latest),
+        Some(_) => Update::UpToDate,
+        None => Update::Unknown,
+    }
+}
+
+async fn with_spinner<F: std::future::Future>(work: F) -> F::Output {
     use std::io::{IsTerminal, Write};
 
     let mut stderr = std::io::stderr();
     if !stderr.is_terminal() {
-        return check(config, client).await;
+        return work.await;
     }
-    let work = check(config, client);
     tokio::pin!(work);
     let mut tick = tokio::time::interval(Duration::from_millis(80));
     let mut frame = 0;
-    let report = loop {
+    let output = loop {
         tokio::select! {
-            report = &mut work => break report,
+            output = &mut work => break output,
             _ = tick.tick() => {
                 let _ = write!(
                     stderr,
-                    "\r\x1b[2K  \x1b[36m{}\x1b[0m Diagnosing GMI gateways, compute & editor configs...",
-                    SPINNER[frame % SPINNER.len()]
+                    "\r\x1b[2K  {}{}{} Checking gateways, keys and updates...",
+                    crate::ACCENT,
+                    SPINNER[frame % SPINNER.len()],
+                    crate::RESET,
                 );
                 let _ = stderr.flush();
                 frame += 1;
@@ -123,7 +192,7 @@ async fn check_with_spinner(config: &Config, client: &Client) -> Report {
     };
     let _ = write!(stderr, "\r\x1b[2K");
     let _ = stderr.flush();
-    report
+    output
 }
 
 fn client_names(paths: &[(&'static str, std::path::PathBuf)]) -> Vec<&'static str> {
@@ -137,70 +206,89 @@ fn client_names(paths: &[(&'static str, std::path::PathBuf)]) -> Vec<&'static st
     names
 }
 
-pub fn run(verbose: bool) -> Result<()> {
+fn row(label: &str, value: &str) {
+    println!("  \x1b[1m{label:<12}\x1b[0m {value}");
+}
+
+const OK: &str = "\x1b[32m✓\x1b[0m";
+const BAD: &str = "\x1b[31m✗\x1b[0m";
+const DIM: &str = "\x1b[90m";
+const RESET: &str = crate::RESET;
+
+pub fn run(verbose: bool, offline: bool) -> Result<()> {
     println!("{}", crate::banner("doctor"));
     let config = Config::discover()?;
     let client = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
+        .user_agent(concat!("airgap/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(3))
         .build()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let report = runtime.block_on(check_with_spinner(&config, &client));
+    let (report, update) = runtime.block_on(with_spinner(async {
+        tokio::join!(check(&config, &client), update_status(&client, offline))
+    }));
+    let home = setup::home_dir();
     let workspace = std::env::current_dir()?;
-    let paths = setup::configured_paths(&workspace, setup::home_dir().as_deref());
+    let paths = setup::configured_paths(&workspace, home.as_deref());
     let model = config.model.rsplit('/').next().unwrap_or(&config.model);
 
-    let (key_label, compute_label, compute_detail, compute_remedy) = match config.backend {
+    let (compute_label, compute_detail, compute_remedy) = match config.backend {
         Backend::AgentBox => (
-            "AgentBox key",
             "AgentBox compute",
             "compute eligibility confirmed",
             "check GMI_AGENTBOX_API_KEY and that AgentBox is enabled for this account",
         ),
         Backend::E2b => (
-            "E2B key",
             "E2B sandboxes",
             "E2B API accepted the key",
             "check E2B_API_KEY and network access to the E2B API",
         ),
         Backend::Docker => (
-            "Sandbox backend",
             "Docker daemon",
             "running; containers share this machine's kernel",
             "start Docker and make sure `docker` is on PATH",
         ),
     };
-    let key_ok = config.compute_ready().is_ok();
+    let key = |label: &str, present: bool, required: bool, remedy: &'static str| Check {
+        ok: present || !required,
+        label: format!("{label} key"),
+        detail: match (present, required) {
+            (true, _) => "present",
+            (false, true) => "missing",
+            (false, false) => "not set (optional)",
+        }
+        .into(),
+        remedy,
+    };
     let mut checks = vec![
-        Check {
-            ok: key_ok,
-            label: key_label.into(),
-            detail: match (config.backend, key_ok) {
-                (Backend::Docker, _) => "docker (local containers)",
-                (_, true) => "present",
-                (_, false) => "missing",
-            }
-            .into(),
-            remedy: match config.backend {
-                Backend::E2b => "set E2B_API_KEY, then run airgap setup --yes",
-                _ => "set GMI_AGENTBOX_API_KEY, then run airgap setup --yes",
-            },
-        },
-        Check {
-            ok: config.maas_key.is_some(),
-            label: "MaaS key".into(),
-            detail: if config.maas_key.is_some() {
-                "present"
-            } else {
-                "missing"
-            }
-            .into(),
-            remedy: "set GMI_MAAS_API_KEY, then run airgap setup --yes",
-        },
+        key(
+            "AgentBox",
+            config.agentbox_key.is_some(),
+            config.backend == Backend::AgentBox,
+            "set GMI_AGENTBOX_API_KEY, then run airgap setup --yes",
+        ),
+        key(
+            "MaaS",
+            config.maas_key.is_some(),
+            true,
+            "set GMI_MAAS_API_KEY, then run airgap setup --yes",
+        ),
+        key(
+            "E2B",
+            config.e2b_key.is_some(),
+            config.backend == Backend::E2b,
+            "set E2B_API_KEY, then run airgap setup --yes",
+        ),
+        key(
+            "GitHub",
+            config.github_token.is_some(),
+            false,
+            "set GITHUB_TOKEN or GH_TOKEN to raise GitHub API rate limits",
+        ),
         Check {
             ok: report.maas_ok,
             label: "MaaS gateway".into(),
@@ -248,8 +336,82 @@ pub fn run(verbose: bool) -> Result<()> {
             remedy: "run airgap setup --yes",
         });
     }
-
     let failed = checks.iter().filter(|check| !check.ok).count();
+
+    let version = format!("v{}", env!("CARGO_PKG_VERSION"));
+    row(
+        "Version",
+        &match &update {
+            Update::UpToDate => format!("{version} · {OK} Up to date"),
+            Update::Available(latest) => format!(
+                "{version} · \x1b[33mUpdate available: v{latest} — run npx -y airgap-mcp@latest{RESET}"
+            ),
+            Update::Skipped => format!("{version} {DIM}· update check skipped (--offline){RESET}"),
+            Update::Unknown => format!("{version} {DIM}· update check unavailable{RESET}"),
+        },
+    );
+    let supported: Vec<_> = Backend::ALL.iter().map(|b| b.name()).collect();
+    row(
+        "Backend",
+        &format!(
+            "{} {DIM}(active) · supported: {}{RESET}",
+            config.backend.name(),
+            supported.join(", ")
+        ),
+    );
+    let keys: Vec<String> = checks[..4]
+        .iter()
+        .map(|check| {
+            let name = check.label.trim_end_matches(" key");
+            match (check.ok, check.detail.as_str()) {
+                (_, "present") => format!("{OK} {name}"),
+                (true, _) => format!("{DIM}– {name} (optional){RESET}"),
+                (false, _) => format!("{BAD} {name} missing"),
+            }
+        })
+        .collect();
+    row("Keys", &keys.join("  "));
+    let gateways_ok = report.maas_ok && report.compute_ok && report.model_available;
+    row(
+        "Gateways",
+        &if gateways_ok {
+            format!("{OK} {compute_label} & MaaS model access confirmed {DIM}({model}){RESET}")
+        } else {
+            format!("{BAD} not confirmed (see below)")
+        },
+    );
+    let tokens = crate::honeypot::Honeytokens::load().len();
+    let honeypot = crate::honeypot::state_label(tokens);
+    row(
+        "Honeytokens",
+        &if tokens == 0 {
+            format!("\x1b[33m{honeypot}{RESET}")
+        } else {
+            format!("{OK} {honeypot}")
+        },
+    );
+    let hooks = setup::installed_hooks(home.as_deref());
+    row(
+        "Hooks",
+        &if hooks.is_empty() {
+            format!("\x1b[33mnone -> run airgap setup{RESET}")
+        } else {
+            format!("{OK} {}", hooks.join(", "))
+        },
+    );
+    row(
+        "Clients",
+        &if paths.is_empty() {
+            format!("{BAD} none -> run airgap setup --yes")
+        } else {
+            format!(
+                "{OK} {} {DIM}({}){RESET}",
+                paths.len(),
+                client_names(&paths).join(", ")
+            )
+        },
+    );
+    println!();
     if verbose {
         for check in &checks {
             check_line(check);
@@ -260,20 +422,8 @@ pub fn run(verbose: bool) -> Result<()> {
             check_line(check);
         }
         println!();
-    } else {
-        println!(
-            "  \x1b[32m✓\x1b[0m \x1b[1mGateways:\x1b[0m {compute_label} & MaaS model access confirmed \x1b[90m({model})\x1b[0m"
-        );
-        println!(
-            "  \x1b[32m✓\x1b[0m \x1b[1mClients:\x1b[0m  {} active configuration{} \x1b[90m({})\x1b[0m · Host protected\n",
-            paths.len(),
-            if paths.len() == 1 { "" } else { "s" },
-            client_names(&paths).join(", ")
-        );
     }
-    if failed == 0 {
-        setup::star_prompt_once(setup::home_dir().as_deref());
-    }
+    println!("  {}\n", setup::STAR_LINE);
     ensure!(
         failed == 0,
         "{failed} check{} failed{}",

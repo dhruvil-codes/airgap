@@ -54,9 +54,9 @@ fn setup_clean_directory_writes_all_configs_and_is_byte_identical_on_repeat() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("synthetic-compute"));
+    assert!(!cwd.path().join(".mcp.json").exists());
     let paths = [
         cwd.path().join(".cursor/mcp.json"),
-        cwd.path().join(".mcp.json"),
         cwd.path().join(".vscode/mcp.json"),
         cwd.path().join(".cursorrules"),
         cwd.path().join("CLAUDE.md"),

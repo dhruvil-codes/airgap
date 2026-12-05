@@ -297,7 +297,7 @@ impl AgentBox {
             .map(
                 |(index, part)| {
                     if matches!(index, 2 | 4) {
-                        ":id"
+                        "..."
                     } else {
                         part
                     }
@@ -305,7 +305,7 @@ impl AgentBox {
             )
             .collect::<Vec<_>>()
             .join("/");
-        let operation = format!("AgentBox {method} {operation_path}");
+        let operation = format!("GMI AgentBox {method} {operation_path}");
         let key = self
             .config
             .agentbox_key
@@ -322,9 +322,7 @@ impl AgentBox {
             .send()
             .await
             .map_err(|_| anyhow::anyhow!("{operation}: network request failed"))?;
-        response_json(response)
-            .await
-            .map_err(|error| anyhow::anyhow!("{operation}: {error}"))
+        response_json(response, &operation).await
     }
 
     pub async fn run(
@@ -1067,6 +1065,7 @@ impl AgentBox {
         mime: &str,
         bytes: Vec<u8>,
     ) -> Result<()> {
+        const UPLOAD: &str = "GMI AgentBox POST /tasks/.../files";
         let form = multipart::Form::new().part(
             "file",
             multipart::Part::bytes(bytes)
@@ -1089,10 +1088,8 @@ impl AgentBox {
             .multipart(form)
             .send()
             .await
-            .map_err(|_| anyhow::anyhow!("AgentBox file upload failed"))?;
-        response_json(response)
-            .await
-            .map_err(|error| anyhow::anyhow!("AgentBox file upload: {error}"))?;
+            .map_err(|_| anyhow::anyhow!("{UPLOAD}: network request failed"))?;
+        response_json(response, UPLOAD).await?;
         Ok(())
     }
 
@@ -1293,17 +1290,22 @@ impl AgentBox {
                 )
                 .send()
                 .await
-                .map_err(|_| anyhow::anyhow!("AgentBox cleanup network error"))?;
+                .map_err(|_| {
+                    anyhow::anyhow!("GMI AgentBox DELETE /tasks/...: network request failed")
+                })?;
             if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND
             {
                 return Ok(());
             }
             if !matches!(response.status().as_u16(), 409 | 429 | 500..=599) {
-                bail!("AgentBox cleanup rejected");
+                bail!(
+                    "GMI AgentBox DELETE /tasks/... returned HTTP {}",
+                    response.status().as_u16()
+                );
             }
             tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await;
         }
-        bail!("AgentBox cleanup retries exhausted")
+        bail!("GMI AgentBox DELETE /tasks/...: retries exhausted")
     }
 }
 

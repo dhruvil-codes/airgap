@@ -8,7 +8,7 @@
     "url": "https://github.com/dhruvil-codes/airgap",
     "source": "github"
   },
-  "version": "0.3.1",
+  "version": "0.3.2",
   "keywords": [
     "sandbox",
     "security",
@@ -23,7 +23,7 @@
     {
       "registryType": "npm",
       "identifier": "airgap-mcp",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "transport": {
         "type": "stdio"
       }

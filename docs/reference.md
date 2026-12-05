@@ -69,6 +69,7 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 | `airgap_redact_secrets` | `raw_text` | Local regex and entropy scrubbing with a merged-match count. |
 | `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content` | Local review of lifecycle hooks, explicit build scripts, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). |
 | `airgap_configure` | optional `model`, `timeout_seconds` | Atomically changes defaults for subsequent requests. Does not change provider URLs or credentials. |
+| `airgap_config_check` | none | Returns `version`, `active_backend`, `supported_backends`, `sandbox_ready`, `honeypot_active`, `honeypot_tokens`, `keys_present` (booleans only), `active_model` and `timeout_seconds`. No network calls. |
 | `airgap_audit_repo` | `files`; optional `image` | Fixed remote inventory followed by six defensive static-review phases. Returns report Markdown, source-reviewed findings, rejected hypotheses and a receipt. |
 
 Example `airgap_sandbox_run` arguments:

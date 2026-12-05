@@ -51,9 +51,9 @@ await test("GET /api/v1 lists endpoints", async () => {
   assert.ok((await res.json()).endpoints.length >= 6);
 });
 await test("GET /api/v1/health", async () => assert.equal((await (await call("/api/router?route=/api/v1/health")).json()).status, "ok"));
-await test("GET /api/v1/tools returns all 9 tools with schemas", async () => {
+await test("GET /api/v1/tools returns all 10 tools with schemas", async () => {
   const { tools } = await (await call("/api/router?route=/api/v1/tools")).json();
-  assert.equal(tools.length, 9);
+  assert.equal(tools.length, 10);
   for (const t of tools) assert.equal(t.inputSchema.type, "object");
 });
 await test("GET /api/v1/tools/{name}", async () => assert.equal((await (await call("/api/router?route=/api/v1/tools/airgap_verify_pr")).json()).name, "airgap_verify_pr"));
@@ -344,7 +344,7 @@ await test("webmcp.js registers working tools from knowledge.json", async () => 
   assert.match(await text("airgap_get_install_command", { platform: by.airgap_get_install_command.inputSchema.properties.platform.enum[0] }), /airgap setup/);
   assert.match(await text("airgap_get_install_command", { platform: "npm" }), /npx -y airgap-mcp setup/);
   assert.match(await text("airgap_get_client_setup", { client: "cursor" }), /airgap setup --cursor/);
-  assert.equal(JSON.parse(await text("airgap_list_mcp_tools", {})).tools.length, 9);
+  assert.equal(JSON.parse(await text("airgap_list_mcp_tools", {})).tools.length, 10);
   assert.ok(JSON.parse(await text("airgap_search_docs", { query: "verify pull request" })).results.length > 0);
   await by.airgap_open_page.execute({ page: "/docs", section: "tools" });
   assert.equal(assigned, "/docs#tools");

@@ -1,7 +1,7 @@
 ---
 title: airgap
 description: Run your coding agent's installs, builds and tests in disposable Linux microVMs, not on your machine.
-version: 0.3.1
+version: 0.3.2
 license: MIT OR Apache-2.0
 repository: https://github.com/dhruvil-codes/airgap
 url: https://www.useairgap.dev/
@@ -87,6 +87,15 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 | `airgap_redact_secrets` | Before showing logs, diffs or env vars | local |
 | `airgap_audit_repo` | Defensive security review (six static phases) | microVM, GMI MaaS |
 | `airgap_configure` | Change default model or request timeout | local |
+| `airgap_config_check` | Check the version, backend, which keys are set and honeytoken status | local |
+
+## What's new in 0.3.2
+
+- **`airgap_config_check`**, a read-only tool (10 tools in total) that reports the version, backends, which keys are present and honeytoken status.
+- **MCP 2025-11-25 icons**: `serverInfo` carries `title`, `websiteUrl` and `icons`.
+- **Clear provider errors** that name the provider and endpoint instead of a bare HTTP status.
+- **Cleaner `airgap doctor` and `airgap honeypot status`**, with an update check in doctor.
+- **No shadowing `.mcp.json`**: setup creates the project file for Claude Code only with `--project`.
 
 ## What's new in 0.3.1
 

@@ -7,6 +7,8 @@ use tokio::sync::Semaphore;
 
 use crate::{check_text, config::Config, gmi::response_json};
 
+const MAAS_CHAT: &str = "GMI MaaS POST /chat/completions";
+
 #[derive(Clone)]
 pub struct Maas {
     client: Client,
@@ -65,8 +67,8 @@ impl Maas {
             .bearer_auth(key).timeout(Duration::from_secs(timeout_seconds))
             .json(&json!({"model": model, "temperature": 0.0, "stream": false, "max_tokens": 4096,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]}))
-            .send().await.map_err(|_| anyhow::anyhow!("MaaS network request failed or timed out"))?;
-        let response = response_json(response).await?;
+            .send().await.map_err(|_| anyhow::anyhow!("{MAAS_CHAT}: network request failed or timed out"))?;
+        let response = response_json(response, MAAS_CHAT).await?;
         let choice = response
             .pointer("/choices/0")
             .context("MaaS response missing choice")?;

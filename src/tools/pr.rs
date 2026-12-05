@@ -496,9 +496,7 @@ async fn github_json(http: &Client, url: &str, github_token: Option<&str>) -> Re
         .await
         .map_err(|_| anyhow::anyhow!("GitHub API network request failed"))?;
     check_github_status(&response, "GitHub API request")?;
-    response_json(response)
-        .await
-        .map_err(|e| anyhow::anyhow!("GitHub API error: {e}"))
+    response_json(response, "GitHub API GET").await
 }
 
 async fn github_raw_file(http: &Client, url: &str, github_token: Option<&str>) -> Result<String> {

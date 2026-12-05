@@ -61,11 +61,13 @@ pub fn star_prompt_once(home: Option<&Path>) {
         return;
     }
     if home.is_some_and(claim_star_prompt) {
-        println!("  \x1b[90mairgap is free and open source. A star helps:\x1b[0m github.com/dhruvil-codes/airgap\n");
+        println!("  {STAR_LINE}\n");
     }
 }
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--factory|--droid] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all four if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid user configuration.\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const STAR_LINE: &str = "⭐ Star airgap: github.com/dhruvil-codes/airgap";
+
+pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--factory|--droid] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all four if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid user configuration.\nClaude Code is registered in ~/.claude.json only. A keyless project .mcp.json would take precedence\nover those user-scope keys, so setup creates one only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -79,6 +81,8 @@ pub enum Editor {
 pub struct Options {
     pub yes: bool,
     pub rules_only: bool,
+    /// Also create the workspace `.mcp.json` when Claude Code is configured.
+    pub project: bool,
     pub claude_bypass_permissions: bool,
     /// Install the Claude Code and Factory Droid hooks for the agents being configured
     /// (default on; `--no-hook` turns both off).
@@ -93,6 +97,7 @@ impl Default for Options {
         Self {
             yes: false,
             rules_only: false,
+            project: false,
             claude_bypass_permissions: false,
             claude_hook: true,
             honeypot: true,
@@ -109,6 +114,7 @@ impl Options {
             match arg.as_str() {
                 "--yes" | "-y" => options.yes = true,
                 "--rules-only" => options.rules_only = true,
+                "--project" => options.project = true,
                 "--claude-bypass-permissions" => options.claude_bypass_permissions = true,
                 "--claude-hook" => {
                     explicit_hook = true;
@@ -393,6 +399,36 @@ fn is_airgap_hook(handler: &Value) -> bool {
     })
 }
 
+fn has_airgap_hook(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => is_airgap_hook(value) || map.values().any(has_airgap_hook),
+        Value::Array(items) => items.iter().any(has_airgap_hook),
+        _ => false,
+    }
+}
+
+/// Clients whose user-level settings carry the airgap hook: `Claude Code` and/or `Droid`.
+pub fn installed_hooks(home: Option<&Path>) -> Vec<&'static str> {
+    let Some(home) = home else {
+        return Vec::new();
+    };
+    [
+        ("Claude Code", home.join(".claude").join("settings.json")),
+        ("Droid", home.join(".factory").join("hooks.json")),
+    ]
+    .into_iter()
+    .filter(|(_, path)| {
+        fs::metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= 4 * 1024 * 1024)
+            && fs::read(path)
+                .ok()
+                .and_then(|bytes| serde_json::from_str::<Value>(text(&bytes).ok()?).ok())
+                .is_some_and(|value| has_airgap_hook(&value))
+    })
+    .map(|(name, _)| name)
+    .collect()
+}
+
 /// Tool matchers for the airgap hooks, by Claude Code hook event.
 pub const CLAUDE_HOOK_MATCHERS: [(&str, &str); 2] =
     [("PreToolUse", "Bash|PowerShell|Read"), ("PostToolUse", "*")];
@@ -673,9 +709,15 @@ pub fn apply(
     } else {
         options.editors.clone()
     };
+    // Claude Code ranks a project .mcp.json above ~/.claude.json, and the project file never
+    // holds keys, so creating one would hide the user-scope credentials.
+    let project_mcp = workspace.join(".mcp.json");
+    let skip_project_mcp =
+        editors.contains(&Editor::Claude) && !options.project && !project_mcp.exists();
     let paths: BTreeSet<_> = editors
         .iter()
         .flat_map(|editor| config_paths(workspace, home, *editor))
+        .filter(|(path, _, _)| !(skip_project_mcp && *path == project_mcp))
         .collect();
     for (path, section, is_user) in paths {
         changes.push(json_change(path, true, |old| {

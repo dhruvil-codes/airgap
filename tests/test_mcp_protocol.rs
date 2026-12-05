@@ -72,7 +72,18 @@ impl Client {
 
     async fn initialize(&mut self) {
         let response = self.request(1, "initialize", json!({"protocolVersion":"2025-03-26", "capabilities":{}, "clientInfo":{"name":"airgap-test","version":"1"}})).await;
-        assert_eq!(response["result"]["serverInfo"]["name"], "airgap");
+        let info = &response["result"]["serverInfo"];
+        assert_eq!(info["name"], "airgap");
+        assert_eq!(info["title"], "airgap");
+        assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(info["websiteUrl"], "https://www.useairgap.dev");
+        assert_eq!(
+            info["icons"],
+            json!([
+                {"src": "https://www.useairgap.dev/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"]},
+                {"src": "https://www.useairgap.dev/docs/assets/logo-400.png", "mimeType": "image/png", "sizes": ["400x400"]}
+            ])
+        );
         let instructions = response["result"]["instructions"].as_str().unwrap();
         assert!(instructions.starts_with("MANDATORY AIRGAP AGENT ORCHESTRATION RULES:"));
         assert!(instructions.contains("'use airgap'"));
@@ -96,7 +107,7 @@ async fn test_cli_stdio_passthrough() {
         let mut client = Client::with_args(args).await;
         client.initialize().await;
         let response = client.request(2, "tools/list", json!({})).await;
-        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 10);
         client.close().await;
     }
 }
@@ -107,8 +118,9 @@ async fn initialize_discover_and_call_over_real_stdio() {
     client.initialize().await;
     let response = client.request(2, "tools/list", json!({})).await;
     let tools = response["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 10);
     for name in [
+        "airgap_config_check",
         "airgap_sandbox_run",
         "airgap_sandbox_close",
         "airgap_verify_patch",
@@ -131,14 +143,26 @@ async fn initialize_discover_and_call_over_real_stdio() {
                 "{name}.{param} lacks a description"
             );
         }
+        let description = tool["description"].as_str().unwrap();
         if name != "airgap_configure" {
             assert!(
-                tool["description"]
-                    .as_str()
-                    .unwrap()
-                    .contains("TRIGGER AUTOMATICALLY"),
+                description.contains("TRIGGER AUTOMATICALLY"),
                 "{name} lacks a trigger description"
             );
+        }
+        let mut last = 0;
+        for part in [
+            "Best for: ",
+            "Inputs: ",
+            "Returns: ",
+            "Next: ",
+            "Instead use: ",
+        ] {
+            let at = description
+                .find(part)
+                .unwrap_or_else(|| panic!("{name} description lacks {part:?}"));
+            assert!(at > last, "{name}: {part:?} is out of order");
+            last = at;
         }
     }
     let response = client.request(3, "tools/call", json!({"name":"airgap_redact_secrets", "arguments":{"raw_text":"API_KEY=example-secret"}})).await;
@@ -147,7 +171,7 @@ async fn initialize_discover_and_call_over_real_stdio() {
         "API_KEY=[REDACTED]"
     );
     let summary = response["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(summary.starts_with("🛡️ **Airgap Secret Redactor** · ⏱️ **"));
+    assert!(summary.starts_with("◈ **Airgap Secret Redactor** · ⏱️ **"));
     assert!(summary.ends_with("🔒 **1 Secret Redacted**\n\n> API_KEY=[REDACTED]"));
     assert!(!summary.contains("▄▀█") && !summary.contains('┌'));
     let response = client.request(6, "tools/call", json!({"name":"airgap_audit_supply", "arguments":{"manifest_type":"npm", "manifest_content":"{\"scripts\":{\"postinstall\":\"node x.js\"}}"}})).await;
@@ -156,7 +180,7 @@ async fn initialize_discover_and_call_over_real_stdio() {
         "high"
     );
     let summary = response["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(summary.starts_with("╭─ 🛡️  AIRGAP SUPPLY-CHAIN AUDIT ─"));
+    assert!(summary.starts_with("╭─ ◈ AIRGAP SUPPLY-CHAIN AUDIT ─"));
     assert!(summary.contains("│  RISK      🚨 HIGH"));
     assert!(summary.contains("│  FLAGGED   1 item "));
     assert!(summary.contains("│  • npm script postinstall: node x.js "));
@@ -174,6 +198,25 @@ async fn initialize_discover_and_call_over_real_stdio() {
         response["result"]["structuredContent"]["active_model"],
         "provider/model"
     );
+    let response = client
+        .request(
+            7,
+            "tools/call",
+            json!({"name":"airgap_config_check", "arguments":{}}),
+        )
+        .await;
+    let check = &response["result"]["structuredContent"];
+    assert_eq!(check["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        check["supported_backends"],
+        json!(["agentbox", "e2b", "docker"])
+    );
+    assert_eq!(check["active_model"], "provider/model");
+    assert_eq!(check["timeout_seconds"], 99);
+    assert!(check["honeypot_active"].is_boolean() && check["honeypot_tokens"].is_u64());
+    for key in ["agentbox", "maas", "e2b", "github"] {
+        assert!(check["keys_present"][key].is_boolean(), "{key}");
+    }
     client.close().await;
 }
 
@@ -196,6 +239,6 @@ async fn invalid_tools_and_inputs_return_protocol_errors_without_crashing() {
         assert!(response.get("error").is_some() || response["result"]["isError"] == true);
     }
     let response = client.request(5, "tools/list", json!({})).await;
-    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 10);
     client.close().await;
 }

@@ -10,7 +10,7 @@ This guide is for AI coding agents (such as Cline, Claude Code, Cursor, VS Code,
   - `GMI_MAAS_API_KEY` — inference key for GMI MaaS (`airgap_scan_injection` model verdicts, `airgap_audit_repo`). Without it, `airgap_scan_injection` runs local heuristics only.
   - `GMI_API_KEY` — optional single-key fallback if your key has both scopes.
 
-Local tools (`airgap_redact_secrets`, `airgap_audit_supply`, `airgap_configure`) work immediately with no API keys.
+Local tools (`airgap_redact_secrets`, `airgap_audit_supply`, `airgap_configure`, `airgap_config_check`) work immediately with no API keys.
 
 ## Step 1: Collect optional credentials
 
@@ -65,6 +65,6 @@ If Node.js is not available, install the prebuilt binary directly and set `"comm
 
 ## Step 3: Verify the installation
 
-1. Confirm the `airgap` server connects over `stdio` and exposes its tools (`airgap_sandbox_run`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_scan_injection`, `airgap_audit_supply`, `airgap_redact_secrets`, `airgap_audit_repo`, `airgap_configure`).
+1. Confirm the `airgap` server connects over `stdio` and exposes its tools (`airgap_sandbox_run`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_scan_injection`, `airgap_audit_supply`, `airgap_redact_secrets`, `airgap_audit_repo`, `airgap_configure`, `airgap_config_check`).
 2. Run a quick zero-cost local smoke test by calling `airgap_redact_secrets` with `"TOKEN=sk-test-1234567890abcdef"` and confirming the secret is redacted.
 3. If GMI keys were configured, optionally run `npx -y airgap-mcp doctor` to verify API connectivity without creating billable resources.

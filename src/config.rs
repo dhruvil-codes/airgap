@@ -25,6 +25,8 @@ pub enum Backend {
 }
 
 impl Backend {
+    pub const ALL: [Self; 3] = [Self::AgentBox, Self::E2b, Self::Docker];
+
     pub fn parse(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "" | "agentbox" | "gmi" => Ok(Self::AgentBox),
