@@ -1011,6 +1011,10 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           <a href="https://e2b.dev/pricing" target="_blank" rel="noopener noreferrer">
             e2b.dev/pricing
           </a>{" "}
+          and{" "}
+          <a href="https://docs.e2b.dev/network/internet-access" target="_blank" rel="noopener noreferrer">
+            docs.e2b.dev/network/internet-access
+          </a>{" "}
           on that date; check there before relying on them.
         </p>
         <DocTable
@@ -1026,7 +1030,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             ["Concurrency", "4 sandbox jobs at once per airgap server", "Hobby: 10. Pro: 100, expandable to 1,100"],
             ["Verify a GitHub PR in one call", "Yes: airgap_verify_pr scans the PR text, audits manifests, clones at the head SHA, runs tests and returns VERIFIED or FAILED", "Build it yourself on the SDK"],
             ["Injection scan, manifest audit, secret scrubbing", "Built in (airgap_scan_injection, airgap_audit_supply, automatic redaction)", "Not part of the product"],
-            ["Outbound internet in the sandbox", "Yes; airgap is not an offline or air-gapped tool", "See E2B's documentation"],
+            ["Outbound internet in the sandbox", "Yes; airgap is not an offline or air-gapped tool", "On by default. Can be turned off per sandbox (allowInternetAccess: false), limited with allow and deny lists of IPs, CIDR blocks and domains, or routed through your own SOCKS5 proxy (E2B docs: Internet access)"],
             ["Speed", "About 7 s for a fresh VM and about 1 s per call in a kept VM; the first run per image builds a template and can take minutes", "See E2B's documentation"],
           ]}
         />

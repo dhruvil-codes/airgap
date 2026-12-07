@@ -268,7 +268,7 @@ export const PAGES: SitePage[] = [
   ...GUIDE_META.map((g) => ({ path: guidePath(g.slug), title: `${g.title} · airgap`, description: g.summary, markdown: `${guidePath(g.slug)}.md`, updated: g.updated })),
   { path: "/about", title: "About · airgap", description: "Who builds airgap, what it is for, the project facts, and every machine-readable endpoint this site offers to AI agents.", markdown: "/about.md" },
   { path: "/contact", title: "Contact · airgap", description: "How to reach the airgap maintainer: GitHub issues for bugs and questions, private email for security reports.", markdown: "/contact.md" },
-  { path: "/privacy", title: "Privacy · airgap", description: "What this website and the airgap software collect: no cookies, no analytics, no accounts, and only the data you send in a tool call leaves your machine.", markdown: "/privacy.md" },
+  { path: "/privacy", title: "Privacy · airgap", description: "What this website and the airgap software collect: no cookies or accounts, cookieless Vercel Web Analytics page counts, and only the data you send in a tool call leaves your machine.", markdown: "/privacy.md" },
   { path: "/terms", title: "Terms · airgap", description: "airgap is free, open-source software provided as is under MIT OR Apache-2.0. GMI Cloud services are governed by your own agreement.", markdown: "/terms.md" },
   { path: "/conditions", title: "Conditions of use · airgap", description: "What leaves your machine, who pays for compute, acceptable use, and what the airgap boundary does not cover.", markdown: "/conditions.md" },
 ];

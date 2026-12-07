@@ -1,4 +1,4 @@
-import { LINKS } from "../content";
+import { LINKS, at } from "../content";
 import { DocPage, type DocSection } from "./DocLayout";
 
 const ext = (href: string, label: string) => (
@@ -64,7 +64,8 @@ const SECTIONS: DocSection[] = [
     title: "This website",
     body: (
       <p>
-        This site is static. It sets no cookies, has no accounts and runs no analytics. The copy buttons write to your
+        This site is static. It sets no cookies and has no accounts; it counts page views with cookieless Vercel Web
+        Analytics, as described on the <a href={at("/privacy")}>Privacy</a> page. The copy buttons write to your
         clipboard only when you click them. Links to GitHub and GMI Cloud take you to sites with their own policies.
       </p>
     ),

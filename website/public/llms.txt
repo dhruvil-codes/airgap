@@ -192,7 +192,7 @@ All read-only, unauthenticated and CORS-enabled. They answer questions about air
 
 - [About](https://www.useairgap.dev/about.md): who builds airgap and the project facts.
 - [Contact](https://www.useairgap.dev/contact.md): GitHub issues for bugs, private email for security reports.
-- [Privacy](https://www.useairgap.dev/privacy.md): no cookies, no analytics, no telemetry.
+- [Privacy](https://www.useairgap.dev/privacy.md): no cookies, cookieless Vercel Web Analytics page counts on this site, no telemetry in the software.
 - [Terms](https://www.useairgap.dev/terms.md) and [Conditions of use](https://www.useairgap.dev/conditions.md).
 - [Security policy](https://www.useairgap.dev/SECURITY.md) and [Changelog](https://www.useairgap.dev/CHANGELOG.md).
 - [Release process](https://www.useairgap.dev/docs/releasing.md).
