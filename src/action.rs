@@ -53,16 +53,23 @@ pub async fn run(args: &[String]) -> Result<i32> {
         ..Default::default()
     };
     let target = parse_pr_target(&request)?;
-    let result = pr::verify_pr(
-        &client,
-        config.github_token.as_deref(),
-        &agentbox,
-        &maas,
-        &config.model,
-        config.timeout_seconds,
-        request,
-    )
-    .await?;
+    let verified = tokio::select! {
+        result = pr::verify_pr(
+            &client,
+            config.github_token.as_deref(),
+            &agentbox,
+            &maas,
+            &config.model,
+            config.timeout_seconds,
+            request,
+        ) => result,
+        _ = tokio::signal::ctrl_c() => {
+            Err(anyhow::anyhow!("interrupted; the sandbox was deleted"))
+        }
+    };
+    // Waits for the remote VM to be deleted, including after Ctrl-C or a cancelled job.
+    agentbox.shutdown().await;
+    let result = verified?;
     println!("{}", result.pr_comment_markdown);
     if options.comment {
         let token = config.github_token.as_deref().context(
@@ -77,7 +84,6 @@ pub async fn run(args: &[String]) -> Result<i32> {
         )
         .await?;
     }
-    agentbox.shutdown().await;
     Ok(if options.fail && !result.verified {
         1
     } else {
@@ -171,6 +177,7 @@ pub async fn upsert_comment(
     markdown: &str,
 ) -> Result<()> {
     let body = comment_body(markdown);
+    let login = authenticated_login(client, api_base, token).await?;
     let mut existing = None;
     for page in 1..=MAX_COMMENT_PAGES {
         let url = api_url(
@@ -190,6 +197,7 @@ pub async fn upsert_comment(
                 comment["body"]
                     .as_str()
                     .is_some_and(|text| text.contains(COMMENT_MARKER))
+                    && owns(comment, login.as_deref())
             })
             .and_then(|comment| comment["id"].as_u64());
         if existing.is_some() || comments.len() < 100 {
@@ -218,6 +226,39 @@ pub async fn upsert_comment(
             github_write(client, Method::POST, &url, token, &body).await
         }
     }
+}
+
+/// True when the comment belongs to the token's own actor, so a marker another
+/// participant copied into their comment is never overwritten.
+fn owns(comment: &Value, login: Option<&str>) -> bool {
+    match login {
+        Some(login) => comment["user"]["login"].as_str() == Some(login),
+        // Installation tokens cannot read `/user`; their comments are bot-authored.
+        None => comment["user"]["type"].as_str() == Some("Bot"),
+    }
+}
+
+/// Login of the token's actor, or `None` for an installation token, which gets
+/// 403 from `/user`.
+async fn authenticated_login(
+    client: &Client,
+    api_base: &str,
+    token: &str,
+) -> Result<Option<String>> {
+    let url = api_url(api_base, "user");
+    let response = client
+        .get(&url)
+        .bearer_auth(token)
+        .header("accept", "application/vnd.github+json")
+        .header("x-github-api-version", "2022-11-28")
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("GitHub GET user: network request failed"))?;
+    if response.status() == reqwest::StatusCode::FORBIDDEN {
+        return Ok(None);
+    }
+    let actor = response_json(response, "GitHub GET user").await?;
+    Ok(actor["login"].as_str().map(str::to_owned))
 }
 
 fn comment_body(markdown: &str) -> String {
