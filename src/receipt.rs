@@ -1,12 +1,14 @@
 //! SHA-256 integrity receipts with optional ed25519 signatures.
 
+use std::io::Read;
+
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const VERIFY_HELP: &str = "Usage: airgap verify-receipt --file PATH [--public-key KEY]\n\nChecks a receipt JSON file: its SHA-256 digest and, when present, its ed25519 signature.\nKEY is the same 32-byte hex or base64 key as AIRGAP_RECEIPT_KEY; pass it to require a\nspecific signer. An unsigned receipt passes the digest check and prints Signature unsigned.";
+pub const VERIFY_HELP: &str = "Usage: airgap verify-receipt --file PATH [--public-key KEY]\n\nChecks a receipt JSON file: its SHA-256 digest and, when present, its ed25519 signature.\n--public-key is the base64 or hex ed25519 PUBLIC key to require, as shown in a signed\nreceipt's signer field. Do not pass the private seed from AIRGAP_RECEIPT_KEY.\nAn unsigned receipt passes the digest check and prints Signature unsigned.";
 
 pub fn fingerprint(value: &impl Serialize) -> Result<String> {
     let digest = Sha256::digest(serde_json::to_vec(value)?);
@@ -109,7 +111,7 @@ impl Receipt {
             );
             ensure!(
                 expected_public_key.is_none(),
-                "receipt is unsigned; omit --public-key or sign it with AIRGAP_RECEIPT_KEY"
+                "receipt is unsigned; omit --public-key or verify a signed receipt"
             );
             return Ok(None);
         };
@@ -192,8 +194,16 @@ pub fn run(args: &[String]) -> Result<()> {
         }
     }
     let file = file.context("--file is required")?;
-    let raw = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
-    crate::check_text(&raw)?;
+    let handle = std::fs::File::open(&file).with_context(|| format!("cannot read {file}"))?;
+    let mut raw = String::new();
+    handle
+        .take(crate::MAX_TEXT_BYTES as u64 + 1)
+        .read_to_string(&mut raw)
+        .with_context(|| format!("cannot read {file}"))?;
+    ensure!(
+        raw.len() <= crate::MAX_TEXT_BYTES,
+        "receipt exceeds the 2 MiB limit"
+    );
     let receipt: Receipt = serde_json::from_str(&raw).context("invalid receipt JSON")?;
     ensure!(
         receipt.verify()?,

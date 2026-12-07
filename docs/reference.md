@@ -183,7 +183,7 @@ Secret scrubbing detects credential assignments, AWS access IDs, common GitHub/O
 airgap verify-receipt --file receipt.json --public-key <hex-or-base64-key>
 ```
 
-Checks a receipt file's digest and, when present, its ed25519 signature. `--public-key` requires a receipt signed by that key; omit it to verify against the key embedded in the receipt. An unsigned receipt passes the digest check and prints `Signature unsigned`. The command exits non-zero when the digest or signature does not verify.
+Checks a receipt file's digest and, when present, its ed25519 signature. `--public-key` is the base64 or hex ed25519 public key to require (a signed receipt's `signer`), not the private seed in `AIRGAP_RECEIPT_KEY`; omit it to verify against the key embedded in the receipt. An unsigned receipt passes the digest check and prints `Signature unsigned`. The command exits non-zero when the digest or signature does not verify.
 
 ## Verification
 

@@ -203,6 +203,23 @@ fn verify_receipt_checks_the_digest_and_reports_unsigned() {
     assert!(stdout.contains("Digest     verified"), "{stdout}");
     assert!(stdout.contains("Signature  unsigned"), "{stdout}");
 
+    let help = command(cwd.path(), home.path())
+        .args(["verify-receipt", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("PUBLIC key"));
+
+    let big = cwd.path().join("big.json");
+    fs::write(&big, "x".repeat(2 * 1024 * 1024 + 1)).unwrap();
+    let output = command(cwd.path(), home.path())
+        .args(["verify-receipt", "--file"])
+        .arg(&big)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("2 MiB"));
+
     let output = command(cwd.path(), home.path())
         .args(["verify-receipt", "--file"])
         .arg(&path)
