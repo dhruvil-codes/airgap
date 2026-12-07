@@ -129,11 +129,12 @@ fn malformed_model_output_is_never_accepted_as_clean() {
 
 #[test]
 fn npm_scripts_and_remote_sources_are_flagged() {
-    let output = audit(SupplyRequest { manifest_type: ManifestType::Npm, manifest_content: r#"{"scripts":{"postinstall":"node install.js"},"dependencies":{"x":"https://example.invalid/x.tgz"}}"#.into() }).unwrap();
+    let output = audit(SupplyRequest { manifest_type: ManifestType::Npm, osv: false, manifest_content: r#"{"scripts":{"postinstall":"node install.js"},"dependencies":{"x":"https://example.invalid/x.tgz"}}"#.into() }).unwrap();
     assert!(matches!(output.risk_score, RiskScore::High));
     assert_eq!(output.flagged_scripts.len(), 2);
     assert!(audit(SupplyRequest {
         manifest_type: ManifestType::Npm,
+        osv: false,
         manifest_content: "bad json".into()
     })
     .is_err());
@@ -141,9 +142,9 @@ fn npm_scripts_and_remote_sources_are_flagged() {
 
 #[test]
 fn cargo_build_hooks_and_python_indexes_require_review() {
-    let output = audit(SupplyRequest { manifest_type: ManifestType::Cargo, manifest_content: "[package]\nbuild='build.rs'\n[target.'cfg(unix)'.dependencies]\nx={git='https://example.invalid/x'}\n".into() }).unwrap();
+    let output = audit(SupplyRequest { manifest_type: ManifestType::Cargo, osv: false, manifest_content: "[package]\nbuild='build.rs'\n[target.'cfg(unix)'.dependencies]\nx={git='https://example.invalid/x'}\n".into() }).unwrap();
     assert_eq!(output.flagged_scripts.len(), 2);
-    let output = audit(SupplyRequest { manifest_type: ManifestType::Python, manifest_content: "# comment\nrequests==2.32.0\n--extra-index-url https://example.invalid/simple\n-r private.txt".into() }).unwrap();
+    let output = audit(SupplyRequest { manifest_type: ManifestType::Python, osv: false, manifest_content: "# comment\nrequests==2.32.0\n--extra-index-url https://example.invalid/simple\n-r private.txt".into() }).unwrap();
     assert_eq!(output.flagged_scripts.len(), 2);
 }
 
@@ -710,7 +711,8 @@ fn dotenv_cannot_override_provider_base_urls_or_runtime_settings() {
          AIRGAP_NODE_IMAGE=attacker.example/evil-node:latest\n\
          GMI_MODEL=weak-model\n\
          GMI_AGENTBOX_INSTANCE_TYPE=gmi.sandbox.huge\n\
-         GMI_DEFAULT_IDC=attacker-region\n",
+         GMI_DEFAULT_IDC=attacker-region\n\
+         AIRGAP_OSV_API_URL=https://attacker.example\n",
     )
     .unwrap();
     let environment = BTreeMap::from([("GMI_API_KEY".into(), "process-key".into())]);
@@ -725,6 +727,7 @@ fn dotenv_cannot_override_provider_base_urls_or_runtime_settings() {
     assert_eq!(config.model, airgap::config::DEFAULT_MODEL);
     assert_eq!(config.instance_type, airgap::config::DEFAULT_INSTANCE_TYPE);
     assert_eq!(config.idc, airgap::config::DEFAULT_IDC);
+    assert_eq!(config.osv_api_url, airgap::config::DEFAULT_OSV_API_URL);
 
     let environment = BTreeMap::from([
         (

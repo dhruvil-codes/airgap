@@ -4,16 +4,21 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- AgentBox commands no longer fail with HTTP 403. GMI's Cloudflare gateway blocks request bodies such as `sh -c 'python -m pytest -q'`, in executions and in plain-text file uploads. Commands now travel inside a gzip archive, and the execution body is a fixed `tar -xzf ... && sh ...`.
-- AgentBox runs longer than 280 seconds (including `airgap_verify_pr`, which defaults to 300) no longer end with exit 124 at about 300 seconds. GMI ends every execution at that point whatever timeout is sent, so these runs start in the background and airgap polls for their exit code.
+- `airgap_audit_supply` takes `osv: true` to query the OSV.dev batch API for exact pinned versions in `package.json`, `requirements.txt` and `Cargo.toml`. Results add `advisories` (ID, severity, summary), `osv_scanned` and `osv_queries`, and the card shows the OSV scope. The call sends only package names, ecosystems and versions; a failed query is an error and tells the caller to rerun with `osv: false`. The base URL is `AIRGAP_OSV_API_URL`, read only from the process environment.
 
 ### Changed
 
 - Provider errors include support IDs (`cf-ray`, `request_id`, `trace_id`) and say when Cloudflare blocked the request, without echoing remote text.
 - The verify_patch result card says `FALLBACK: ran via sandbox_run fallback` when a provider execution error made it fall back.
 - `airgap doctor` runs a small AgentBox command (`airgap-exec-ok`) to check the execution endpoint, unless `--offline` is set.
+
+### Fixed
+
+- AgentBox commands no longer fail with HTTP 403. GMI's Cloudflare gateway blocks request bodies such as `sh -c 'python -m pytest -q'`, in executions and in plain-text file uploads. Commands now travel inside a gzip archive, and the execution body is a fixed `tar -xzf ... && sh ...`.
+- AgentBox runs longer than 280 seconds (including `airgap_verify_pr`, which defaults to 300) no longer end with exit 124 at about 300 seconds. GMI ends every execution at that point whatever timeout is sent, so these runs start in the background and airgap polls for their exit code.
+
 ## [0.3.2] - 2026-12-05
 
 ### Added

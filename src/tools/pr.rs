@@ -718,6 +718,7 @@ async fn audit_pr_manifests(
         let res = supply::audit(SupplyRequest {
             manifest_type: kind,
             manifest_content: content,
+            osv: false,
         })?;
         audited.push(path.to_owned());
         for flag in res.flagged_scripts {
@@ -734,6 +735,9 @@ async fn audit_pr_manifests(
             },
             flagged_scripts: flagged,
             limitations: "PR diff manifest heuristics only; low does not mean safe. Transitive dependencies and advisory databases are not scanned.".into(),
+            advisories: Vec::new(),
+            osv_scanned: false,
+            osv_queries: 0,
         },
         audited,
     ))

@@ -67,7 +67,7 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 | `airgap_verify_patch` | `diff`, `test_command`; exactly one of `files`, `dir`, `git_ref`; optional `image`, `timeout_secs` | Applies a diff to the selected base snapshot using `git apply --check` and `git apply`, then runs tests. Returns execution evidence, the bounded snapshot manifest and an unsigned SHA-256 receipt. |
 | `airgap_scan_injection` | `text_content`; optional `source_label` | MaaS classification into clean, suspicious, or malicious, plus local pattern heuristics reported in `heuristic_findings`. Invalid, truncated or refused output is an error, never a clean verdict, and any heuristic hit upgrades clean to suspicious. Without `GMI_MAAS_API_KEY` only the heuristics run: `model_scanned` is false and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | `raw_text` | Local regex and entropy scrubbing with a merged-match count. |
-| `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content` | Local review of lifecycle hooks, explicit build scripts, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). |
+| `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content`; optional `osv` | Local review of lifecycle hooks, explicit build scripts, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). With `osv: true`, queries OSV.dev for exact pinned versions and returns `advisories` (ID, severity, summary), `osv_scanned` and `osv_queries`. A failed OSV call is an error, not a partial result. |
 | `airgap_configure` | optional `model`, `timeout_seconds` | Atomically changes defaults for subsequent requests. Does not change provider URLs or credentials. |
 | `airgap_config_check` | none | Returns `version`, `active_backend`, `supported_backends`, `sandbox_ready`, `honeypot_active`, `honeypot_tokens`, `keys_present` (booleans only), `active_model` and `timeout_seconds`. No network calls. |
 | `airgap_audit_repo` | `files`; optional `image` | Fixed remote inventory followed by six defensive static-review phases. Returns report Markdown, source-reviewed findings, rejected hypotheses and a receipt. |
@@ -111,7 +111,7 @@ Runs one command with `sh -c` from `/workspace` in a fresh microVM and deletes i
 
 ## Configuration
 
-The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. `GMI_AGENTBOX_BASE_URL`, `GMI_MAAS_BASE_URL`, `AIRGAP_SANDBOX_BACKEND`, `E2B_API_URL`, `E2B_SANDBOX_URL` and `AIRGAP_E2B_TEMPLATE` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.
+The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. `GMI_AGENTBOX_BASE_URL`, `GMI_MAAS_BASE_URL`, `AIRGAP_SANDBOX_BACKEND`, `E2B_API_URL`, `E2B_SANDBOX_URL`, `AIRGAP_E2B_TEMPLATE` and `AIRGAP_OSV_API_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.
 
 | Variable | Default / meaning |
 | --- | --- |
@@ -128,6 +128,7 @@ The loader searches the current directory and four parents. In each directory it
 | `AIRGAP_E2B_TEMPLATE` | `base`. E2B template every sandbox starts from |
 | `E2B_API_URL` | `https://api.e2b.app` |
 | `E2B_SANDBOX_URL` | `https://sandbox.e2b.app` (envd traffic, routed by sandbox ID) |
+| `AIRGAP_OSV_API_URL` | `https://api.osv.dev`. Base URL for the opt-in OSV.dev advisory query |
 
 Model identifiers and regions must be available to your account. The requested default model is configurable; availability is not assumed or checked at startup. The MaaS base includes `/v1`, and the client appends `/chat/completions` once.
 

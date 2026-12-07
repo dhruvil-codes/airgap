@@ -2,7 +2,12 @@ use anyhow::{Context, Result};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, schemars::JsonSchema)]
+/// Upper bound on dependencies sent in one OSV batch query.
+pub const MAX_OSV_QUERIES: usize = 200;
+/// Querybatch returns IDs only, so severity needs one lookup per advisory.
+pub const MAX_ADVISORY_LOOKUPS: usize = 50;
+
+#[derive(Clone, Copy, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 #[schemars(inline)]
 pub enum ManifestType {
@@ -11,13 +16,17 @@ pub enum ManifestType {
     Cargo,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SupplyRequest {
     /// Manifest format: "npm" for package.json, "python" for requirements.txt, "cargo" for Cargo.toml.
     pub manifest_type: ManifestType,
-    /// Full raw text of the manifest file (not a path). Parsed locally; nothing is sent to the network.
+    /// Full raw text of the manifest file (not a path). Parsed locally; nothing is sent unless `osv` is true.
     pub manifest_content: String,
+    /// Also query OSV.dev for published advisories on exact pinned versions (default: false). Sends only
+    /// package names, ecosystems and versions.
+    #[serde(default)]
+    pub osv: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -32,6 +41,33 @@ pub struct SupplyResult {
     pub risk_score: RiskScore,
     pub flagged_scripts: Vec<String>,
     pub limitations: String,
+    /// Published advisories for exact pinned versions; empty unless `osv` was requested.
+    #[serde(default)]
+    pub advisories: Vec<Advisory>,
+    /// True when OSV.dev was queried, or when there was nothing to query.
+    #[serde(default)]
+    pub osv_scanned: bool,
+    /// Pinned dependencies sent to OSV.dev.
+    #[serde(default)]
+    pub osv_queries: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Advisory {
+    pub ecosystem: String,
+    pub package: String,
+    pub version: String,
+    pub id: String,
+    pub severity: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Dependency {
+    ecosystem: &'static str,
+    name: String,
+    version: String,
 }
 
 pub fn audit(request: SupplyRequest) -> Result<SupplyResult> {
@@ -146,8 +182,345 @@ pub fn audit(request: SupplyRequest) -> Result<SupplyResult> {
     Ok(SupplyResult {
         risk_score: if flagged.is_empty() { RiskScore::Low } else { RiskScore::High },
         flagged_scripts: flagged,
-        limitations: "Manifest heuristics only; low does not mean safe. Typosquat checks cover one-edit look-alikes of an embedded list of popular names. No advisory database, package source, transitive dependency, implicit Cargo build.rs, or Python build backend inspection.".into(),
+        limitations: "Manifest heuristics only; low does not mean safe. Typosquat checks cover one-edit look-alikes of an embedded list of popular names. Without osv: true, no advisory database, package source, transitive dependency, implicit Cargo build.rs, or Python build backend inspection.".into(),
+        advisories: Vec::new(),
+        osv_scanned: false,
+        osv_queries: 0,
     })
+}
+
+/// Runs the local heuristics, then optionally queries OSV.dev for exact pinned versions.
+/// A failed query is an error, never a silent partial result.
+pub async fn audit_with_osv(
+    client: &reqwest::Client,
+    api_base: &str,
+    request: SupplyRequest,
+) -> Result<SupplyResult> {
+    let mut result = audit(request.clone())?;
+    if !request.osv {
+        return Ok(result);
+    }
+    let (dependencies, skipped) = pinned_dependencies(&request)?;
+    result.osv_scanned = true;
+    result.osv_queries = dependencies.len();
+    if skipped > 0 {
+        result.limitations.push_str(&format!(
+            " OSV: {skipped} dependencies without an exact pinned version or a valid name were skipped."
+        ));
+    }
+    if dependencies.is_empty() {
+        result
+            .limitations
+            .push_str(" OSV: no exact pinned versions were found, so no advisories were queried.");
+        return Ok(result);
+    }
+    let limit = dependencies.len().min(MAX_OSV_QUERIES);
+    if dependencies.len() > limit {
+        result.limitations.push_str(&format!(
+            " OSV: queried the first {limit} of {} pinned dependencies.",
+            dependencies.len()
+        ));
+    }
+    let dependencies = &dependencies[..limit];
+    let ids = query_batch(client, api_base, dependencies).await?;
+    let mut unique = std::collections::BTreeSet::new();
+    for id in ids.iter().flatten() {
+        unique.insert(id.as_str());
+    }
+    let mut details = std::collections::BTreeMap::new();
+    let mut unresolved = 0usize;
+    // Bound the detail fan-out in both count and time.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    for id in unique {
+        if details.len() >= MAX_ADVISORY_LOOKUPS || std::time::Instant::now() >= deadline {
+            unresolved += 1;
+            continue;
+        }
+        details.insert(id.to_owned(), advisory_detail(client, api_base, id).await?);
+    }
+    let mut advisories = Vec::new();
+    for (index, dependency) in dependencies.iter().enumerate() {
+        for id in &ids[index] {
+            let (severity, summary) = details
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| ("unknown".into(), None));
+            advisories.push(Advisory {
+                ecosystem: dependency.ecosystem.into(),
+                package: dependency.name.clone(),
+                version: dependency.version.clone(),
+                id: id.clone(),
+                severity,
+                summary,
+            });
+        }
+    }
+    advisories
+        .sort_by(|a, b| (&a.package, &a.version, &a.id).cmp(&(&b.package, &b.version, &b.id)));
+    advisories.dedup_by(|a, b| a.package == b.package && a.version == b.version && a.id == b.id);
+    if !advisories.is_empty() {
+        result.risk_score = RiskScore::High;
+        for advisory in &advisories {
+            result.flagged_scripts.push(format!(
+                "osv {} {} {}: {} ({})",
+                advisory.ecosystem,
+                advisory.package,
+                advisory.version,
+                advisory.id,
+                advisory.severity
+            ));
+        }
+        result.limitations.push_str(
+            " OSV advisories cover exact pinned versions only and are reported, not resolved.",
+        );
+    }
+    if unresolved > 0 {
+        result.limitations.push_str(&format!(
+            " OSV: {unresolved} advisory IDs were not looked up within the {MAX_ADVISORY_LOOKUPS}-lookup or 30-second limit; their severity is unknown."
+        ));
+    }
+    result.advisories = advisories;
+    Ok(result)
+}
+
+async fn query_batch(
+    client: &reqwest::Client,
+    api_base: &str,
+    dependencies: &[Dependency],
+) -> Result<Vec<Vec<String>>> {
+    let queries: Vec<serde_json::Value> = dependencies
+        .iter()
+        .map(|dependency| {
+            serde_json::json!({
+                "package": {
+                    "name": dependency.name,
+                    "ecosystem": dependency.ecosystem,
+                },
+                "version": dependency.version,
+            })
+        })
+        .collect();
+    let response = client
+        .post(format!("{api_base}/v1/querybatch"))
+        .json(&serde_json::json!({ "queries": queries }))
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("OSV POST /v1/querybatch: network request failed"))?;
+    let value = crate::gmi::response_json(response, "OSV POST /v1/querybatch")
+        .await
+        .map_err(osv_error)?;
+    let results = value
+        .get("results")
+        .and_then(serde_json::Value::as_array)
+        .context("OSV POST /v1/querybatch: response missing results")?;
+    anyhow::ensure!(
+        results.len() == dependencies.len(),
+        "OSV POST /v1/querybatch: response does not match the query count"
+    );
+    Ok(results
+        .iter()
+        .map(|result| {
+            result
+                .get("vulns")
+                .and_then(serde_json::Value::as_array)
+                .map(|vulns| {
+                    vulns
+                        .iter()
+                        .filter_map(|vuln| {
+                            vuln.get("id")
+                                .and_then(serde_json::Value::as_str)
+                                .map(str::to_owned)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect())
+}
+
+async fn advisory_detail(
+    client: &reqwest::Client,
+    api_base: &str,
+    id: &str,
+) -> Result<(String, Option<String>)> {
+    anyhow::ensure!(
+        !id.is_empty()
+            && id.len() <= 64
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+        "OSV returned an invalid advisory id"
+    );
+    let response = client
+        .get(format!("{api_base}/v1/vulns/{id}"))
+        .timeout(std::time::Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("OSV GET /v1/vulns/{id}: network request failed"))?;
+    let value = crate::gmi::response_json(response, "OSV GET /v1/vulns")
+        .await
+        .map_err(osv_error)?;
+    let severity = value
+        .pointer("/database_specific/severity")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| {
+            value
+                .get("severity")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|list| list.first())
+                .and_then(|entry| entry.get("score"))
+                .and_then(serde_json::Value::as_str)
+        })
+        .map(clean_text)
+        .unwrap_or_else(|| "unknown".into());
+    let summary = value
+        .get("summary")
+        .and_then(serde_json::Value::as_str)
+        .map(clean_text);
+    Ok((severity, summary))
+}
+
+fn osv_error(error: anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!("{error}; rerun with osv: false for the local heuristics only")
+}
+
+fn clean_text(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(160)
+        .collect()
+}
+
+/// Exact pinned dependencies in the manifest, plus a count of entries that could not be pinned.
+fn pinned_dependencies(request: &SupplyRequest) -> Result<(Vec<Dependency>, usize)> {
+    let mut dependencies = Vec::new();
+    let mut skipped = 0usize;
+    match request.manifest_type {
+        ManifestType::Npm => {
+            let manifest: serde_json::Value =
+                serde_json::from_str(&request.manifest_content).context("invalid package.json")?;
+            for key in [
+                "dependencies",
+                "devDependencies",
+                "optionalDependencies",
+                "peerDependencies",
+            ] {
+                let Some(entries) = manifest.get(key).and_then(serde_json::Value::as_object) else {
+                    continue;
+                };
+                for (name, value) in entries {
+                    match value.as_str() {
+                        Some(version) if pinned_version(version) && valid_name(name) => {
+                            dependencies.push(Dependency {
+                                ecosystem: "npm",
+                                name: name.clone(),
+                                version: version.into(),
+                            });
+                        }
+                        _ => skipped += 1,
+                    }
+                }
+            }
+        }
+        ManifestType::Python => {
+            for line in request.manifest_content.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') || line.starts_with('-') {
+                    continue;
+                }
+                let line = line.split(';').next().unwrap_or(line).trim();
+                let Some((name, version)) = line.split_once("==") else {
+                    skipped += 1;
+                    continue;
+                };
+                let Some(name) = python_requirement_name(name.trim()) else {
+                    skipped += 1;
+                    continue;
+                };
+                let version = version.trim();
+                if pinned_version(version) && valid_name(name) {
+                    dependencies.push(Dependency {
+                        ecosystem: "PyPI",
+                        name: normalize(&ManifestType::Python, name),
+                        version: version.into(),
+                    });
+                } else {
+                    skipped += 1;
+                }
+            }
+        }
+        ManifestType::Cargo => {
+            let manifest: toml::Value =
+                toml::from_str(&request.manifest_content).context("invalid Cargo.toml")?;
+            collect_cargo_dependencies(&manifest, &mut dependencies, &mut skipped);
+            if let Some(workspace) = manifest.get("workspace") {
+                collect_cargo_dependencies(workspace, &mut dependencies, &mut skipped);
+            }
+        }
+    }
+    dependencies.sort();
+    dependencies.dedup();
+    Ok((dependencies, skipped))
+}
+
+fn collect_cargo_dependencies(
+    table: &toml::Value,
+    dependencies: &mut Vec<Dependency>,
+    skipped: &mut usize,
+) {
+    let Some(table) = table.as_table() else {
+        return;
+    };
+    for key in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        let Some(entries) = table.get(key).and_then(toml::Value::as_table) else {
+            continue;
+        };
+        for (name, value) in entries {
+            let version = match value {
+                toml::Value::String(version) => Some(version.as_str()),
+                toml::Value::Table(details) => details.get("version").and_then(toml::Value::as_str),
+                _ => None,
+            };
+            let pinned = version
+                .and_then(|version| version.trim().strip_prefix('='))
+                .map(str::trim)
+                .filter(|version| pinned_version(version));
+            match pinned {
+                Some(version) if valid_name(name) => {
+                    dependencies.push(Dependency {
+                        ecosystem: "crates.io",
+                        name: normalize(&ManifestType::Cargo, name),
+                        version: version.into(),
+                    });
+                }
+                _ => *skipped += 1,
+            }
+        }
+    }
+    if let Some(targets) = table.get("target").and_then(toml::Value::as_table) {
+        for target in targets.values() {
+            collect_cargo_dependencies(target, dependencies, skipped);
+        }
+    }
+}
+
+fn pinned_version(version: &str) -> bool {
+    let version = version.trim();
+    !version.is_empty()
+        && version.len() <= 64
+        && version.contains('.')
+        && version.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 214
+        && name.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/' | b'@' | b'+')
+        })
 }
 
 fn inspect_cargo(path: &str, value: &toml::Value, flags: &mut Vec<String>) {
@@ -784,6 +1157,7 @@ mod tests {
         audit(SupplyRequest {
             manifest_type,
             manifest_content: manifest_content.into(),
+            osv: false,
         })
         .unwrap()
         .flagged_scripts
@@ -862,6 +1236,109 @@ mod tests {
             "[dependencies]\nserde = \"1\"\ntokio = { version = \"1\" }\n[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n"
         )
         .is_empty());
+    }
+
+    #[test]
+    fn pinned_dependencies_collect_exact_versions_only() {
+        let request = |kind, content: &str| SupplyRequest {
+            manifest_type: kind,
+            manifest_content: content.into(),
+            osv: true,
+        };
+        let (npm, skipped) = pinned_dependencies(&request(
+            ManifestType::Npm,
+            r#"{"dependencies":{"lodash":"4.17.20","react":"^18.2.0","x":"latest"},
+                "devDependencies":{"@types/node":"20.1.0","local":"file:../local"}}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            npm,
+            [
+                Dependency {
+                    ecosystem: "npm",
+                    name: "@types/node".into(),
+                    version: "20.1.0".into()
+                },
+                Dependency {
+                    ecosystem: "npm",
+                    name: "lodash".into(),
+                    version: "4.17.20".into()
+                }
+            ]
+        );
+        assert_eq!(skipped, 3);
+
+        let (python, skipped) = pinned_dependencies(&request(
+            ManifestType::Python,
+            "# comment\nrequests[socks]==2.32.0\nflask>=3.0.0\nnumpy==1.26.*\n-r other.txt\npytz==2024.1 ; python_version > '3.8'\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            python,
+            [
+                Dependency {
+                    ecosystem: "PyPI",
+                    name: "pytz".into(),
+                    version: "2024.1".into()
+                },
+                Dependency {
+                    ecosystem: "PyPI",
+                    name: "requests".into(),
+                    version: "2.32.0".into()
+                }
+            ]
+        );
+        assert_eq!(skipped, 2);
+
+        let (cargo, skipped) = pinned_dependencies(&request(
+            ManifestType::Cargo,
+            "[dependencies]\nserde = \"=1.0.200\"\ntokio = { version = \"=1.38.0\" }\nlog = \"1\"\ninline = { path = \"../inline\" }\n[target.'cfg(unix)'.dependencies]\nlibc = \"=0.2.155\"\n[workspace.dependencies]\nanyhow = \"=1.0.86\"\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            cargo,
+            [
+                Dependency {
+                    ecosystem: "crates.io",
+                    name: "anyhow".into(),
+                    version: "1.0.86".into()
+                },
+                Dependency {
+                    ecosystem: "crates.io",
+                    name: "libc".into(),
+                    version: "0.2.155".into()
+                },
+                Dependency {
+                    ecosystem: "crates.io",
+                    name: "serde".into(),
+                    version: "1.0.200".into()
+                },
+                Dependency {
+                    ecosystem: "crates.io",
+                    name: "tokio".into(),
+                    version: "1.38.0".into()
+                }
+            ]
+        );
+        assert_eq!(skipped, 2);
+    }
+
+    #[test]
+    fn pinned_version_rejects_ranges_and_operators() {
+        for version in ["1.2.3", "0.27.0", "2024.1", "1.2.3-rc.1", "1.2.3+build.5"] {
+            assert!(pinned_version(version), "{version}");
+        }
+        for version in [
+            "^1.2.3",
+            "~1.2",
+            ">=1.0",
+            "1.*",
+            "",
+            "latest",
+            "1.2.3 || 2.0.0",
+        ] {
+            assert!(!pinned_version(version), "{version}");
+        }
     }
 
     #[test]

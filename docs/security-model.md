@@ -41,7 +41,7 @@ Environment-file discovery is a trusted configuration mechanism. Start the serve
 
 Forced termination, an outage or a lost create response can prevent cleanup. Sandbox expiry bounds sandbox lifetime. Deployment templates are kept on purpose for reuse; they hold only the public base image and start command, never uploaded files. Delete `airgap-*` templates in the console to reclaim them. A client cancellation aborts in-flight execution while still allowing the cleanup worker to delete the remote task.
 
-Secret scanners can miss credentials and redact harmless text. Manifest checks are heuristics without package-source, transitive-dependency or advisory analysis. Model classifiers and audits can produce false positives or false negatives. Never use those outputs as authorization to disclose data or perform sensitive actions.
+Secret scanners can miss credentials and redact harmless text. Manifest checks are heuristics without package-source or transitive-dependency analysis. With `osv: true`, `airgap_audit_supply` sends exact pinned package names, ecosystems and versions to OSV.dev and reports its advisories; it never sends manifest text or paths. Model classifiers and audits can produce false positives or false negatives. Never use those outputs as authorization to disclose data or perform sensitive actions.
 
 Hostile tests can forge stdout, summaries and exit codes. A successful test command does not prove that every intended test ran. Receipts detect changes to the recorded data; an unsigned receipt cannot prove who produced it or that remote execution occurred.
 
