@@ -14,6 +14,7 @@ use airgap::{
         http_client,
         maas::Maas,
     },
+    honeypot::{is_tripwire, Honeytokens},
     tools::{
         audit::{self, AuditRequest},
         injection::{scan, InjectionRequest, ThreatLevel},
@@ -640,7 +641,7 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
 }
 
 /// Two sequential sandboxes so a fallback run gets its own task.
-async fn two_sandbox_lifecycle(server: &MockServer) {
+async fn two_sandbox_lifecycle(server: &MockServer, run_stdout: &str) {
     no_templates(server).await;
     forbid_template_deletion(server).await;
     Mock::given(method("POST"))
@@ -696,10 +697,7 @@ async fn two_sandbox_lifecycle(server: &MockServer) {
         .expect(4)
         .mount(server)
         .await;
-    for (id, stdout) in [
-        ("setup", ""),
-        ("run", "test result: ok. 3 passed; 0 failed;"),
-    ] {
+    for (id, stdout) in [("setup", ""), ("run", run_stdout)] {
         Mock::given(method("GET"))
             .and(path_regex(format!(r"^/tasks/box-\d+/executions/{id}$")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -722,7 +720,7 @@ async fn two_sandbox_lifecycle(server: &MockServer) {
 #[tokio::test]
 async fn provider_403_on_patch_execution_falls_back_to_sandbox_run() {
     let server = MockServer::start().await;
-    two_sandbox_lifecycle(&server).await;
+    two_sandbox_lifecycle(&server, "test result: ok. 3 passed; 0 failed;").await;
     let agent = AgentBox::new(http_client().unwrap(), config(&server));
     let result = verify(
         &agent,
@@ -755,6 +753,34 @@ async fn provider_403_on_patch_execution_falls_back_to_sandbox_run() {
     assert!(commands
         .iter()
         .any(|c| c.contains("cargo test") && !c.contains("git apply")));
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn fallback_keeps_a_honeytoken_tripwire() {
+    let server = MockServer::start().await;
+    two_sandbox_lifecycle(&server, "leaked HONEYTOKENVALUE").await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server)).with_honeytokens(Arc::new(
+        Honeytokens::new(vec!["HONEYTOKENVALUE".into()], true),
+    ));
+    let error = verify(
+        &agent,
+        VerifyRequest {
+            max_output_chars: None,
+            diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
+            test_command: "cargo test".into(),
+            files: Some(Files::from([("x".into(), "old\n".into())])),
+            dir: None,
+            git_ref: None,
+            image: None,
+            timeout_secs: Some(10),
+        },
+        10,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert!(is_tripwire(&error), "{error}");
     agent.shutdown().await;
 }
 

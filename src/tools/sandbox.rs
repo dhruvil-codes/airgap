@@ -351,6 +351,9 @@ pub async fn verify(
                 )
                 .await
                 .map_err(|fallback_error| {
+                    if crate::honeypot::is_tripwire(&fallback_error) {
+                        return fallback_error;
+                    }
                     anyhow!(
                         "GMI AgentBox rejected the patch-verification execution ({error}); the \
                          sandbox_run fallback also failed: {fallback_error}"

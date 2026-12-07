@@ -23,6 +23,9 @@ struct FilePatch {
     new_path: Option<String>,
     rename_from: Option<String>,
     rename_to: Option<String>,
+    new_file: bool,
+    deleted_file: bool,
+    header: String,
     hunks: Vec<Hunk>,
 }
 
@@ -67,6 +70,9 @@ fn parse_section(lines: &[&str]) -> Result<FilePatch> {
         new_path: None,
         rename_from: None,
         rename_to: None,
+        new_file: false,
+        deleted_file: false,
+        header: lines[0].to_owned(),
         hunks: Vec::new(),
     };
     let mut index = 1;
@@ -86,15 +92,21 @@ fn parse_section(lines: &[&str]) -> Result<FilePatch> {
             patch.rename_from = Some(quoted_path(raw)?);
         } else if let Some(raw) = line.strip_prefix("rename to ") {
             patch.rename_to = Some(quoted_path(raw)?);
+        } else if let Some(mode) = line.strip_prefix("new file mode ") {
+            patch.new_file = true;
+            regular_mode(mode)?;
+        } else if let Some(mode) = line.strip_prefix("deleted file mode ") {
+            patch.deleted_file = true;
+            regular_mode(mode)?;
+        } else if let Some(mode) = line.strip_prefix("old mode ") {
+            regular_mode(mode)?;
+        } else if let Some(mode) = line.strip_prefix("new mode ") {
+            regular_mode(mode)?;
         } else if line.starts_with("copy from ") || line.starts_with("copy to ") {
             bail!("copied files are not supported in a verification diff; send the copy as a new file");
         } else if line.starts_with("GIT binary patch") || line.starts_with("Binary files ") {
             bail!("binary diffs are not supported in a verification diff");
         } else if line.starts_with("index ")
-            || line.starts_with("old mode ")
-            || line.starts_with("new mode ")
-            || line.starts_with("new file mode ")
-            || line.starts_with("deleted file mode ")
             || line.starts_with("similarity index ")
             || line.starts_with("dissimilarity index ")
             || line.starts_with("diff --git ")
@@ -105,6 +117,25 @@ fn parse_section(lines: &[&str]) -> Result<FilePatch> {
         }
         index += 1;
     }
+    if patch.old_path.is_none()
+        && patch.new_path.is_none()
+        && patch.rename_from.is_none()
+        && patch.rename_to.is_none()
+    {
+        let (old, new) = header_paths(&patch.header)?;
+        if patch.new_file {
+            patch.new_path = Some(new);
+        } else if patch.deleted_file {
+            patch.old_path = Some(old);
+        } else {
+            ensure!(
+                old == new,
+                "a diff section without --- and +++ headers renames the file; regenerate it with `git diff`"
+            );
+            patch.old_path = Some(old);
+            patch.new_path = Some(new);
+        }
+    }
     ensure!(
         patch.old_path.is_some()
             || patch.new_path.is_some()
@@ -113,6 +144,33 @@ fn parse_section(lines: &[&str]) -> Result<FilePatch> {
         "a diff section names no file"
     );
     Ok(patch)
+}
+
+/// The fallback uploads regular 0644 files, so a patch that changes the file mode or type
+/// cannot be represented faithfully.
+fn regular_mode(raw: &str) -> Result<()> {
+    let mode = raw.trim();
+    ensure!(
+        mode == "100644",
+        "the diff changes a file mode or type ({mode}); the sandbox_run fallback uploads regular 0644 files and cannot test it"
+    );
+    Ok(())
+}
+
+/// Paths from a `diff --git` header, for empty-file sections that carry no `---`/`+++` lines.
+fn header_paths(header: &str) -> Result<(String, String)> {
+    let rest = header
+        .strip_prefix("diff --git ")
+        .context("malformed diff header")?;
+    ensure!(
+        !rest.starts_with('"'),
+        "empty-file diffs with quoted paths are not supported by the sandbox_run fallback"
+    );
+    let (old, new) = rest
+        .split_once(" b/")
+        .context("malformed diff --git header; expected 'a/<path> b/<path>'")?;
+    let old = old.strip_prefix("a/").unwrap_or(old);
+    Ok((validate_path(old)?, validate_path(new)?))
 }
 
 fn parse_hunk(lines: &[&str], header: usize) -> Result<(Hunk, usize)> {
@@ -318,7 +376,12 @@ fn apply_hunks(old: &str, hunks: &[Hunk], path: &str) -> Result<String> {
     let mut cursor = 0usize;
     for (index, hunk) in hunks.iter().enumerate() {
         let hunk_number = index + 1;
-        let start = hunk.old_start.saturating_sub(1);
+        // A zero-length old range names the line to insert after, not a line to replace.
+        let start = if hunk.old_len == 0 {
+            hunk.old_start
+        } else {
+            hunk.old_start.saturating_sub(1)
+        };
         ensure!(
             start >= cursor && start <= old_lines.len(),
             "patch for {path} hunk {hunk_number} starts outside the remaining file"
@@ -468,6 +531,44 @@ mod tests {
         )
         .unwrap();
         assert_eq!(patched["x"], "new");
+    }
+
+    #[test]
+    fn inserts_after_the_named_line() {
+        let patched = apply(
+            &files(&[("x", "a\nb\n")]),
+            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -2,0 +3 @@\n+c\n",
+        )
+        .unwrap();
+        assert_eq!(patched["x"], "a\nb\nc\n");
+        let patched = apply(
+            &files(&[("x", "")]),
+            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +1 @@\n+first\n",
+        )
+        .unwrap();
+        assert_eq!(patched["x"], "first\n");
+    }
+
+    #[test]
+    fn creates_and_deletes_empty_files_from_the_header() {
+        let patched = apply(
+            &files(&[("gone", "")]),
+            "diff --git a/empty b/empty\nnew file mode 100644\nindex 0000000..e69de29\ndiff --git a/gone b/gone\ndeleted file mode 100644\nindex e69de29..0000000\n",
+        )
+        .unwrap();
+        assert_eq!(patched["empty"], "");
+        assert!(!patched.contains_key("gone"));
+    }
+
+    #[test]
+    fn rejects_modes_the_fallback_cannot_represent() {
+        for mode in ["100755", "120000"] {
+            let diff = format!(
+                "diff --git a/x b/x\nnew file mode {mode}\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+x\n"
+            );
+            let error = apply(&files(&[]), &diff).unwrap_err().to_string();
+            assert!(error.contains("file mode or type"), "{error}");
+        }
     }
 
     #[test]
