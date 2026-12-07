@@ -153,6 +153,38 @@ async fn osv_failure_is_an_error_with_the_opt_out() {
 }
 
 #[tokio::test]
+async fn query_count_matches_the_capped_batch() {
+    let server = MockServer::start().await;
+    let mut dependencies = serde_json::Map::new();
+    for index in 0..201 {
+        dependencies.insert(format!("pkg-{index}"), json!("1.0.0"));
+    }
+    let manifest = json!({ "dependencies": dependencies }).to_string();
+    let results: Vec<serde_json::Value> = (0..200).map(|_| json!({})).collect();
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "results": results })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let result = audit_with_osv(
+        &http_client().unwrap(),
+        &server.uri(),
+        request(ManifestType::Npm, &manifest, true),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.osv_queries, 200);
+    assert!(
+        result.limitations.contains("first 200 of 201"),
+        "{}",
+        result.limitations
+    );
+}
+
+#[tokio::test]
 async fn osv_response_mismatch_fails_closed() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

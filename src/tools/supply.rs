@@ -202,7 +202,7 @@ pub async fn audit_with_osv(
     }
     let (dependencies, skipped) = pinned_dependencies(&request)?;
     result.osv_scanned = true;
-    result.osv_queries = dependencies.len();
+    result.osv_queries = dependencies.len().min(MAX_OSV_QUERIES);
     if skipped > 0 {
         result.limitations.push_str(&format!(
             " OSV: {skipped} dependencies without an exact pinned version or a valid name were skipped."
@@ -410,7 +410,7 @@ fn pinned_dependencies(request: &SupplyRequest) -> Result<(Vec<Dependency>, usiz
                 };
                 for (name, value) in entries {
                     match value.as_str() {
-                        Some(version) if pinned_version(version) && valid_name(name) => {
+                        Some(version) if exact_semver(version) && valid_name(name) => {
                             dependencies.push(Dependency {
                                 ecosystem: "npm",
                                 name: name.clone(),
@@ -475,21 +475,41 @@ fn collect_cargo_dependencies(
         let Some(entries) = table.get(key).and_then(toml::Value::as_table) else {
             continue;
         };
-        for (name, value) in entries {
-            let version = match value {
-                toml::Value::String(version) => Some(version.as_str()),
-                toml::Value::Table(details) => details.get("version").and_then(toml::Value::as_str),
-                _ => None,
+        for (alias, value) in entries {
+            let (identity, version) = match value {
+                toml::Value::String(version) => (alias.as_str(), Some(version.as_str())),
+                toml::Value::Table(details) => {
+                    // Local, forked and alternate-registry sources are not the registry release.
+                    if ["path", "git", "registry"]
+                        .iter()
+                        .any(|key| details.contains_key(*key))
+                    {
+                        *skipped += 1;
+                        continue;
+                    }
+                    let identity = details
+                        .get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(alias);
+                    (
+                        identity,
+                        details.get("version").and_then(toml::Value::as_str),
+                    )
+                }
+                _ => {
+                    *skipped += 1;
+                    continue;
+                }
             };
             let pinned = version
                 .and_then(|version| version.trim().strip_prefix('='))
                 .map(str::trim)
-                .filter(|version| pinned_version(version));
+                .filter(|version| exact_semver(version));
             match pinned {
-                Some(version) if valid_name(name) => {
+                Some(version) if valid_name(identity) => {
                     dependencies.push(Dependency {
                         ecosystem: "crates.io",
-                        name: normalize(&ManifestType::Cargo, name),
+                        name: normalize(&ManifestType::Cargo, identity),
                         version: version.into(),
                     });
                 }
@@ -504,6 +524,27 @@ fn collect_cargo_dependencies(
     }
 }
 
+/// A complete npm or Cargo version, not a partial range or wildcard.
+fn exact_semver(version: &str) -> bool {
+    let version = version.trim();
+    if version.is_empty() || version.len() > 64 {
+        return false;
+    }
+    let (core, suffix) = match version.find(['-', '+']) {
+        Some(index) => (&version[..index], &version[index + 1..]),
+        None => (version, ""),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        && suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+}
+
+/// A complete Python `==` version; PEP 440 allows one or two numeric segments.
 fn pinned_version(version: &str) -> bool {
     let version = version.trim();
     !version.is_empty()
@@ -1247,7 +1288,8 @@ mod tests {
         };
         let (npm, skipped) = pinned_dependencies(&request(
             ManifestType::Npm,
-            r#"{"dependencies":{"lodash":"4.17.20","react":"^18.2.0","x":"latest"},
+            r#"{"dependencies":{"lodash":"4.17.20","react":"^18.2.0","x":"latest",
+                    "partial":"4.17","wildcard":"4.17.x"},
                 "devDependencies":{"@types/node":"20.1.0","local":"file:../local"}}"#,
         ))
         .unwrap();
@@ -1266,7 +1308,7 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(skipped, 3);
+        assert_eq!(skipped, 5);
 
         let (python, skipped) = pinned_dependencies(&request(
             ManifestType::Python,
@@ -1292,7 +1334,7 @@ mod tests {
 
         let (cargo, skipped) = pinned_dependencies(&request(
             ManifestType::Cargo,
-            "[dependencies]\nserde = \"=1.0.200\"\ntokio = { version = \"=1.38.0\" }\nlog = \"1\"\ninline = { path = \"../inline\" }\n[target.'cfg(unix)'.dependencies]\nlibc = \"=0.2.155\"\n[workspace.dependencies]\nanyhow = \"=1.0.86\"\n",
+            "[dependencies]\nserde = \"=1.0.200\"\ntokio = { version = \"=1.38.0\" }\nlog = \"1\"\ninline = { path = \"../inline\" }\nlegacy = { package = \"time\", version = \"=0.1.44\" }\nforked = { git = \"https://example.invalid/forked\", version = \"=1.0.0\" }\nlocal = { path = \"../local\", version = \"=2.0.0\" }\ncustom = { registry = \"internal\", version = \"=3.0.0\" }\n[target.'cfg(unix)'.dependencies]\nlibc = \"=0.2.155\"\n[workspace.dependencies]\nanyhow = \"=1.0.86\"\n",
         ))
         .unwrap();
         assert_eq!(
@@ -1315,20 +1357,27 @@ mod tests {
                 },
                 Dependency {
                     ecosystem: "crates.io",
+                    name: "time".into(),
+                    version: "0.1.44".into()
+                },
+                Dependency {
+                    ecosystem: "crates.io",
                     name: "tokio".into(),
                     version: "1.38.0".into()
                 }
             ]
         );
-        assert_eq!(skipped, 2);
+        assert_eq!(skipped, 5);
     }
 
     #[test]
-    fn pinned_version_rejects_ranges_and_operators() {
-        for version in ["1.2.3", "0.27.0", "2024.1", "1.2.3-rc.1", "1.2.3+build.5"] {
-            assert!(pinned_version(version), "{version}");
+    fn version_filters_match_each_ecosystem() {
+        for version in ["1.2.3", "0.27.0", "1.2.3-rc.1", "1.2.3+build.5"] {
+            assert!(exact_semver(version), "{version}");
         }
         for version in [
+            "4.17",
+            "4.17.x",
             "^1.2.3",
             "~1.2",
             ">=1.0",
@@ -1337,6 +1386,12 @@ mod tests {
             "latest",
             "1.2.3 || 2.0.0",
         ] {
+            assert!(!exact_semver(version), "{version}");
+        }
+        for version in ["2024.1", "1.0", "2.32.0"] {
+            assert!(pinned_version(version), "{version}");
+        }
+        for version in ["^1.2.3", "1.2.*", ">=1.0", "", "latest"] {
             assert!(!pinned_version(version), "{version}");
         }
     }
