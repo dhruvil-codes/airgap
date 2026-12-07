@@ -239,6 +239,24 @@ fn verify_receipt_checks_the_digest_and_reports_unsigned() {
     assert!(!output.status.success());
 }
 
+#[test]
+fn verify_pr_help_and_validation_do_not_start_network_work() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let help = command(cwd.path(), home.path())
+        .args(["verify-pr", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("verify-pr --repo"));
+    let missing = command(cwd.path(), home.path())
+        .args(["verify-pr", "--repo", "owner/repo"])
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--pr is required"));
+}
+
 fn command_with_stdin(cwd: &std::path::Path, home: &std::path::Path) -> Command {
     let mut command = command(cwd, home);
     command.stdin(Stdio::piped()).stdout(Stdio::piped());

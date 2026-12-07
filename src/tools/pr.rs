@@ -78,6 +78,25 @@ pub struct PrVerifyRequest {
     pub network: Option<NetworkPolicy>,
 }
 
+/// Optional fields empty, with supply-risk blocking on, matching the MCP tool defaults.
+impl Default for PrVerifyRequest {
+    fn default() -> Self {
+        Self {
+            pr_url: None,
+            repo: None,
+            pr_number: None,
+            test_command: None,
+            build_command: None,
+            build_first: None,
+            image: None,
+            timeout_secs: None,
+            fail_on_supply_risk: true,
+            allow_install_scripts: false,
+            max_output_chars: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrTarget {
     pub owner: String,
