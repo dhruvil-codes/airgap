@@ -1,6 +1,7 @@
 // Runs after `vite build` and `vite build --ssr`. Fills every HTML shell in dist/ with the server-rendered
 // page, writes a Markdown twin of each page, mirrors the repo docs, and generates the sitemap, search corpus,
 // discovery documents and llms-full.txt. Fails the build if an llms.txt link would not resolve.
+import { execFileSync } from "node:child_process";
 import { cp, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,6 +14,53 @@ const ssr = await import(pathToFileURL(join(site, ".ssr", "entry-server.js")).hr
 const { render, PAGES, SITE, agentFiles } = ssr;
 const O = SITE.origin;
 const today = new Date().toISOString().slice(0, 10);
+
+// ---------- Content dates (sitemap <lastmod>, TechArticle dateModified) ----------
+// A page's date is when its source last changed: the guide's `updated` field (guides share one source file),
+// otherwise the last git commit touching its source files. Uncommitted edits to those files count as today.
+// If git history is unavailable (for example a shallow clone without the file's last commit), the build date
+// is used and the build log says how many URLs fell back.
+const PAGE_SOURCES = {
+  "/": ["website/index.html", "website/public/index.md", "website/src/sections", "website/src/content.ts"],
+  "/docs": ["website/src/pages/Docs.tsx", "website/src/content.ts"],
+  "/guides": ["website/src/pages/Guides.tsx", "website/src/guides/meta.ts"],
+  "/about": ["website/src/pages/About.tsx"],
+  "/contact": ["website/src/pages/Contact.tsx"],
+  "/privacy": ["website/src/pages/Privacy.tsx"],
+  "/terms": ["website/src/pages/Terms.tsx"],
+  "/conditions": ["website/src/pages/Conditions.tsx"],
+};
+const fellBack = new Set();
+const git = (args) => {
+  try {
+    return execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+};
+const sourceDateCache = new Map();
+function sourceDate(paths) {
+  const key = paths.join("\n");
+  if (!sourceDateCache.has(key)) {
+    const committed = git(["log", "-1", "--format=%cs", "--", ...paths]);
+    let date = git(["status", "--porcelain", "--", ...paths]) ? today : /^\d{4}-\d{2}-\d{2}$/.test(committed ?? "") ? committed : null;
+    if (!date) {
+      fellBack.add(key);
+      date = today;
+    }
+    sourceDateCache.set(key, date);
+  }
+  return sourceDateCache.get(key);
+}
+const latest = (dates) => dates.reduce((a, b) => (b > a ? b : a));
+const guideDates = PAGES.filter((p) => p.updated).map((p) => p.updated);
+function pageDate(page) {
+  if (page.updated) return page.updated;
+  const sources = PAGE_SOURCES[page.path];
+  if (!sources) throw new Error(`No PAGE_SOURCES entry for ${page.path}; add one so its sitemap date is real.`);
+  const date = sourceDate(sources);
+  return page.path === "/guides" ? latest([date, ...guideDates]) : date;
+}
 
 const write = async (rel, body) => {
   const file = join(dist, rel);
@@ -197,7 +245,7 @@ function shell(page, html) {
         { "@type": "WebPage", name: page.title, description: page.description, url, isPartOf: { "@type": "WebSite", name: "airgap", url: `${O}/` }, about: { "@id": `${O}/#software` } },
         { "@type": "BreadcrumbList", itemListElement: crumbs.map((c, i) => ({ "@type": "ListItem", position: i + 1, ...c })) },
         ...(guide
-          ? [{ "@type": "TechArticle", headline: name, description: page.description, url, inLanguage: "en", dateModified: today, author: { "@type": "Person", name: SITE.author.name, url: SITE.author.url }, publisher: { "@type": "Person", name: SITE.author.name }, about: { "@id": `${O}/#software` }, isPartOf: { "@type": "CollectionPage", name: "airgap guides", url: `${O}/guides` } }]
+          ? [{ "@type": "TechArticle", headline: name, description: page.description, url, inLanguage: "en", dateModified: pageDate(page), author: { "@type": "Person", name: SITE.author.name, url: SITE.author.url }, publisher: { "@type": "Person", name: SITE.author.name }, about: { "@id": `${O}/#software` }, isPartOf: { "@type": "CollectionPage", name: "airgap guides", url: `${O}/guides` } }]
           : []),
       ],
     };
@@ -271,19 +319,35 @@ for (const name of ["README.md", "CHANGELOG.md", "SECURITY.md"]) {
 for (const [rel, body] of Object.entries(agentFiles())) await write(rel, JSON.stringify(body, null, 2) + "\n");
 await write("agent/corpus.json", JSON.stringify({ generated: today, chunks }) + "\n");
 
+const docDate = (d) => sourceDate([d.path.startsWith("/docs/") ? `docs${d.path.slice(5)}` : d.path.slice(1)]);
+const pageUrls = PAGES.map((p) => ({ loc: p.path === "/" ? `${O}/` : `${O}${p.path}`, lastmod: pageDate(p), priority: p.path === "/" ? "1.0" : "0.8" }));
+const docUrls = docs.map((d) => ({ loc: `${O}${d.path}`, lastmod: docDate(d), priority: "0.6" }));
+const llmsDate = sourceDate(["website/public/llms.txt"]);
 const urls = [
-  ...PAGES.map((p) => ({ loc: p.path === "/" ? `${O}/` : `${O}${p.path}`, priority: p.path === "/" ? "1.0" : "0.8" })),
-  ...PAGES.map((p) => ({ loc: `${O}${p.markdown}`, priority: "0.5" })),
-  ...docs.map((d) => ({ loc: `${O}${d.path}`, priority: "0.6" })),
-  { loc: `${O}/llms.txt`, priority: "0.7" },
-  { loc: `${O}/llms-full.txt`, priority: "0.5" },
+  ...pageUrls,
+  ...PAGES.map((p) => ({ loc: `${O}${p.markdown}`, lastmod: pageDate(p), priority: "0.5" })),
+  ...docUrls,
+  { loc: `${O}/llms.txt`, lastmod: llmsDate, priority: "0.7" },
+  { loc: `${O}/llms-full.txt`, lastmod: latest([llmsDate, ...pageUrls.map((u) => u.lastmod), ...docUrls.map((u) => u.lastmod)]), priority: "0.5" },
 ];
 await write(
   "sitemap.xml",
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
-    .map((u) => `  <url><loc>${u.loc}</loc><lastmod>${today}</lastmod><priority>${u.priority}</priority></url>`)
+    .map((u) => `  <url><loc>${u.loc}</loc><lastmod>${u.lastmod}</lastmod><priority>${u.priority}</priority></url>`)
     .join("\n")}\n</urlset>\n`,
 );
+if (fellBack.size) console.warn(`sitemap: ${fellBack.size} source group(s) had no git date; used the build date ${today} for them`);
+
+// ---------- Every page's Markdown twin must send a canonical Link header pointing at its HTML page ----------
+// The headers live in vercel.json (static files can't carry them). This keeps the two lists in step.
+const vercel = JSON.parse(await readFile(join(site, "vercel.json"), "utf8"));
+const missingCanonical = PAGES.filter((p) => {
+  const html = p.path === "/" ? `${O}/` : `${O}${p.path}`;
+  const rule = vercel.headers.find((h) => h.source === p.markdown);
+  const link = rule?.headers.find((x) => x.key.toLowerCase() === "link")?.value ?? "";
+  return !link.startsWith(`<${html}>; rel="canonical"`);
+}).map((p) => p.markdown);
+if (missingCanonical.length) throw new Error(`vercel.json has no canonical Link header for: ${missingCanonical.join(", ")}`);
 
 // ---------- llms-full.txt ----------
 const llms = await readFile(join(dist, "llms.txt"), "utf8");

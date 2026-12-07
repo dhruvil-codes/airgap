@@ -108,7 +108,15 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "What leaves my machine?",
-    a: "Only what you or your agent pass explicitly: the files in a tool call, the command, and the text sent for injection scans or audits. airgap never uploads files implicitly and never reads your working tree for patch verification.",
+    a: "Only what you or your agent pass explicitly: the files in a tool call, the command, and the text sent for injection scans or audits. Explicit file maps are the default; local stdio callers can choose to upload a directory or a committed git ref, after ignore rules and sensitive-file exclusions. Nothing is uploaded implicitly.",
+  },
+  {
+    q: "Is airgap an offline or self-hosted air-gap tool?",
+    a: "No. airgap sends the files and command your agent passes to a fresh cloud microVM on GMI Cloud AgentBox v2 (or E2B), runs it there and deletes the VM. The VM has outbound internet. The name refers to the gap between untrusted code and your own machine.",
+  },
+  {
+    q: "Is airgap related to Airgap Networks or Zscaler?",
+    a: "No. airgap (useairgap.dev) is an independent open-source MCP server for AI coding agents, maintained by Dhruvil Mistry. Airgap Networks (airgap.io) is a separate network-segmentation company acquired by Zscaler.",
   },
   {
     q: "Does it stop my agent from using its own terminal?",

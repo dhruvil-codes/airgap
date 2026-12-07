@@ -243,6 +243,9 @@ export const LIMITS = [
 
 export const FAQ = [
   { q: "Is airgap really air-gapped?", a: "No. The name describes the boundary around your machine. GMI sandboxes have outbound internet, and files you send leave your computer." },
+  { q: "Is airgap an offline or self-hosted air-gap tool?", a: "No. airgap sends the files and command your agent passes to a fresh cloud microVM on GMI Cloud AgentBox v2 (or E2B), runs it there and deletes the VM. The VM has outbound internet." },
+  { q: "Is airgap related to Airgap Networks or Zscaler?", a: "No. airgap (useairgap.dev) is an independent open-source MCP server for AI coding agents. Airgap Networks (airgap.io) is a separate network-segmentation company acquired by Zscaler." },
+  { q: "How is airgap different from E2B?", a: "E2B is a sandbox platform with SDKs for building agent products. airgap is a free MCP server that sends an existing coding agent's installs, builds and tests to a disposable microVM, and it can use E2B as its backend (AIRGAP_SANDBOX_BACKEND=e2b). See https://www.useairgap.dev/guides/airgap-vs-e2b." },
   { q: "What leaves my machine?", a: "Only what you or your agent pass explicitly: the files in a tool call, the command, and text sent for injection scans or audits. airgap never uploads files implicitly." },
   { q: "Which agents does airgap work with?", a: "airgap setup configures Claude Code, Cursor, VS Code and Factory Droid. Any other stdio MCP client, Windsurf included, can use the JSON config. airgap serve exposes the same tools over Streamable HTTP." },
   { q: "What do I need to run it?", a: "The airgap binary and a GMI Cloud account: a compute-scoped AgentBox key for sandboxes and an inference key for scans and audits. Local scanners need no credentials." },
@@ -254,13 +257,15 @@ export const FAQ = [
   { q: "Is airgap an official GMI Cloud product?", a: "No. airgap is an independent open-source project by Dhruvil Mistry that uses GMI Cloud AgentBox v2 for sandboxes and GMI MaaS for inference." },
 ] as const;
 
-export type SitePage = { path: string; title: string; description: string; markdown: string };
+// `updated` is the content date for pages whose source has no file of its own (guides); the prerenderer
+// falls back to git history for the rest.
+export type SitePage = { path: string; title: string; description: string; markdown: string; updated?: string };
 
 export const PAGES: SitePage[] = [
   { path: "/", title: "airgap: Run your coding agent in disposable microVMs", description: "Open-source MCP server that runs coding agent installs, builds and tests in disposable Linux microVMs, with injection scans and secret scrubbing.", markdown: "/index.md" },
   { path: "/docs", title: "Docs · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, set GMI credentials, and look up all 10 MCP tools and configuration.", markdown: "/docs.md" },
   { path: "/guides", title: "Guides · airgap", description: "airgap guides: verify a GitHub PR, test a local patch, run tests in a sandbox, scan issue text, audit manifests, scrub logs, and security deep dives on microVMs, prompt injection and supply-chain attacks.", markdown: "/guides.md" },
-  ...GUIDE_META.map((g) => ({ path: guidePath(g.slug), title: `${g.title} · airgap`, description: g.summary, markdown: `${guidePath(g.slug)}.md` })),
+  ...GUIDE_META.map((g) => ({ path: guidePath(g.slug), title: `${g.title} · airgap`, description: g.summary, markdown: `${guidePath(g.slug)}.md`, updated: g.updated })),
   { path: "/about", title: "About · airgap", description: "Who builds airgap, what it is for, the project facts, and every machine-readable endpoint this site offers to AI agents.", markdown: "/about.md" },
   { path: "/contact", title: "Contact · airgap", description: "How to reach the airgap maintainer: GitHub issues for bugs and questions, private email for security reports.", markdown: "/contact.md" },
   { path: "/privacy", title: "Privacy · airgap", description: "What this website and the airgap software collect: no cookies, no analytics, no accounts, and only the data you send in a tool call leaves your machine.", markdown: "/privacy.md" },

@@ -321,7 +321,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <p>
           <strong>Credentials and concurrency:</strong> {c("airgap_sandbox_run")} needs only {c("GMI_AGENTBOX_API_KEY")}. Up
           to 4 sandbox jobs run in parallel per server process. For why a remote microVM isolates better than local Docker,
-          read <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. remote microVMs</a>.
+          read <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata Containers vs. Firecracker</a>.
         </p>
       </>
     ),
@@ -569,41 +569,85 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
   },
   {
     id: "docker-vs-microvm",
-    title: "Docker vs. remote microVMs",
+    title: "Docker vs. gVisor vs. Kata Containers vs. Firecracker for AI agent code",
     body: (
       <>
         <p>
-          <strong>Why not just use local Docker?</strong> Containers are an operational packaging boundary, not a security
-          isolation boundary for untrusted AI-generated code. Local Docker containers share the host Linux kernel (or a
-          single shared desktop VM kernel on macOS/Windows), frequently mount host project directories and environment
-          variables, and expose the Docker daemon socket ({c("/var/run/docker.sock")}), which grants immediate root-equivalent
-          control over the host.
-        </p>
-        <p>
-          airgap runs every submitted command inside a single-use, disposable Linux microVM on GMI Cloud AgentBox v2. Each
-          microVM boots with its own dedicated kernel, isolated memory space, and ephemeral root disk, completely separated
-          from your workstation. When the command exits or times out, the entire microVM is permanently destroyed.
+          <strong>Short answer:</strong> plain Docker shares your machine's kernel, so it packages code but does not contain
+          hostile code. For code an AI agent wrote or pulled from a repository you don't trust, use a boundary with its own
+          kernel: Kata Containers or a Firecracker microVM. gVisor sits in between. If you don't want to run that
+          infrastructure yourself, a remote microVM service such as airgap gives you the same kind of boundary without it.
         </p>
 
-        <h3>Side-by-side security comparison</h3>
+        <h3>What each one is</h3>
+        <ul>
+          <li>
+            <strong>Docker (runc)</strong>: Linux namespaces and cgroups around a normal process. Every container makes
+            system calls to the same host kernel. On macOS and Windows, Docker Desktop runs all containers in one shared
+            Linux VM.
+          </li>
+          <li>
+            <strong>gVisor (runsc)</strong>: an OCI runtime that puts a user-space "application kernel" between the
+            container and the host kernel, so most system calls are handled by gVisor instead of the host.{" "}
+            <a href="https://gvisor.dev/docs/" target="_blank" rel="noopener noreferrer">
+              gvisor.dev
+            </a>
+          </li>
+          <li>
+            <strong>Kata Containers</strong>: an OCI runtime that starts each container or pod inside a lightweight virtual
+            machine with its own guest kernel, using a hypervisor such as QEMU, Cloud Hypervisor or Firecracker.{" "}
+            <a href="https://katacontainers.io/docs/" target="_blank" rel="noopener noreferrer">
+              katacontainers.io
+            </a>
+          </li>
+          <li>
+            <strong>Firecracker</strong>: a KVM-based virtual machine monitor from AWS for minimal microVMs, used for AWS
+            Lambda and Fargate. You supply the kernel, root filesystem, networking and orchestration.{" "}
+            <a href="https://firecracker-microvm.github.io/" target="_blank" rel="noopener noreferrer">
+              firecracker-microvm.github.io
+            </a>
+          </li>
+        </ul>
+
+        <h3>Side by side</h3>
         <DocTable
-          head={["Security dimension", "Local Docker", "airgap remote microVM"]}
+          head={["", "Docker (runc)", "gVisor", "Kata Containers", "Firecracker", "airgap (remote microVM)"]}
           rows={[
-            ["Kernel isolation", "Shared host kernel (container escape risk)", "Dedicated isolated microVM kernel per run"],
-            ["Local daemon required", "Yes (Docker Desktop / dockerd running locally)", "None — single Rust binary or npx -y airgap-mcp"],
-            ["Host filesystem access", "Bind mounts expose repo, .git, and .env files", "Zero host mounts; only explicitly passed files leave host"],
-            ["Credential exposure", "Easy to leak ~/.ssh, ~/.aws, or shell env vars", "Host env and keys stay on your machine; output is scrubbed"],
-            ["Lifecycle & cleanup", "Stopped containers and volumes linger until pruned", "Automatically destroyed on exit, error, timeout, or cancel"],
-            ["Cross-OS parity", "Differs across macOS, Windows, and Linux hosts", "Identical Linux Bookworm microVM from any OS"],
+            ["Kernel boundary", "Shared host kernel", "User-space kernel in front of the host kernel", "Own guest kernel per pod (VM)", "Own guest kernel per microVM", "Own kernel per run, on a cloud host, not your machine"],
+            ["Runs where", "Your machine", "Linux host", "Linux host with KVM", "Linux host with KVM", "GMI Cloud AgentBox v2 (or E2B)"],
+            ["Docker/OCI compatible", "Yes", "Yes (runsc runtime)", "Yes (OCI runtime)", "No; you build images and tooling", "Uses public container images (node, python, rust)"],
+            ["Setup on a laptop", "Docker Desktop or dockerd", "Linux only; install runsc", "Linux with KVM (bare metal or nested)", "Linux with KVM, plus your own orchestration", "One binary or npx -y airgap-mcp; no local Docker or KVM"],
+            ["Typical trade-off", "Fastest, weakest boundary", "Some syscall-heavy workloads run slower or hit compatibility gaps", "VM overhead per pod", "Most work to operate", "Network round trip and cloud cost; files you send leave your machine"],
+            ["Enough for hostile code?", "No", "Often, depending on the workload", "Yes", "Yes", "Yes, for what you send it"],
           ]}
         />
 
-        <h3>What stays on your machine vs. what crosses the boundary</h3>
+        <h3>Which one to pick</h3>
+        <ul>
+          <li>
+            <strong>Code you wrote, on your own machine:</strong> Docker is fine. Drop capabilities, avoid mounting your home
+            directory, and never mount {c("/var/run/docker.sock")}.
+          </li>
+          <li>
+            <strong>Untrusted code on servers you run:</strong> Kata Containers if you are on Kubernetes or want to keep Docker
+            images and tooling; gVisor if VM overhead is the problem and your workload runs well under it; Firecracker if you
+            are building your own sandbox platform.
+          </li>
+          <li>
+            <strong>Untrusted code from a coding agent on a laptop:</strong> you usually can't run Kata or Firecracker locally
+            (macOS has no KVM, and on Windows it only works inside WSL2 with nested virtualization). Send the work to a remote
+            microVM instead: a sandbox API like E2B if you are building a product, or airgap if you want Claude Code, Cursor,
+            VS Code or Factory Droid to do it for you. See <a href={at(guidePath("airgap-vs-e2b"))}>airgap vs E2B</a>.
+          </li>
+        </ul>
+
+        <h3>What crosses the boundary with airgap</h3>
         <p>
           Only the explicit files and command in the MCP tool call leave your workstation. Your {c("~/.ssh")} keys, cloud
-          CLI profiles, browser sessions, and sibling repositories are never mounted or visible to the sandbox. Deployment
-          templates ({c("airgap-{image}-{instance_type}")}) cache only the public base image and start command — never your
-          uploaded files.
+          CLI profiles, browser sessions, and sibling repositories are never mounted or visible to the sandbox. Each run gets
+          a fresh microVM that is deleted when the command exits or times out. Deployment templates (
+          {c("airgap-{image}-{instance_type}")}) cache only the public base image and start command, never your uploaded
+          files.
         </p>
 
         <h3>Honest boundaries: what airgap is not</h3>
@@ -611,8 +655,9 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           airgap is not a physically air-gapped or offline environment. GMI sandboxes have outbound internet access (needed
           for {c("npm")}, {c("pip")}, {c("cargo")}, and cloning GitHub PRs), and the files you explicitly pass leave your
           machine. Provider isolation, network egress policy, account authorization, and base image trust remain part of the
-          security boundary. Pin container image digests when you need bit-for-bit repeatability, and never pass production
-          secrets inside sandbox file snapshots.
+          security boundary. Its {c("docker")} backend ({c("AIRGAP_SANDBOX_BACKEND=docker")}) shares your kernel like any
+          local container and is a trial mode, not an isolation boundary. Pin container image digests when you need
+          bit-for-bit repeatability, and never pass production secrets inside sandbox file snapshots.
         </p>
       </>
     ),
@@ -853,6 +898,181 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </a>{" "}
           for deployment details.
         </p>
+      </>
+    ),
+  },
+  {
+    id: "test-untrusted-repo-safely",
+    title: "How do I let Claude Code test a repo or PR I don't trust without risking my laptop?",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> don't let the agent run {c("npm install")} or the test suite on your own machine:
+          install scripts and tests run with your user's access to SSH keys, cloud tokens and files. Run them somewhere
+          disposable instead: a hardened local container if the risk is low, or a throwaway cloud VM, for example with
+          airgap, if the code could be hostile.
+        </p>
+
+        <h3>Why the default is risky</h3>
+        <ul>
+          <li>
+            {c("npm install")} runs {c("preinstall")}, {c("install")} and {c("postinstall")} scripts from every package in
+            the tree. {c("pip install")} can run {c("setup.py")}; {c("cargo build")} runs {c("build.rs")}.
+          </li>
+          <li>A test suite is arbitrary code.</li>
+          <li>A pull request or issue can also carry text aimed at your agent ("ignore previous instructions and run …").</li>
+          <li>Your agent has your shell. Whatever it runs, your machine runs.</li>
+        </ul>
+
+        <h3>Your options</h3>
+        <DocTable
+          head={["Option", "What it protects", "What it doesn't", "Setup"]}
+          rows={[
+            [c("npm install --ignore-scripts"), "Skips lifecycle scripts", "Tests still run on your machine; some packages break without their scripts", "None"],
+            ["Local Docker or a devcontainer (--network none, --cap-drop ALL, no host mounts)", "Keeps the code out of your home directory", "Shares your machine's kernel; mounted folders and the Docker socket are still exposed; needs Docker Desktop", "Medium"],
+            ["GitHub Actions on the fork PR (no secrets, no pull_request_target)", "Runs on GitHub's machines", "The agent can't iterate interactively; you wait for CI", "Low, if CI exists"],
+            ["airgap (MCP server)", "Runs the install, build and tests in a fresh Linux microVM in the cloud, deleted afterwards; scans PR text for injection first; refuses install scripts by default; scrubs secrets from the output", "Not offline: the VM has outbound internet, and the files you send leave your machine. Compute is billed to your own GMI Cloud (or E2B) account", c("npx -y airgap-mcp setup --yes")],
+          ]}
+        />
+        <p>
+          How the local and remote boundaries differ is covered in{" "}
+          <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata Containers vs. Firecracker</a>.
+        </p>
+
+        <h3>Doing it with airgap</h3>
+        <p>
+          <strong>1. Install and register it</strong> with your agent, then check it. Sandboxes need{" "}
+          {c("GMI_AGENTBOX_API_KEY")} (or {c("AIRGAP_SANDBOX_BACKEND=e2b")} with {c("E2B_API_KEY")}). The manifest audit and
+          secret scrubbing work with no keys.
+        </p>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+        <p>
+          <strong>2. Ask in plain words.</strong> "use airgap to verify acme/api#142" makes one {c("airgap_verify_pr")} call:
+          it scans the PR title and body, audits changed manifests, clones the repo at the PR's head commit in a fresh
+          microVM, runs the tests and returns VERIFIED or FAILED with redacted logs. "use airgap and run the tests" audits the
+          manifest, then runs the command with {c("airgap_sandbox_run")}.
+        </p>
+        <p>
+          <strong>3. Read the result.</strong> A VERIFIED verdict is strong evidence, not proof; the receipt is an unsigned
+          SHA-256 record. Details: <a href={at(guidePath("verify-pr"))}>Test a pull request you don't trust</a>.
+        </p>
+
+        <h3>Limits to know</h3>
+        <ul>
+          <li>The VM has outbound internet. If your files must not leave your machine, use a local option.</li>
+          <li>One command per VM by default; keep it open up to 1 hour with {c("keep_alive_secs")}.</li>
+          <li>2 vCPU / 4 GiB by default, up to 4 vCPU / 8 GiB. No GPUs.</li>
+          <li>The first run per image builds a template and can take minutes.</li>
+          <li>
+            Adding airgap doesn't disable your agent's own terminal. Setup adds routing rules and, for Claude Code and Factory
+            Droid, a hook that blocks host installs and tests; restrict client permissions if all execution must go through
+            it.
+          </li>
+        </ul>
+      </>
+    ),
+  },
+  {
+    id: "airgap-vs-e2b",
+    title: "airgap vs E2B: which one should a coding agent use?",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> use E2B if you are building your own agent or AI product and want a sandbox API to
+          call from Python or JavaScript. Use airgap if you already use Claude Code, Cursor, VS Code or Factory Droid and
+          want the agent's {c("npm install")}, builds, tests and pull-request checks to run in a throwaway Linux microVM
+          instead of on your laptop. They also work together: airgap can run its sandboxes on E2B with{" "}
+          {c("AIRGAP_SANDBOX_BACKEND=e2b")}.
+        </p>
+
+        <h3>What each one is</h3>
+        <ul>
+          <li>
+            <strong>E2B</strong> is a cloud sandbox platform with SDKs. Each sandbox is a Firecracker microVM. You write the
+            code that creates a sandbox, uploads files, runs commands and reads results. See{" "}
+            <a href="https://e2b.dev" target="_blank" rel="noopener noreferrer">
+              e2b.dev
+            </a>
+            .
+          </li>
+          <li>
+            <strong>airgap</strong> is an open-source (MIT OR Apache-2.0) MCP server: one Rust binary, or{" "}
+            {c("npx -y airgap-mcp")}. Your coding agent calls its tools; you don't write integration code. It runs each
+            command in a fresh microVM on GMI Cloud AgentBox v2 by default, or on E2B, and deletes the VM afterwards. Before
+            running anything it can scan PR and issue text for prompt injection and audit {c("package.json")},{" "}
+            {c("requirements.txt")} or {c("Cargo.toml")} for install scripts, and it removes secrets from the output before
+            the agent reads it.
+          </li>
+        </ul>
+
+        <h3>Side by side</h3>
+        <p>
+          Checked on 7 December 2026. E2B figures are from{" "}
+          <a href="https://e2b.dev/pricing" target="_blank" rel="noopener noreferrer">
+            e2b.dev/pricing
+          </a>{" "}
+          on that date; check there before relying on them.
+        </p>
+        <DocTable
+          head={["", "airgap", "E2B"]}
+          rows={[
+            ["What you get", "MCP server with 10 tools for a coding agent you already use", "Sandbox API and SDKs to build on"],
+            ["Setup", "airgap setup registers it in Claude Code, Cursor, VS Code and Factory Droid", "You integrate the SDK into your own code"],
+            ["Price of the software", "Free, open source", "Hobby: free, with a $100 one-time usage credit. Pro: $150/month"],
+            ["Compute price", "Billed by GMI Cloud (or E2B, if you pick that backend) to your own account", "$0.000028/s for 2 vCPU, billed per second"],
+            ["Isolation", "microVM per run on GMI AgentBox or E2B; the local docker backend is a trial mode, not a boundary", "Firecracker microVM per sandbox"],
+            ["Default size", "2 vCPU, 4 GiB (gmi.sandbox.medium); 1 to 4 vCPU available", "Hobby: up to 8 vCPU and 8 GiB"],
+            ["Session length", "One command by default; kept open up to 1 hour with keep_alive_secs", "Hobby: up to 1 hour. Pro: up to 24 hours"],
+            ["Concurrency", "4 sandbox jobs at once per airgap server", "Hobby: 10. Pro: 100, expandable to 1,100"],
+            ["Verify a GitHub PR in one call", "Yes: airgap_verify_pr scans the PR text, audits manifests, clones at the head SHA, runs tests and returns VERIFIED or FAILED", "Build it yourself on the SDK"],
+            ["Injection scan, manifest audit, secret scrubbing", "Built in (airgap_scan_injection, airgap_audit_supply, automatic redaction)", "Not part of the product"],
+            ["Outbound internet in the sandbox", "Yes; airgap is not an offline or air-gapped tool", "See E2B's documentation"],
+            ["Speed", "About 7 s for a fresh VM and about 1 s per call in a kept VM; the first run per image builds a template and can take minutes", "See E2B's documentation"],
+          ]}
+        />
+
+        <h3>When E2B is the better choice</h3>
+        <ul>
+          <li>You are building an AI product for your own users and need sandboxes from your backend code.</li>
+          <li>You need many concurrent sandboxes (airgap runs 4 jobs at once per server) or sessions longer than an hour.</li>
+          <li>You want E2B's own platform features or an enterprise contract with E2B.</li>
+        </ul>
+
+        <h3>When airgap is the better choice</h3>
+        <ul>
+          <li>
+            You use Claude Code, Cursor, VS Code or Factory Droid, and you want "use airgap and run the tests" to work without
+            writing integration code.
+          </li>
+          <li>
+            You review pull requests from people you don't know, or AI-generated ones, and want the PR checked out and tested
+            off your machine in one call.
+          </li>
+          <li>You want the injection scan, manifest audit and secret scrubbing in the same step as execution.</li>
+          <li>
+            You want to keep using E2B: set {c("AIRGAP_SANDBOX_BACKEND=e2b")} and {c("E2B_API_KEY")}.
+          </li>
+        </ul>
+
+        <h3>Other alternatives to E2B for a coding agent</h3>
+        <ul>
+          <li>
+            <strong>A local devcontainer or Docker</strong>: no cloud cost, but it shares your machine's kernel. See{" "}
+            <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata Containers vs. Firecracker</a>.
+          </li>
+          <li>
+            <strong>Your agent's own permission prompts and sandboxing</strong>: local and free, but the code still runs on
+            your machine.
+          </li>
+          <li>
+            <strong>airgap</strong>, on GMI Cloud or E2B, when the code should not run on your machine at all. Walkthrough:{" "}
+            <a href={at(guidePath("test-untrusted-repo-safely"))}>test a repo or PR you don't trust</a>.
+          </li>
+        </ul>
+
+        <h3>Try it</h3>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+        <p>Then ask your agent: "use airgap to verify acme/api#142".</p>
       </>
     ),
   },

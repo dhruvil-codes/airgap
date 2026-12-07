@@ -19,6 +19,8 @@ export const config = {
     "/guides/supply-chain-hardening",
     "/guides/secret-scrubbing",
     "/guides/team-playbook",
+    "/guides/test-untrusted-repo-safely",
+    "/guides/airgap-vs-e2b",
     "/about",
     "/contact",
     "/privacy",

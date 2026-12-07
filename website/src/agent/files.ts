@@ -373,7 +373,7 @@ export function sandboxServerCard() {
     $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
     name: SITE.registryName,
     title: "airgap",
-    description: "Zero-trust microVM execution boundary for AI coding agents with secret redaction.",
+    description: "Free MCP server: your coding agent's installs, builds and tests run in disposable cloud microVMs.",
     websiteUrl: O,
     repository: { url: SITE.repo, source: "github" },
     version: SITE.version,
