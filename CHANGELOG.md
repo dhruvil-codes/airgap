@@ -7,6 +7,7 @@ Changes are recorded here before each release.
 ### Added
 
 - `airgap_audit_supply` takes `osv: true` to query the OSV.dev batch API for exact pinned versions in `package.json`, `requirements.txt` and `Cargo.toml`. Results add `advisories` (ID, severity, summary), `osv_scanned` and `osv_queries`, and the card shows the OSV scope. The call sends only package names, ecosystems and versions; a failed query is an error and tells the caller to rerun with `osv: false`. The base URL is `AIRGAP_OSV_API_URL`, read only from the process environment.
+- Optional ed25519 receipt signing. When `AIRGAP_RECEIPT_KEY` holds a 32-byte key (hex or base64), every new receipt carries `signer` and `signature` over its SHA-256 digest; unsigned receipts keep the existing layout, so old receipts still verify. New `airgap verify-receipt --file PATH [--public-key KEY]` checks the digest and signature and can pin the expected signer.
 
 ### Changed
 

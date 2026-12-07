@@ -7,6 +7,7 @@ const HELP: &str = "Usage: airgap <command>
   doctor     Check version, backend, keys, honeytokens and clients
   exec       Run one command in a fresh sandbox
   honeypot   Show or rotate the honeytoken tripwire
+  verify-receipt  Check a receipt file's digest and ed25519 signature
   serve      Serve MCP over Streamable HTTP for remote hosting
   --mcp      Serve MCP over stdio (the default with no command)
 
@@ -18,6 +19,7 @@ fn main() -> anyhow::Result<()> {
         Some("init" | "setup") => return setup::run(&args[1..]),
         Some("hook") => return hook::run(&args[1..]),
         Some("honeypot") => return airgap::honeypot::run(&args[1..]),
+        Some("verify-receipt") => return airgap::receipt::run(&args[1..]),
         Some("exec") => std::process::exit(exec::run(&args[1..])?),
         Some("serve") => {
             if matches!(

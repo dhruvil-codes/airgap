@@ -1,6 +1,12 @@
-use anyhow::Result;
+//! SHA-256 integrity receipts with optional ed25519 signatures.
+
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+pub const VERIFY_HELP: &str = "Usage: airgap verify-receipt --file PATH [--public-key KEY]\n\nChecks a receipt JSON file: its SHA-256 digest and, when present, its ed25519 signature.\nKEY is the same 32-byte hex or base64 key as AIRGAP_RECEIPT_KEY; pass it to require a\nspecific signer. An unsigned receipt passes the digest check and prints Signature unsigned.";
 
 pub fn fingerprint(value: &impl Serialize) -> Result<String> {
     let digest = Sha256::digest(serde_json::to_vec(value)?);
@@ -12,7 +18,7 @@ pub fn fingerprint(value: &impl Serialize) -> Result<String> {
     Ok(out)
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Receipt {
     pub schema_version: u8,
     pub provider: String,
@@ -22,6 +28,12 @@ pub struct Receipt {
     pub duration_ms: u64,
     pub provider_token_usage: Option<serde_json::Value>,
     pub sha256: String,
+    /// Base64 ed25519 public key that produced `signature`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<String>,
+    /// Base64 ed25519 signature over the `sha256` digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 impl Receipt {
@@ -40,7 +52,7 @@ impl Receipt {
         duration_ms: u64,
         usage: Option<serde_json::Value>,
     ) -> Result<Self> {
-        anyhow::ensure!(
+        ensure!(
             input_sha256.len() == 64 && input_sha256.bytes().all(|b| b.is_ascii_hexdigit()),
             "invalid input fingerprint"
         );
@@ -53,16 +65,222 @@ impl Receipt {
             duration_ms,
             provider_token_usage: usage,
             sha256: String::new(),
+            signer: None,
+            signature: None,
         };
         receipt.sha256 = fingerprint(&receipt)?;
+        if let Some(key) = signing_key()? {
+            receipt.sign_with(&key)?;
+        }
         Ok(receipt)
     }
 
+    fn sign_with(&mut self, key: &SigningKey) -> Result<()> {
+        ensure!(!self.sha256.is_empty(), "receipt digest is missing");
+        let signature = key.sign(self.sha256.as_bytes());
+        self.signer = Some(STANDARD.encode(key.verifying_key().to_bytes()));
+        self.signature = Some(STANDARD.encode(signature.to_bytes()));
+        Ok(())
+    }
+
     pub fn verify(&self) -> Result<bool> {
+        Ok(fingerprint(&self.unsigned()?)? == self.sha256)
+    }
+
+    /// The receipt without its signature fields, in the layout the digest covers.
+    fn unsigned(&self) -> Result<Self> {
         let mut value = serde_json::to_value(self)?;
         value["sha256"] = "".into();
-        // Serialize through the struct to preserve the declared field order.
-        let unsigned: Self = serde_json::from_value(value)?;
-        Ok(fingerprint(&unsigned)? == self.sha256)
+        if let Some(object) = value.as_object_mut() {
+            object.remove("signer");
+            object.remove("signature");
+        }
+        Ok(serde_json::from_value(value)?)
+    }
+
+    /// Verifies the ed25519 signature over the digest. Returns the signer key, or `None`
+    /// for an unsigned receipt. `expected_public_key` pins a specific signer when set.
+    pub fn verify_signature(&self, expected_public_key: Option<&str>) -> Result<Option<String>> {
+        ensure!(self.verify()?, "receipt digest does not match its contents");
+        let (Some(signer), Some(signature)) = (&self.signer, &self.signature) else {
+            ensure!(
+                self.signer.is_none() && self.signature.is_none(),
+                "receipt has only one signature field"
+            );
+            ensure!(
+                expected_public_key.is_none(),
+                "receipt is unsigned; omit --public-key or sign it with AIRGAP_RECEIPT_KEY"
+            );
+            return Ok(None);
+        };
+        let public = decode_key(signer).context("invalid signer key in receipt")?;
+        if let Some(expected) = expected_public_key {
+            ensure!(
+                decode_key(expected).context("invalid --public-key")? == public,
+                "receipt was signed by a different key"
+            );
+        }
+        let verifying = VerifyingKey::from_bytes(&public)
+            .map_err(|_| anyhow!("invalid signer key in receipt"))?;
+        let bytes = STANDARD
+            .decode(signature)
+            .map_err(|_| anyhow!("invalid signature encoding"))?;
+        let signature =
+            Signature::from_slice(&bytes).map_err(|_| anyhow!("invalid signature length"))?;
+        verifying
+            .verify_strict(self.sha256.as_bytes(), &signature)
+            .map_err(|_| anyhow!("receipt signature does not match its digest"))?;
+        Ok(Some(STANDARD.encode(public)))
+    }
+}
+
+/// Reads `AIRGAP_RECEIPT_KEY` from the process environment only; workspace `.env` files are
+/// never loaded into it.
+fn signing_key() -> Result<Option<SigningKey>> {
+    let Ok(raw) = std::env::var("AIRGAP_RECEIPT_KEY") else {
+        return Ok(None);
+    };
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    let seed = decode_key(&raw)
+        .context("AIRGAP_RECEIPT_KEY must be a 32-byte ed25519 key in hex or base64")?;
+    Ok(Some(SigningKey::from_bytes(&seed)))
+}
+
+fn decode_key(raw: &str) -> Result<[u8; 32]> {
+    let raw = raw.trim();
+    let bytes = if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        (0..32)
+            .map(|index| u8::from_str_radix(&raw[index * 2..index * 2 + 2], 16))
+            .collect::<std::result::Result<Vec<u8>, _>>()
+            .map_err(|_| anyhow!("invalid hex key"))?
+    } else {
+        STANDARD
+            .decode(raw)
+            .map_err(|_| anyhow!("key must be 32 bytes in hex or base64"))?
+    };
+    bytes
+        .try_into()
+        .map_err(|_| anyhow!("key must be 32 bytes in hex or base64"))
+}
+
+/// CLI entry point for `airgap verify-receipt`.
+pub fn run(args: &[String]) -> Result<()> {
+    let mut file = None;
+    let mut public_key = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--file" => {
+                file = Some(args.get(index + 1).context("--file needs a path")?.clone());
+                index += 2;
+            }
+            "--public-key" => {
+                public_key = Some(
+                    args.get(index + 1)
+                        .context("--public-key needs a key")?
+                        .clone(),
+                );
+                index += 2;
+            }
+            "--help" | "-h" => {
+                println!("{VERIFY_HELP}");
+                return Ok(());
+            }
+            other => bail!("unknown argument '{other}'; run airgap verify-receipt --help"),
+        }
+    }
+    let file = file.context("--file is required")?;
+    let raw = std::fs::read_to_string(&file).with_context(|| format!("cannot read {file}"))?;
+    crate::check_text(&raw)?;
+    let receipt: Receipt = serde_json::from_str(&raw).context("invalid receipt JSON")?;
+    ensure!(
+        receipt.verify()?,
+        "receipt digest does not match its contents"
+    );
+    let signer = receipt.verify_signature(public_key.as_deref())?;
+    println!("File       {file}");
+    println!("Digest     verified");
+    match signer {
+        Some(signer) => println!("Signature  verified (ed25519 {signer})"),
+        None => println!("Signature  unsigned"),
+    }
+    println!("Provider   {}", receipt.provider);
+    println!("Created    {}", receipt.created_at);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key() -> SigningKey {
+        SigningKey::from_bytes(&[7u8; 32])
+    }
+
+    fn sample() -> Receipt {
+        let mut receipt = Receipt {
+            schema_version: 1,
+            provider: "gmi".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            input_sha256: "a".repeat(64),
+            output_sha256: "b".repeat(64),
+            duration_ms: 12,
+            provider_token_usage: None,
+            sha256: String::new(),
+            signer: None,
+            signature: None,
+        };
+        receipt.sha256 = fingerprint(&receipt).unwrap();
+        receipt
+    }
+
+    #[test]
+    fn unsigned_receipts_keep_the_old_layout() {
+        let receipt = sample();
+        let value = serde_json::to_value(&receipt).unwrap();
+        assert!(value.get("signer").is_none());
+        assert!(value.get("signature").is_none());
+        assert_eq!(value.as_object().unwrap().len(), 8);
+        assert!(receipt.verify().unwrap());
+        assert_eq!(receipt.verify_signature(None).unwrap(), None);
+        let parsed: Receipt = serde_json::from_str(&serde_json::to_string(&receipt).unwrap())
+            .expect("old receipts deserialize");
+        assert!(parsed.verify().unwrap());
+    }
+
+    #[test]
+    fn signed_receipts_verify_and_pin_the_key() {
+        let mut receipt = sample();
+        receipt.sign_with(&key()).unwrap();
+        assert!(receipt.verify().unwrap());
+        let signer = receipt.verify_signature(None).unwrap().unwrap();
+        assert_eq!(signer, STANDARD.encode(key().verifying_key().to_bytes()));
+        assert!(receipt.verify_signature(Some(&signer)).is_ok());
+        assert!(receipt
+            .verify_signature(Some(&STANDARD.encode([9u8; 32])))
+            .is_err());
+
+        let mut tampered = receipt.clone();
+        tampered.provider = "other".into();
+        assert!(!tampered.verify().unwrap());
+        assert!(tampered.verify_signature(None).is_err());
+    }
+
+    #[test]
+    fn parses_hex_and_base64_keys() {
+        let seed = [7u8; 32];
+        let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(decode_key(&hex).unwrap(), seed);
+        assert_eq!(decode_key(&STANDARD.encode(seed)).unwrap(), seed);
+        assert!(decode_key("short").is_err());
+        assert!(decode_key(&"z".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn an_unsigned_receipt_rejects_a_pinned_key() {
+        let receipt = sample();
+        assert!(receipt.verify_signature(Some("not-a-key")).is_err());
     }
 }

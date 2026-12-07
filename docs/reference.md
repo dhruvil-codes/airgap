@@ -64,7 +64,7 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 | --- | --- | --- |
 | `airgap_sandbox_run` | `command`; one optional source from `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `keep_alive_secs`, `sandbox_id` | Reuses a ready template, uploads an in-memory tar.gz, executes remotely and redacts output. Returns execution evidence and a bounded snapshot manifest. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). |
 | `airgap_sandbox_close` | `sandbox_id` | Deletes a sandbox kept open by `airgap_sandbox_run`. Returns `closed: true`. |
-| `airgap_verify_patch` | `diff`, `test_command`; exactly one of `files`, `dir`, `git_ref`; optional `image`, `timeout_secs` | Applies a diff to the selected base snapshot using `git apply --check` and `git apply`, then runs tests. Returns execution evidence, the bounded snapshot manifest and an unsigned SHA-256 receipt. |
+| `airgap_verify_patch` | `diff`, `test_command`; exactly one of `files`, `dir`, `git_ref`; optional `image`, `timeout_secs` | Applies a diff to the selected base snapshot using `git apply --check` and `git apply`, then runs tests. Returns execution evidence, the bounded snapshot manifest and a SHA-256 receipt, signed when `AIRGAP_RECEIPT_KEY` is set. |
 | `airgap_scan_injection` | `text_content`; optional `source_label` | MaaS classification into clean, suspicious, or malicious, plus local pattern heuristics reported in `heuristic_findings`. Invalid, truncated or refused output is an error, never a clean verdict, and any heuristic hit upgrades clean to suspicious. Without `GMI_MAAS_API_KEY` only the heuristics run: `model_scanned` is false and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | `raw_text` | Local regex and entropy scrubbing with a merged-match count. |
 | `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content`; optional `osv` | Local review of lifecycle hooks, explicit build scripts, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). With `osv: true`, queries OSV.dev for exact pinned versions and returns `advisories` (ID, severity, summary), `osv_scanned` and `osv_queries`. A failed OSV call is an error, not a partial result. |
@@ -129,6 +129,7 @@ The loader searches the current directory and four parents. In each directory it
 | `E2B_API_URL` | `https://api.e2b.app` |
 | `E2B_SANDBOX_URL` | `https://sandbox.e2b.app` (envd traffic, routed by sandbox ID) |
 | `AIRGAP_OSV_API_URL` | `https://api.osv.dev`. Base URL for the opt-in OSV.dev advisory query |
+| `AIRGAP_RECEIPT_KEY` | Optional 32-byte ed25519 key, hex or base64, read from the process environment only. Signs every new receipt |
 
 Model identifiers and regions must be available to your account. The requested default model is configurable; availability is not assumed or checked at startup. The MaaS base includes `/v1`, and the client appends `/chat/completions` once.
 
@@ -170,9 +171,19 @@ If a command in a kept VM fails to run (a provider error or a deadline), the VM 
 ### Single-use sandboxes
 Cleanup is awaited on success, failure, timeout and graceful shutdown. A cancelled MCP caller cannot drop its cloud cleanup task. Cleanup deletes only the sandbox task and retries transient failures and conflicts. Templates are named `airgap-{image}-{instance_type}` (non-alphanumeric image characters become `-`) and are never deleted, so a later run finds a ready template through `GET /deployments` and skips the build. A terminal execution without an exit code reports 124 for `timed_out`, 130 for `cancelled`, and -1 otherwise, and is never marked passed. If a run succeeded but cleanup did not, the result is still returned with a `cleanup_warning`; if the run failed too, the error notes the cleanup failure. Graceful shutdown cancels active jobs and waits up to 35 seconds for cleanup. Forced termination, a lost create response or a provider outage can leave a resource behind. Sandbox expiry bounds sandbox lifetime. Templates persist by design; delete `airgap-*` templates in the console to reclaim them.
 
-Receipts hash the serialized input and output with SHA-256, plus metadata and optional provider-reported token usage. To verify the outer hash, deserialize as `Receipt`, set `sha256` to an empty string, and hash the struct's JSON serialization in declared field order. `Receipt::verify` implements this. These are unsigned integrity records, not provider-signed attestations or proof of execution. Sandbox execution has no model token usage, so its receipt usage is null. Patch input hashing includes the full request and base snapshot.
+Receipts hash the serialized input and output with SHA-256, plus metadata and optional provider-reported token usage. To verify the outer hash, deserialize as `Receipt`, set `sha256` to an empty string, drop `signer` and `signature`, and hash the struct's JSON serialization in declared field order. `Receipt::verify` implements this.
+
+When `AIRGAP_RECEIPT_KEY` holds a 32-byte ed25519 key (64 hex characters or base64), every new receipt is signed over its `sha256` digest. The receipt carries `signer` (the base64 public key) and `signature`; both fields are omitted on unsigned receipts, so the digest layout and old receipts are unchanged. A signature proves possession of the key, not that remote execution occurred, and anyone can sign with their own key, so `airgap verify-receipt --public-key` pins the expected signer. Sandbox execution has no model token usage, so its receipt usage is null. Patch input hashing includes the full request and base snapshot.
 
 Secret scrubbing detects credential assignments, AWS access IDs, common GitHub/OpenAI/Slack tokens, JWTs, private keys and high-entropy strings. It can miss secrets and can redact harmless strings. It does not promise vectorization. Explicit files for sandbox execution and verification are uploaded unchanged. Audit source is heuristically scrubbed before upload and inference. Prompt classification is fallible and must never authorize sensitive actions by itself. Manifest checks do not download dependencies, inspect package code, or resolve transitive dependencies; `airgap_audit_supply` queries OSV.dev only when `osv: true`.
+
+## Terminal: `airgap verify-receipt`
+
+```sh
+airgap verify-receipt --file receipt.json --public-key <hex-or-base64-key>
+```
+
+Checks a receipt file's digest and, when present, its ed25519 signature. `--public-key` requires a receipt signed by that key; omit it to verify against the key embedded in the receipt. An unsigned receipt passes the digest check and prints `Signature unsigned`. The command exits non-zero when the digest or signature does not verify.
 
 ## Verification
 

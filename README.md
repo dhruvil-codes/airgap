@@ -310,7 +310,7 @@ Inputs, limits, configuration variables and cleanup behavior are in the [tool re
 - Files you send to a sandbox or model leave your machine. Sandbox snapshots are uploaded unchanged; injection-scan text and audit sources are redacted first.
 - Provider base URLs and the sandbox backend are read only from the process environment, so a cloned repository's `.env` cannot redirect your keys or switch you to local Docker.
 - The `docker` backend runs commands in local containers with no host mounts and capped resources, but they share your kernel. It is not available under `airgap serve`.
-- Scanners and model verdicts can be wrong. Receipts are unsigned SHA-256 integrity records, not attestations.
+- Scanners and model verdicts can be wrong. Receipts are SHA-256 integrity records; set `AIRGAP_RECEIPT_KEY` to sign them with ed25519 and pin the signer with `airgap verify-receipt --public-key`. A signature proves possession of the key, not that remote execution occurred.
 
 Read the [threat model](docs/security-model.md) and the [security policy](SECURITY.md) before relying on it.
 
