@@ -63,7 +63,7 @@ pub async fn run(args: &[String]) -> Result<i32> {
             config.timeout_seconds,
             request,
         ) => result,
-        _ = tokio::signal::ctrl_c() => {
+        _ = interrupted() => {
             Err(anyhow::anyhow!("interrupted; the sandbox was deleted"))
         }
     };
@@ -226,6 +226,23 @@ pub async fn upsert_comment(
             github_write(client, Method::POST, &url, token, &body).await
         }
     }
+}
+
+/// Resolves on Ctrl-C, or on SIGTERM, which is what a cancelled Actions job sends.
+async fn interrupted() {
+    #[cfg(unix)]
+    {
+        if let Ok(mut terminate) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = terminate.recv() => {},
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// True when the comment belongs to the token's own actor, so a marker another
