@@ -291,8 +291,8 @@ Sandbox and verification cards have the same frame. Their duration includes remo
 
 | Tool | Runs in | What it does |
 | --- | --- | --- |
-| `airgap_verify_pr` | AgentBox + MaaS | Verifies a GitHub pull request in one call: scans the PR text for prompt injection and audits changed manifests in parallel, then checks out the exact audited head SHA inside a microVM, builds if needed and runs the tests (only the changed tests when it can pick them safely). Blocks before provisioning if the audit finds high-risk install scripts. |
-| `airgap_sandbox_run` | AgentBox | Runs a command against explicit files or, for local stdio callers, a selected directory or committed Git ref. Returns exit code, redacted output and a bounded snapshot manifest. With `keep_alive_secs` the VM stays open and later calls pass its `sandbox_id` to reuse installed packages and files. |
+| `airgap_verify_pr` | AgentBox + MaaS | Verifies a GitHub pull request in one call: scans the PR text for prompt injection and audits changed manifests in parallel, then checks out the exact audited head SHA inside a microVM, builds if needed and runs the tests (only the changed tests when it can pick them safely). Blocks before provisioning if the audit finds high-risk install scripts. Takes the same optional `network` policy as `airgap_sandbox_run`. |
+| `airgap_sandbox_run` | AgentBox | Runs a command against explicit files or, for local stdio callers, a selected directory or committed Git ref. Returns exit code, redacted output and a bounded snapshot manifest. With `keep_alive_secs` the VM stays open and later calls pass its `sandbox_id` to reuse installed packages and files. Optional `network` sets the egress policy where the backend can enforce it. |
 | `airgap_sandbox_close` | AgentBox | Deletes a VM kept open by `airgap_sandbox_run`. Kept VMs are also deleted when idle, after one hour, or when the server exits. |
 | `airgap_verify_patch` | AgentBox | Applies a unified diff to a clean base snapshot from explicit files or a local directory or Git ref, then runs the test command. Verified only with exit 0, untruncated logs and a recognized Rust or pytest summary. On the tested account GMI currently rejects this execution with HTTP 403; the error says so and the diff is reported as untested. |
 | `airgap_scan_injection` | MaaS + Local | Classifies issue, PR, log or feedback text as clean, suspicious or malicious. Local pattern heuristics always run; text is redacted before it goes to the model. A heuristic hit or malformed model output never yields a clean verdict. Without `GMI_MAAS_API_KEY` only the heuristics run and the verdict is `suspicious` or `unknown`. |
@@ -306,7 +306,7 @@ Inputs, limits, configuration variables and cleanup behavior are in the [tool re
 
 ## Security boundary
 
-- GMI sandboxes have outbound internet. "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.
+- GMI sandboxes have outbound internet by default. `airgap_sandbox_run` and `airgap_verify_pr` accept a `network` policy (`open`, `none` or an allowlist) on backends that can enforce it. "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.
 - Files you send to a sandbox or model leave your machine. Sandbox snapshots are uploaded unchanged; injection-scan text and audit sources are redacted first.
 - Provider base URLs and the sandbox backend are read only from the process environment, so a cloned repository's `.env` cannot redirect your keys or switch you to local Docker.
 - The `docker` backend runs commands in local containers with no host mounts and capped resources, but they share your kernel. It is not available under `airgap serve`.

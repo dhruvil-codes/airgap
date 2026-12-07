@@ -5,6 +5,7 @@ pub mod exec;
 pub mod gmi;
 pub mod honeypot;
 pub mod hook;
+pub mod network;
 pub mod receipt;
 pub mod serve;
 pub mod setup;

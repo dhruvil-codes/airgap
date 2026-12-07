@@ -24,6 +24,7 @@ use crate::{
     config::{validate_timeout, Backend, Config},
     gmi::response_json,
     honeypot::{is_tripwire, Honeytokens},
+    network::{NetworkMode, NetworkPolicy},
     tools::secrets::redact,
 };
 
@@ -253,6 +254,7 @@ pub struct AgentBox {
     honeytokens: Arc<Honeytokens>,
     templates: Arc<TemplateCache>,
     background_cleanup: bool,
+    network: NetworkPolicy,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -286,6 +288,7 @@ impl AgentBox {
             honeytokens: Arc::new(Honeytokens::load()),
             templates: Arc::default(),
             background_cleanup: false,
+            network: NetworkPolicy::default(),
         }
     }
 
@@ -304,6 +307,12 @@ impl AgentBox {
 
     pub fn honeytokens(&self) -> &Honeytokens {
         &self.honeytokens
+    }
+
+    /// Sets the egress policy for sandboxes this handle starts.
+    pub fn with_network(mut self, network: NetworkPolicy) -> Self {
+        self.network = network;
+        self
     }
 
     fn check_upload(&self, command: &str, files: &Files) -> Result<()> {
@@ -351,6 +360,7 @@ impl AgentBox {
             honeytokens: self.honeytokens.clone(),
             templates: self.templates.clone(),
             background_cleanup: self.background_cleanup,
+            network: self.network.clone(),
         }
     }
 
@@ -549,6 +559,10 @@ impl AgentBox {
         validate_command(&command)?;
         validate_files(&files)?;
         self.check_upload(&command, &files)?;
+        ensure!(
+            self.network.is_open(),
+            "a kept sandbox keeps the network policy it was created with; start a new sandbox to change it"
+        );
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         let (task_id, config, busy, created) = {
             let mut state = self.kept.lock();
@@ -891,6 +905,17 @@ impl AgentBox {
 
     /// Starts a sandbox that lives for at most `task_seconds`.
     async fn launch(&self, image: &str, task_seconds: u64) -> Result<SandboxHandle> {
+        self.network.validate()?;
+        match (self.config.backend, &self.network) {
+            (Backend::AgentBox, NetworkPolicy::Mode(NetworkMode::Open)) => {}
+            (Backend::AgentBox, _) => bail!(
+                "GMI AgentBox does not expose egress control; set AIRGAP_SANDBOX_BACKEND=e2b or docker, or omit network"
+            ),
+            (Backend::Docker, NetworkPolicy::Allow(_)) => bail!(
+                "the Docker backend cannot enforce an egress allowlist; use network \"none\" or the E2B backend"
+            ),
+            _ => {}
+        }
         match self.config.backend {
             Backend::AgentBox => {
                 let agent_slug = self.template(image).await?;
@@ -907,8 +932,10 @@ impl AgentBox {
                 };
                 Ok(SandboxHandle { id, token: None })
             }
-            Backend::E2b => backend::e2b::create(&self.client, &self.config, task_seconds).await,
-            Backend::Docker => backend::docker::launch(image, task_seconds).await,
+            Backend::E2b => {
+                backend::e2b::create(&self.client, &self.config, task_seconds, &self.network).await
+            }
+            Backend::Docker => backend::docker::launch(image, task_seconds, &self.network).await,
         }
     }
 

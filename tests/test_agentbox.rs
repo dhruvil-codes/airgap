@@ -15,6 +15,7 @@ use airgap::{
         http_client,
         maas::Maas,
     },
+    network::{NetworkMode, NetworkPolicy},
     tools::{
         audit::{self, AuditRequest},
         injection::{scan, InjectionRequest, ThreatLevel},
@@ -644,6 +645,21 @@ async fn retry_eventual_task_deletion_conflict() {
     assert!(output.cleanup_warning.is_none());
     agent.shutdown().await;
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn agentbox_rejects_network_policies_it_cannot_enforce() {
+    let server = MockServer::start().await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server))
+        .with_network(NetworkPolicy::Mode(NetworkMode::None));
+    let error = agent
+        .run("true".into(), Files::new(), None, 10)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("does not expose egress control"), "{error}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+    agent.shutdown().await;
 }
 
 #[tokio::test]
@@ -1291,6 +1307,7 @@ async fn pr_verify_blocks_on_malicious_injection_before_launching_sandbox() {
             timeout_secs: Some(30),
             fail_on_supply_risk: true,
             allow_install_scripts: false,
+            network: None,
         },
     )
     .await
@@ -1384,6 +1401,7 @@ async fn pr_verify_blocks_on_high_risk_postinstall_manifest() {
             timeout_secs: Some(30),
             fail_on_supply_risk: true,
             allow_install_scripts: false,
+            network: None,
         },
     )
     .await
@@ -1518,6 +1536,7 @@ async fn pr_verify_runs_single_script_and_parses_vitest_summary() {
             timeout_secs: Some(60),
             fail_on_supply_risk: true,
             allow_install_scripts: false,
+            network: None,
         },
     )
     .await
@@ -1644,6 +1663,7 @@ async fn pr_verify_surfaces_github_rate_limit_and_fails_closed_on_manifest_error
             timeout_secs: Some(30),
             fail_on_supply_risk: true,
             allow_install_scripts: false,
+            network: None,
         },
     )
     .await
@@ -1726,6 +1746,7 @@ async fn pr_verify_surfaces_github_rate_limit_and_fails_closed_on_manifest_error
             timeout_secs: Some(30),
             fail_on_supply_risk: true,
             allow_install_scripts: false,
+            network: None,
         },
     )
     .await
@@ -1769,6 +1790,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
             timeout_secs: Some(30),
             fail_on_supply_risk: true,
             allow_install_scripts: false,
+            network: None,
         },
     )
     .await
@@ -1830,6 +1852,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
             timeout_secs: Some(30),
             fail_on_supply_risk: true,
             allow_install_scripts: false,
+            network: None,
         },
     )
     .await
@@ -1881,6 +1904,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
             timeout_secs: Some(30),
             fail_on_supply_risk: true,
             allow_install_scripts: false,
+            network: None,
         },
     )
     .await

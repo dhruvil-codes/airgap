@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     gmi::agentbox::{AgentBox, ExecutionResult, Files, KeptSandbox},
+    network::NetworkPolicy,
     receipt::Receipt,
     tools::snapshot::{self, Snapshot},
 };
@@ -47,8 +48,13 @@ pub struct SandboxRequest {
     #[schemars(range(min = 60, max = 1800))]
     pub keep_alive_secs: Option<u64>,
     /// `sandbox_id` returned by an earlier call that set keep_alive_secs: run in that same microVM
-    /// instead of a fresh one. Snapshot files are extracted over /workspace first; `image` cannot change.
+    /// instead of a fresh one. Snapshot files are extracted over /workspace first; `image` and
+    /// `network` cannot change.
     pub sandbox_id: Option<String>,
+    /// Egress policy for a new sandbox: "open" (default), "none", or {"allow": ["registry.npmjs.org"]}.
+    /// GMI AgentBox supports only "open"; Docker supports "open" and "none"; E2B supports all three.
+    /// A backend that cannot enforce the policy fails the call instead of running with open network.
+    pub network: Option<NetworkPolicy>,
     /// Cap on returned characters per output stream (1000..=1000000, default 20000). Longer output
     /// keeps its head, its tail and error and test-summary lines from the middle.
     #[schemars(range(min = 1000, max = 1000000))]
@@ -154,6 +160,10 @@ pub async fn run(
     request: SandboxRequest,
     default_timeout: u64,
 ) -> Result<RunResult> {
+    let scoped = (*agentbox)
+        .clone()
+        .with_network(request.network.clone().unwrap_or_default());
+    let agentbox = &scoped;
     let snapshot = if request.files.is_none() && request.dir.is_none() && request.git_ref.is_none()
     {
         Snapshot::new(Default::default())?
