@@ -166,11 +166,20 @@ fn header_paths(header: &str) -> Result<(String, String)> {
         !rest.starts_with('"'),
         "empty-file diffs with quoted paths are not supported by the sandbox_run fallback"
     );
-    let (old, new) = rest
-        .split_once(" b/")
-        .context("malformed diff --git header; expected 'a/<path> b/<path>'")?;
-    let old = old.strip_prefix("a/").unwrap_or(old);
-    Ok((validate_path(old)?, validate_path(new)?))
+    // The two halves name the same path, so use that to find the real split even when
+    // the path itself contains " b/".
+    let mut candidates = rest.match_indices(" b/").filter_map(|(index, _)| {
+        let old = &rest[..index];
+        let new = &rest[index + 3..];
+        (old.strip_prefix("a/") == Some(new)).then_some((old, new))
+    });
+    let (Some((old, new)), None) = (candidates.next(), candidates.next()) else {
+        bail!("cannot parse the paths in a diff --git header without --- and +++ lines");
+    };
+    Ok((
+        validate_path(old.strip_prefix("a/").unwrap_or(old))?,
+        validate_path(new)?,
+    ))
 }
 
 fn parse_hunk(lines: &[&str], header: usize) -> Result<(Hunk, usize)> {
@@ -558,6 +567,16 @@ mod tests {
         .unwrap();
         assert_eq!(patched["empty"], "");
         assert!(!patched.contains_key("gone"));
+    }
+
+    #[test]
+    fn reads_empty_file_paths_containing_a_space_b_segment() {
+        let patched = apply(
+            &files(&[]),
+            "diff --git a/x b/y b/x b/y\nnew file mode 100644\n",
+        )
+        .unwrap();
+        assert_eq!(patched["x b/y"], "");
     }
 
     #[test]
