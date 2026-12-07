@@ -78,7 +78,7 @@
               "Supply-chain manifest auditing for npm, Python, and Cargo",
               "Local secret and API key redaction in terminal logs",
               "Unified git diff and PR patch verification",
-              "Native MCP stdio support for Claude Code, Cursor, and Factory Droid",
+              "Native MCP stdio support for Claude Code, Cursor, VS Code and Factory Droid",
               "Cross-platform npx launcher with automatic binary checksum verification"
             ],
             "downloadUrl": "https://github.com/dhruvil-codes/airgap/releases",
@@ -105,7 +105,23 @@
                 "name": "What leaves my machine?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Only what you or your agent pass explicitly: the files in a tool call, the command, and the text sent for injection scans or audits. airgap never uploads files implicitly and never reads your working tree for patch verification."
+                  "text": "Only what you or your agent pass explicitly: the files in a tool call, the command, and the text sent for injection scans or audits. Explicit file maps are the default; local stdio callers can choose to upload a directory or a committed git ref, after ignore rules and sensitive-file exclusions. Nothing is uploaded implicitly."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is airgap an offline or self-hosted air-gap tool?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. airgap sends the files and command your agent passes to a fresh cloud microVM on GMI Cloud AgentBox v2 (or E2B), runs it there and deletes the VM. The VM has outbound internet. The name refers to the gap between untrusted code and your own machine."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is airgap related to Airgap Networks or Zscaler?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. airgap (useairgap.dev) is an independent open-source MCP server for AI coding agents, maintained by Dhruvil Mistry. Airgap Networks (airgap.io) is a separate network-segmentation company acquired by Zscaler."
                 }
               },
               {

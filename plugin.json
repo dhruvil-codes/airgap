@@ -2,7 +2,7 @@
   "spec": "1.0.0",
   "name": "airgap",
   "version": "0.3.2",
-  "description": "Zero-trust microVM execution boundary for AI coding agents. Verify PRs, test patches, scan for prompt injection, audit dependency manifests, and scrub secrets from logs.",
+  "description": "Free, open-source MCP server that runs Claude Code, Cursor, VS Code and Factory Droid's installs, builds, tests and pull-request checks in disposable cloud microVMs, with prompt-injection scans and secret scrubbing.",
   "author": {
     "name": "Dhruvil Mistry",
     "url": "https://github.com/dhruvil-codes"

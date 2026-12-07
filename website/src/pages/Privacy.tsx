@@ -16,8 +16,18 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          This site sets no cookies, has no accounts, and runs no analytics, tracking pixels or third-party scripts. Fonts
-          are served from this domain. The copy buttons write to your clipboard only when you click them.
+          This site sets no cookies, has no accounts, and runs no tracking pixels or advertising scripts. Fonts are served
+          from this domain. The copy buttons write to your clipboard only when you click them.
+        </p>
+        <p>
+          It uses{" "}
+          <a href="https://vercel.com/docs/analytics/privacy-policy" target="_blank" rel="noopener noreferrer">
+            Vercel Web Analytics
+          </a>{" "}
+          to count page views. It sets no cookies. For each page view it records the URL, the referrer, the country and
+          region, and the browser, operating system and device type, and Vercel uses these only for aggregated statistics.
+          Visitors are told apart by a hash of the request, which Vercel discards after 24 hours. Nothing is tied to an
+          account.
         </p>
         <p>
           The site is hosted on Vercel, which processes standard request data (such as IP address, user agent and the URL

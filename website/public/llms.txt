@@ -1,6 +1,6 @@
 # airgap
 
-> airgap is an open-source Rust MCP server (v0.3.2, MIT OR Apache-2.0) that runs an AI coding agent's installs, builds and tests in single-use Linux microVMs on GMI Cloud AgentBox v2, instead of on the user's computer. Before any compute it scans untrusted text for prompt injection and audits dependency manifests; afterwards it scrubs secrets from the output the agent reads. It works with Claude Code, Cursor, VS Code, Factory Droid and any stdio MCP client. It is not physically air-gapped (sandboxes have outbound internet, and files you send leave your machine), and it is an independent project, not an official GMI Cloud product.
+> airgap is an open-source Rust MCP server (v0.3.2, MIT OR Apache-2.0) that runs an AI coding agent's installs, builds and tests in single-use Linux microVMs on GMI Cloud AgentBox v2, instead of on the user's computer. Before any compute it scans untrusted text for prompt injection and audits dependency manifests; afterwards it scrubs secrets from the output the agent reads. It works with Claude Code, Cursor, VS Code, Factory Droid and any stdio MCP client. It is not physically air-gapped (sandboxes have outbound internet, and files you send leave your machine), and it is an independent project, not an official GMI Cloud product. It is not related to Airgap Networks (airgap.io, a Zscaler network-segmentation product), and it is not an offline or on-premises tool: it is for sending code off your machine to a cloud VM.
 
 Website: https://www.useairgap.dev · Source: https://github.com/dhruvil-codes/airgap · MCP Registry name: `dev.useairgap/airgap` (also listed as `io.github.dhruvil-codes/airgap`) · npm: `airgap-mcp` · Directory: https://mcpservers.org/servers/dhruvil-codes/airgap · Maintainer: Dhruvil Mistry (https://github.com/dhruvil-codes) · Price: free; GMI Cloud bills sandbox time and inference to the user's own account.
 
@@ -10,6 +10,8 @@ Website: https://www.useairgap.dev · Source: https://github.com/dhruvil-codes/a
 - One-call PR verification: `airgap_verify_pr` scans the PR text for injection, audits changed manifests, clones the PR at its head SHA in a microVM, runs the tests and returns VERIFIED or FAILED. See [Verify a GitHub PR](https://www.useairgap.dev/guides/verify-pr.md).
 - Safe defaults: install scripts are off (`allow_install_scripts` defaults to false), risky manifests block the run (`fail_on_supply_risk` defaults to true), keys are never written to workspace files, and the binary has no telemetry.
 - Honest limits: sandboxes have outbound internet, files you send leave your machine, a sandbox is one-shot by default and can be kept open for at most 1 hour, and receipts are unsigned SHA-256 records, not proof of execution.
+- How it compares: [airgap vs E2B](https://www.useairgap.dev/guides/airgap-vs-e2b.md) (E2B is a sandbox SDK for building products; airgap is an MCP server for the coding agent you already use, and can run on E2B) and [Docker vs. gVisor vs. Kata Containers vs. Firecracker](https://www.useairgap.dev/guides/docker-vs-microvm.md).
+- Testing untrusted code safely: [How do I let Claude Code test a repo or PR I don't trust without risking my laptop?](https://www.useairgap.dev/guides/test-untrusted-repo-safely.md)
 - Installing it with a coding agent: [Install airgap with your agent](https://www.useairgap.dev/guides/agent-install.md) is a copy-paste prompt that keeps keys out of the chat.
 
 ## When to use airgap
@@ -162,19 +164,21 @@ All read-only, unauthenticated and CORS-enabled. They answer questions about air
 
 - [Homepage as Markdown](https://www.useairgap.dev/index.md): the problem, how one call works, gates, tools and comparison with local Docker.
 - [Docs](https://www.useairgap.dev/docs.md): install, register, credentials, doctor, all 10 tools and configuration.
-- [Guides](https://www.useairgap.dev/guides.md): index of all 13 walkthroughs and security deep dives below.
+- [Guides](https://www.useairgap.dev/guides.md): index of all 15 walkthroughs, comparisons and security deep dives below.
   - [Install airgap with your agent](https://www.useairgap.dev/guides/agent-install.md): copy-paste prompt that installs, registers and checks airgap, keeping GMI keys out of the chat and out of git.
-  - [Verify a pull request](https://www.useairgap.dev/guides/verify-pr.md): end-to-end `airgap_verify_pr` pipeline (injection scan, manifest audit, SHA-pinned clone, build, test, redaction, unsigned SHA-256 receipt), parameters, JSON call example and failure modes.
+  - [Test a pull request you don't trust, off your machine](https://www.useairgap.dev/guides/verify-pr.md): end-to-end `airgap_verify_pr` pipeline (injection scan, manifest audit, SHA-pinned clone, build, test, redaction, unsigned SHA-256 receipt), parameters, JSON call example and failure modes.
   - [Test a local patch](https://www.useairgap.dev/guides/verify-patch.md): apply an uncommitted unified diff to clean base files with `airgap_verify_patch`, strict Rust/pytest verification gates, limits and receipt format.
   - [Run tests or a one-off command](https://www.useairgap.dev/guides/run.md): run commands in a fresh Linux microVM with `airgap_sandbox_run`, automatic image detection, instance sizing, timeouts, concurrency and cleanup guarantees.
   - [Act on untrusted issue text](https://www.useairgap.dev/guides/issue-text.md): scan GitHub issues, comments and scraped pages with `airgap_scan_injection` before acting; clean/suspicious/malicious verdicts and fail-closed error handling.
   - [Audit a dependency manifest](https://www.useairgap.dev/guides/manifest.md): local, offline static inspection of `package.json`, `Cargo.toml` and `requirements.txt` with `airgap_audit_supply`, severity rules and scope limits.
   - [Scrub logs before sharing](https://www.useairgap.dev/guides/scrub.md): local regex and Shannon-entropy redaction with `airgap_redact_secrets`, covered token families and manual-review caveats.
   - [Run a security review](https://www.useairgap.dev/guides/audit.md): six-phase static defensive review with `airgap_audit_repo`, exact file-and-line quote verification and output schema.
-  - [Docker vs. remote microVMs](https://www.useairgap.dev/guides/docker-vs-microvm.md): kernel isolation, mount blast radius, cross-OS parity and teardown comparison between host shell, local Docker and remote microVMs.
+  - [Docker vs. gVisor vs. Kata Containers vs. Firecracker for AI agent code](https://www.useairgap.dev/guides/docker-vs-microvm.md): kernel boundary, where each runs, OCI compatibility, laptop setup and trade-offs, which to pick for untrusted agent code, and what crosses the boundary with a remote microVM.
   - [Stopping prompt injection RCE](https://www.useairgap.dev/guides/prompt-injection-rce.md): how prompt injection turns into host RCE via the lethal trifecta, and how airgap breaks the chain across four layers.
-  - [Blocking malicious install scripts](https://www.useairgap.dev/guides/supply-chain-hardening.md): defending against `postinstall`, `setup.py` and `build.rs` hooks with local audits, `allow_install_scripts=false` and `fail_on_supply_risk=true`.
+  - [Check a package.json for malicious install scripts before npm install](https://www.useairgap.dev/guides/supply-chain-hardening.md): defending against `postinstall`, `setup.py` and `build.rs` hooks with local audits, `allow_install_scripts=false` and `fail_on_supply_risk=true`.
   - [Zero credential leakage](https://www.useairgap.dev/guides/secret-scrubbing.md): preventing secrets from entering the agent's context window using deterministic regex rules, entropy thresholds and local-only execution.
+  - [How do I let Claude Code test a repo or PR I don't trust without risking my laptop?](https://www.useairgap.dev/guides/test-untrusted-repo-safely.md): four options (ignore-scripts, a local container, CI on the fork, a remote microVM with airgap) with what each protects and doesn't, then the airgap steps and limits.
+  - [airgap vs E2B: which one should a coding agent use?](https://www.useairgap.dev/guides/airgap-vs-e2b.md): side-by-side table with E2B's published prices and limits (checked 2026-12-07), when E2B is the better choice, and how airgap runs on E2B as a backend.
   - [The zero-trust MCP playbook](https://www.useairgap.dev/guides/team-playbook.md): team rollout across Claude Code, Cursor, VS Code and Factory Droid, routing rules vs. client permission gates, and self-hosted `airgap serve` with bearer auth and BYOK headers.
 - [Setup guide](https://www.useairgap.dev/docs/setup.md): `airgap setup` flags, files written per client, credentials, routing rules, doctor and installer options.
 - [Tool and configuration reference](https://www.useairgap.dev/docs/reference.md): every tool's inputs and behaviour, images, environment variables, cleanup and receipts.
@@ -188,7 +192,7 @@ All read-only, unauthenticated and CORS-enabled. They answer questions about air
 
 - [About](https://www.useairgap.dev/about.md): who builds airgap and the project facts.
 - [Contact](https://www.useairgap.dev/contact.md): GitHub issues for bugs, private email for security reports.
-- [Privacy](https://www.useairgap.dev/privacy.md): no cookies, no analytics, no telemetry.
+- [Privacy](https://www.useairgap.dev/privacy.md): no cookies, cookieless Vercel Web Analytics page counts on this site, no telemetry in the software.
 - [Terms](https://www.useairgap.dev/terms.md) and [Conditions of use](https://www.useairgap.dev/conditions.md).
 - [Security policy](https://www.useairgap.dev/SECURITY.md) and [Changelog](https://www.useairgap.dev/CHANGELOG.md).
 - [Release process](https://www.useairgap.dev/docs/releasing.md).
