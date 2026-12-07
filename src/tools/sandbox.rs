@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     gmi::agentbox::{AgentBox, ExecutionResult, Files, KeptSandbox},
     receipt::Receipt,
-    tools::snapshot::{self, Snapshot},
+    tools::{
+        diff,
+        snapshot::{self, Snapshot},
+    },
 };
 
 #[derive(Serialize)]
@@ -260,6 +263,10 @@ pub struct VerifyResult {
     pub command_passed: bool,
     pub tests_passed: Option<u64>,
     pub tests_failed: Option<u64>,
+    /// `"sandbox_run"` when the provider rejected the `git apply` execution and the patched
+    /// snapshot was tested through the plain sandbox path instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
     pub evidence_receipt: Receipt,
     pub execution: ExecutionResult,
     #[serde(flatten)]
@@ -314,29 +321,50 @@ pub async fn verify(
     let input_hash = crate::receipt::fingerprint(&(&request, &snapshot.files))?;
     let manifest = snapshot.manifest();
     let file_count = snapshot.file_count;
-    let mut files = snapshot.files;
-
-    files.insert(".airgap/patch.diff".into(), request.diff);
-    let command = format!("git init -q && git apply --check .airgap/patch.diff && git apply .airgap/patch.diff && exec sh -c {}", crate::gmi::agentbox::shell_quote(&request.test_command));
-    let execution = agentbox
-        .run(
-            command,
-            files,
-            request.image,
-            request.timeout_secs.unwrap_or(default_timeout),
-        )
+    let timeout = request.timeout_secs.unwrap_or(default_timeout);
+    let base_files = snapshot.files;
+    let mut files = base_files.clone();
+    files.insert(".airgap/patch.diff".into(), request.diff.clone());
+    let command = format!(
+        "git init -q && git apply --check .airgap/patch.diff && git apply .airgap/patch.diff && exec sh -c {}",
+        crate::gmi::agentbox::shell_quote(&request.test_command)
+    );
+    let (execution, fallback) = match agentbox
+        .run(command, files, request.image.clone(), timeout)
         .await
-        .map_err(|error| {
+    {
+        Ok(execution) => (execution, None),
+        Err(error) if is_patch_execution_denied(&error) => {
+            let patched = diff::apply(&base_files, &request.diff).map_err(|local_error| {
+                anyhow!(
+                    "{error}; GMI AgentBox rejects patch-verification executions on some accounts \
+                     (see docs/validation.md), and the diff could not be applied locally for the \
+                     sandbox_run fallback: {local_error}; the diff was not tested"
+                )
+            })?;
+            let execution = agentbox
+                .run(
+                    request.test_command.clone(),
+                    patched,
+                    request.image,
+                    timeout,
+                )
+                .await
+                .map_err(|fallback_error| {
+                    anyhow!(
+                        "GMI AgentBox rejected the patch-verification execution ({error}); the \
+                         sandbox_run fallback also failed: {fallback_error}"
+                    )
+                })?;
+            (execution, Some("sandbox_run".to_owned()))
+        }
+        Err(error) => {
             if crate::honeypot::is_tripwire(&error) {
-                return error;
+                return Err(error);
             }
-            let message = if error.to_string().ends_with("/executions returned HTTP 403") {
-                format!("{error}. GMI AgentBox rejects patch-verification executions on some accounts. This is a known provider limitation (see docs/validation.md), not a result for the patch; the diff was not tested.")
-            } else {
-                error.to_string()
-            };
-            anyhow!("{message}; snapshot selected {file_count} files")
-        })?;
+            return Err(anyhow!("{error}; snapshot selected {file_count} files"));
+        }
+    };
     let (passed, failed) = test_counts(&format!("{}\n{}", execution.stdout, execution.stderr));
     let verified = execution.passed
         && !execution.stdout_truncated
@@ -351,11 +379,18 @@ pub async fn verify(
         command_passed: execution.passed,
         tests_passed: passed,
         tests_failed: failed,
+        fallback,
         evidence_receipt: receipt,
         execution,
         manifest,
         output_compacted,
     })
+}
+
+/// A 403 from the provider on the apply-and-test execution, which some accounts reject.
+fn is_patch_execution_denied(error: &anyhow::Error) -> bool {
+    !crate::honeypot::is_tripwire(error)
+        && error.to_string().ends_with("/executions returned HTTP 403")
 }
 
 /// Exit 0 alone is not a pass: OOM kills and failed test summaries can still exit 0.

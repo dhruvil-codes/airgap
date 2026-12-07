@@ -4,6 +4,10 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+### Added
+
+- `airgap_verify_patch` falls back to the plain sandbox path when AgentBox rejects the `git init && git apply` execution with HTTP 403. The diff is applied locally to the same base snapshot, the test command is uploaded and run the way `airgap_sandbox_run` runs it, and the result carries `fallback: "sandbox_run"`. A diff that does not apply locally returns both the provider error and the local mismatch.
+
 ## [0.3.2] - 2026-12-05
 
 ### Added

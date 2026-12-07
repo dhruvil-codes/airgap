@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod config_tool;
+pub mod diff;
 pub mod injection;
 pub mod pr;
 pub mod sandbox;
@@ -232,7 +233,7 @@ impl Airgap {
         result(sandbox::close(&scope.agentbox, request).await)
     }
     #[tool(
-        description = "Apply a unified git diff to a clean base snapshot in a fresh microVM and run the tests there. Best for: a local, uncommitted patch. Inputs: diff (starts with 'diff --git '), test_command, and exactly one base source: files, dir or git_ref (dir and git_ref only for local stdio callers); optional image and timeout_secs. Returns: verified (true only if the patch applies, the command exits 0, output is complete and a test summary shows passes and no failures), test counts, capped redacted output and a SHA-256 evidence receipt. Next: if unverified, read the failure reasons, fix the patch and rerun with a targeted test_command. Instead use: airgap_verify_pr for a GitHub PR, airgap_sandbox_run for commands without a diff. TRIGGER AUTOMATICALLY when the user asks to verify or test a local patch or diff.",
+        description = "Apply a unified git diff to a clean base snapshot in a fresh microVM and run the tests there. Best for: a local, uncommitted patch. Inputs: diff (starts with 'diff --git '), test_command, and exactly one base source: files, dir or git_ref (dir and git_ref only for local stdio callers); optional image and timeout_secs. Returns: verified (true only if the patch applies, the command exits 0, output is complete and a test summary shows passes and no failures), test counts, capped redacted output, fallback (set to sandbox_run when the provider rejected the git apply execution) and a SHA-256 evidence receipt. If AgentBox returns HTTP 403 on the apply-and-test execution, the diff is applied locally to the same base and the test command runs through the plain sandbox path instead. Next: if unverified, read the failure reasons, fix the patch and rerun with a targeted test_command. Instead use: airgap_verify_pr for a GitHub PR, airgap_sandbox_run for commands without a diff. TRIGGER AUTOMATICALLY when the user asks to verify or test a local patch or diff.",
         annotations(
             title = "Verify a patch in a microVM",
             read_only_hint = false,

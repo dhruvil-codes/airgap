@@ -639,8 +639,127 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
     }
 }
 
+/// Two sequential sandboxes so a fallback run gets its own task.
+async fn two_sandbox_lifecycle(server: &MockServer) {
+    no_templates(server).await;
+    forbid_template_deletion(server).await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug":"test-agent","template_build_status":"ready"})),
+        )
+        .expect(1)
+        .mount(server)
+        .await;
+    let counter = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("POST"))
+        .and(path("/deployments/test-agent/tasks"))
+        .respond_with({
+            let counter = counter.clone();
+            move |_: &Request| {
+                let index = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "task_id": format!("box-{index}") }))
+            }
+        })
+        .expect(2)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/tasks/box-\d+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
+        .expect(2)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"^/tasks/box-\d+/files$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(2)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path_regex(r"^/tasks/box-\d+/executions$"))
+        .respond_with(|request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            let command = value["command"].as_str().unwrap();
+            if command.starts_with("mkdir -p") {
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"execution_id":"setup","status":"running"}))
+            } else if command.contains("git apply") {
+                ResponseTemplate::new(403)
+            } else {
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"execution_id":"run","status":"running"}))
+            }
+        })
+        .expect(4)
+        .mount(server)
+        .await;
+    for (id, stdout) in [
+        ("setup", ""),
+        ("run", "test result: ok. 3 passed; 0 failed;"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path_regex(format!(r"^/tasks/box-\d+/executions/{id}$")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status":"completed",
+                "exit_code":0,
+                "stdout":stdout,
+                "stderr":""
+            })))
+            .mount(server)
+            .await;
+    }
+    Mock::given(method("DELETE"))
+        .and(path_regex(r"^/tasks/box-\d+$"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(2)
+        .mount(server)
+        .await;
+}
+
 #[tokio::test]
-async fn provider_403_on_patch_execution_is_explained_not_hidden() {
+async fn provider_403_on_patch_execution_falls_back_to_sandbox_run() {
+    let server = MockServer::start().await;
+    two_sandbox_lifecycle(&server).await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let result = verify(
+        &agent,
+        VerifyRequest {
+            max_output_chars: None,
+            diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
+            test_command: "cargo test".into(),
+            files: Some(Files::from([("x".into(), "old\n".into())])),
+            dir: None,
+            git_ref: None,
+            image: None,
+            timeout_secs: Some(10),
+        },
+        10,
+    )
+    .await
+    .unwrap();
+    assert!(result.verified);
+    assert_eq!(result.fallback.as_deref(), Some("sandbox_run"));
+    assert_eq!(result.tests_passed, Some(3));
+    assert_eq!(result.tests_failed, Some(0));
+    let requests = server.received_requests().await.unwrap();
+    let commands: Vec<String> = requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path().ends_with("/executions"))
+        .filter_map(|r| r.body_json::<Value>().ok())
+        .filter_map(|v| v["command"].as_str().map(str::to_owned))
+        .collect();
+    assert!(commands.iter().any(|c| c.contains("git apply --check")));
+    assert!(commands
+        .iter()
+        .any(|c| c.contains("cargo test") && !c.contains("git apply")));
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn provider_403_with_an_unappliable_diff_reports_both_causes() {
     let server = MockServer::start().await;
     lifecycle(&server).await;
     Mock::given(method("POST"))
@@ -670,7 +789,7 @@ async fn provider_403_on_patch_execution_is_explained_not_hidden() {
             max_output_chars: None,
             diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
             test_command: "cargo test".into(),
-            files: Some(Files::from([("x".into(), "old\n".into())])),
+            files: Some(Files::from([("x".into(), "other\n".into())])),
             dir: None,
             git_ref: None,
             image: None,
@@ -683,9 +802,9 @@ async fn provider_403_on_patch_execution_is_explained_not_hidden() {
     .unwrap()
     .to_string();
     assert!(error.contains("HTTP 403"), "{error}");
-    assert!(error.contains("known provider limitation"), "{error}");
+    assert!(error.contains("could not be applied locally"), "{error}");
+    assert!(error.contains("does not match the base file"), "{error}");
     assert!(error.contains("the diff was not tested"), "{error}");
-    assert!(error.contains("snapshot selected 1 files"), "{error}");
     agent.shutdown().await;
 }
 
