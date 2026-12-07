@@ -478,6 +478,9 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   // New guides reuse the closest existing artwork.
   "test-untrusted-repo-safely": VerifyPr,
   "airgap-vs-e2b": DockerVsVm,
+  "stop-claude-leaking-aws-credentials": Entropy,
+  "free-mcp-sandbox-claude-cursor": Run,
+  "sandbox-cost": Run,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

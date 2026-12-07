@@ -140,6 +140,30 @@ export const GUIDE_META: GuideMeta[] = [
     summary: "E2B is a sandbox platform with SDKs for building agent products. airgap is a free MCP server that sends Claude Code or Cursor's installs, builds and tests to a disposable microVM, and it can use E2B as its backend.",
     updated: "2026-12-07",
   },
+  {
+    slug: "stop-claude-leaking-aws-credentials",
+    group: "security",
+    title: "How to stop malicious code from stealing AWS credentials during Claude Code or Cursor builds",
+    card: "Keep ~/.aws, ~/.ssh and .env off the execution host with microVMs and canary honeytokens.",
+    summary: "How to stop prompt-injected scripts or npm install hooks from reading AWS keys and .env secrets when running Claude Code or Cursor builds: remote microVMs, snapshot exclusions, canary honeytokens and secret scrubbing.",
+    updated: "2026-12-07",
+  },
+  {
+    slug: "free-mcp-sandbox-claude-cursor",
+    group: "walkthroughs",
+    title: "Free-tier MCP sandbox for Claude Code and Cursor before paying for cloud microVMs",
+    card: "Local scanners and Docker mode cost $0; E2B Hobby gives $100 in free microVM credits.",
+    summary: "How to use airgap for free with Claude Code and Cursor before paying for cloud compute: $0 local injection heuristics, manifest audits, secret redaction, local Docker mode, and E2B's $100 Hobby credit.",
+    updated: "2026-12-07",
+  },
+  {
+    slug: "sandbox-cost",
+    group: "walkthroughs",
+    title: "What does running coding-agent tests in a cloud microVM actually cost?",
+    card: "Real per-minute GMI AgentBox and per-second E2B numbers — under a cent for a 2-minute PR run.",
+    summary: "Exact compute prices for running coding-agent installs and tests in cloud microVMs with airgap: $0 software, GMI AgentBox v2 from $0.0861/hr ($0.17/hr default Medium), and E2B's $100 free credit.",
+    updated: "2026-12-07",
+  },
 ];
 
 export const guidePath = (slug: string) => `/guides/${slug}`;

@@ -12,6 +12,8 @@ Website: https://www.useairgap.dev · Source: https://github.com/dhruvil-codes/a
 - Honest limits: sandboxes have outbound internet, files you send leave your machine, a sandbox is one-shot by default and can be kept open for at most 1 hour, and receipts are unsigned SHA-256 records, not proof of execution.
 - How it compares: [airgap vs E2B](https://www.useairgap.dev/guides/airgap-vs-e2b.md) (E2B is a sandbox SDK for building products; airgap is an MCP server for the coding agent you already use, and can run on E2B) and [Docker vs. gVisor vs. Kata Containers vs. Firecracker](https://www.useairgap.dev/guides/docker-vs-microvm.md).
 - Testing untrusted code safely: [How do I let Claude Code test a repo or PR I don't trust without risking my laptop?](https://www.useairgap.dev/guides/test-untrusted-repo-safely.md)
+- Credential protection: [How to stop malicious code from stealing AWS credentials during Claude Code or Cursor builds](https://www.useairgap.dev/guides/stop-claude-leaking-aws-credentials.md)
+- Free tier & pricing: [Free-tier MCP sandbox for Claude Code and Cursor before paying for cloud microVMs](https://www.useairgap.dev/guides/free-mcp-sandbox-claude-cursor.md) and [What does running coding-agent tests in a cloud microVM actually cost?](https://www.useairgap.dev/guides/sandbox-cost.md)
 - Installing it with a coding agent: [Install airgap with your agent](https://www.useairgap.dev/guides/agent-install.md) is a copy-paste prompt that keeps keys out of the chat.
 
 ## When to use airgap

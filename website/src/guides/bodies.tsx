@@ -1080,6 +1080,197 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       </>
     ),
   },
+  {
+    id: "stop-claude-leaking-aws-credentials",
+    title: "How to stop malicious code from stealing AWS credentials during Claude Code or Cursor builds",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> move installs, builds and tests off your laptop into a disposable cloud
+          microVM with{" "}
+          <a href={at("/")}>airgap</a>, so malicious {c("postinstall")} scripts, {c("build.rs")} hooks or
+          prompt-injected commands never share a filesystem with {c("~/.aws/credentials")}, {c("~/.ssh")} or your
+          other repos.
+        </p>
+
+        <h3>Why permission prompts and local Docker are not enough</h3>
+        <ul>
+          <li>
+            <strong>Running on the host:</strong> once you approve {c("npm install")} or {c("cargo test")} in Claude
+            Code or Cursor, any lifecycle script runs under your user account and can read {c("~/.aws")}, {c("~/.ssh")}{" "}
+            and environment variables.
+          </li>
+          <li>
+            <strong>Local Docker with a bind mount:</strong> if you mount your workspace or {c(".env")} into a
+            container, any process inside can read those mounted files and send them out over the network.
+          </li>
+        </ul>
+
+        <h3>How airgap protects AWS keys and secrets in four layers</h3>
+        <DocTable
+          head={["Layer", "What airgap does", "Where it runs"]}
+          rows={[
+            [
+              "1. Remote microVM",
+              "Runs installs, builds and tests on GMI Cloud AgentBox v2 or E2B Firecracker microVMs instead of your machine",
+              "Cloud microVM",
+            ],
+            [
+              "2. Snapshot exclusions",
+              "Directory and git-ref snapshots skip .env*, keys, credentials, *.tfstate, node_modules/ and target/ automatically",
+              "Local before upload",
+            ],
+            [
+              "3. Default canary honeytokens",
+              "airgap setup plants a decoy ~/.airgap/canary.env outside the repo; Aho-Corasick scanning kills the sandbox and wipes output if any canary leaks",
+              "Local + Claude Code / Factory Droid hooks",
+            ],
+            [
+              "4. Log secret scrubbing",
+              "airgap_redact_secrets and automatic output redaction strip AWS keys, bearer tokens and private key blocks before the agent reads logs",
+              "Local before returning to agent",
+            ],
+          ]}
+        />
+
+        <h3>Setup for Claude Code, Cursor, VS Code and Factory Droid</h3>
+        <p>
+          {c("airgap setup --yes")} registers the MCP server and turns on honeytokens plus{" "}
+          {c("PreToolUse")} and {c("PostToolUse")} hooks in Claude Code and Factory Droid by default. The{" "}
+          {c("PreToolUse")} hook blocks host installs, builds, tests and reads of canary files; the {c("PostToolUse")}{" "}
+          hook redacts any tool output carrying a honeytoken.
+        </p>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap honeypot status\nairgap doctor`}</Cmd>
+        <p>
+          For pull requests or untrusted repos, see{" "}
+          <a href={at(guidePath("test-untrusted-repo-safely"))}>
+            How do I let Claude Code test a repo or PR I don't trust without risking my laptop?
+          </a>{" "}
+          and <a href={at(guidePath("secret-scrubbing"))}>Zero credential leakage</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "free-mcp-sandbox-claude-cursor",
+    title: "Free-tier MCP sandbox for Claude Code and Cursor before paying for cloud microVMs",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> <a href={at("/")}>airgap</a> itself is free and open source (MIT OR
+          Apache-2.0). Its local prompt-injection, manifest and secret-redaction checks cost $0 with no API keys, its
+          local Docker trial mode costs $0, and its E2B backend works on E2B's free Hobby tier ($100 one-time usage
+          credit).
+        </p>
+
+        <h3>What you can run for $0 before paying for cloud compute</h3>
+        <DocTable
+          head={["Mode / tool", "Cost", "API key needed?", "What it covers"]}
+          rows={[
+            [
+              "airgap_audit_supply & airgap_redact_secrets",
+              "$0",
+              "None",
+              "Dependency lifecycle-hook + typosquat checks (npm, PyPI, crates.io) and local secret scrubbing",
+            ],
+            [
+              "airgap_scan_injection (local heuristics)",
+              "$0",
+              "None (GMI_MAAS_API_KEY optional)",
+              "Catches instruction overrides, forged markers, zero-width/bidi chars, base64 payloads and HTML-comment injections",
+            ],
+            [
+              "Honeytokens + Claude / Droid hooks",
+              "$0",
+              "None",
+              "Default ~/.airgap/canary.env tripwire and PreToolUse/PostToolUse guards",
+            ],
+            [
+              "Local Docker trial backend",
+              "$0",
+              "None (Docker required)",
+              "AIRGAP_SANDBOX_BACKEND=docker runs commands in containers with no host mounts and dropped caps (shares host kernel)",
+            ],
+            [
+              "E2B microVM backend (Hobby tier)",
+              "$0 up to $100 credit",
+              "E2B_API_KEY",
+              "Firecracker microVMs on E2B; e2b.dev/pricing lists $100 one-time free credit with no card required",
+            ],
+          ]}
+        />
+
+        <h3>Quick start with zero cloud spend</h3>
+        <Cmd>{`npx -y airgap-mcp setup --yes\n# Optional local Docker trial mode:\n# AIRGAP_SANDBOX_BACKEND=docker`}</Cmd>
+        <p>
+          When you want hardware-isolated cloud microVMs for untrusted PRs and builds, switch to GMI Cloud AgentBox v2
+          or E2B. See <a href={at(guidePath("sandbox-cost"))}>what a cloud microVM run actually costs</a> and{" "}
+          <a href={at(guidePath("airgap-vs-e2b"))}>airgap vs E2B</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "sandbox-cost",
+    title: "What does running coding-agent tests in a cloud microVM actually cost?",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> <a href={at("/")}>airgap</a> charges nothing. Compute is billed directly by your
+          chosen provider to your own account: GMI Cloud AgentBox v2 lists $0.17/hour (~$0.0028/minute) for the default
+          2 vCPU / 4 GiB Medium microVM, so a 2-minute PR test run costs under a cent.
+        </p>
+
+        <h3>Provider compute rates</h3>
+        <p>
+          Checked on 7 December 2026 against{" "}
+          <a href="https://www.gmicloud.ai/en/models/agentbox" target="_blank" rel="noopener noreferrer">
+            gmicloud.ai/en/models/agentbox
+          </a>{" "}
+          and{" "}
+          <a href="https://e2b.dev/pricing" target="_blank" rel="noopener noreferrer">
+            e2b.dev/pricing
+          </a>
+          .
+        </p>
+        <DocTable
+          head={["Provider / tier", "Size", "Published rate", "Notes"]}
+          rows={[
+            ["airgap (MCP server + CLI)", "Any", "$0 (MIT OR Apache-2.0)", "No platform fee or markup; local scanners cost $0"],
+            ["GMI AgentBox Small", "1 vCPU · 2 GiB · 20 GB disk", "$0.0861 / hour", "Billed per minute; template builds free"],
+            ["GMI AgentBox Medium (airgap default)", "2 vCPU · 4 GiB · 20 GB disk", "$0.17 / hour", "~$0.0028 / minute; no platform fee"],
+            ["GMI AgentBox Large", "4 vCPU · 8 GiB · 40 GB disk", "$0.34 / hour", "Billed per minute"],
+            [
+              "E2B Hobby / Pro compute",
+              "2 vCPU · 4 GiB",
+              "$0.000028/s (vCPU) + $0.000018/s (RAM)",
+              "~$0.166 / hour billed per second; Hobby includes $100 free credit",
+            ],
+          ]}
+        />
+
+        <h3>Example: verifying an untrusted GitHub PR</h3>
+        <ul>
+          <li>
+            <strong>2-minute {c("airgap_verify_pr")} run on GMI Medium ($0.17/hr):</strong> roughly{" "}
+            <strong>$0.006</strong> for compute, plus a few hundred tokens if you enable {c("GMI_MAAS_API_KEY")} for
+            model-based prompt-injection classification.
+          </li>
+          <li>
+            <strong>Kept microVMs ({c("keep_alive_secs")}):</strong> follow-up runs reuse installed dependencies in the
+            same VM (~1 s per call) before the VM is deleted automatically on close or idle timeout.
+          </li>
+        </ul>
+        <p>
+          Want to try before paying for cloud compute? See{" "}
+          <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>
+            Free-tier MCP sandbox for Claude Code and Cursor
+          </a>
+          .
+        </p>
+      </>
+    ),
+  },
 ];
 
 export const GUIDE_BODY: Record<string, ReactNode> = Object.fromEntries(SECTIONS.map((s) => [s.id, s.body]));
