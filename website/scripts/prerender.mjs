@@ -336,6 +336,9 @@ await write(
     .map((u) => `  <url><loc>${u.loc}</loc><lastmod>${u.lastmod}</lastmod><priority>${u.priority}</priority></url>`)
     .join("\n")}\n</urlset>\n`,
 );
+// Vercel clones with --depth=10 by default; in a shallow clone, files untouched in those commits get the oldest
+// fetched commit's date. Set VERCEL_DEEP_CLONE=true in the Vercel project to get full history.
+if (git(["rev-parse", "--is-shallow-repository"]) === "true") console.warn("sitemap: shallow git clone; dates of files not changed in the fetched commits are approximate (set VERCEL_DEEP_CLONE=true)");
 if (fellBack.size) console.warn(`sitemap: ${fellBack.size} source group(s) had no git date; used the build date ${today} for them`);
 
 // ---------- Every page's Markdown twin must send a canonical Link header pointing at its HTML page ----------
