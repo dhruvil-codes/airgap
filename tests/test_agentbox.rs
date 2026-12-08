@@ -624,6 +624,11 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
         .await
         .unwrap();
         assert_eq!(result.verified, expected);
+        assert!(result.fallback.is_none());
+        assert!(serde_json::to_value(&result)
+            .unwrap()
+            .get("fallback")
+            .is_none());
         assert_eq!(result.manifest.snapshot_file_count, 1);
         assert_eq!(result.manifest.snapshot_file_paths, ["x"]);
         assert!(!result.manifest.snapshot_paths_truncated);
@@ -640,9 +645,171 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
 }
 
 #[tokio::test]
-async fn provider_403_on_patch_execution_is_explained_not_hidden() {
+async fn verify_patch_falls_back_to_sandbox_run_on_provider_403() {
     let server = MockServer::start().await;
-    lifecycle(&server).await;
+    no_templates(&server).await;
+    forbid_template_deletion(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug":"test-agent","template_build_status":"ready"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/test-agent/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id":"test-box"})))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .and(query_param("path", "/tmp/airgap-input.tar.gz"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(|request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            let cmd = value["command"].as_str().unwrap();
+            if cmd.starts_with("mkdir -p") {
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"execution_id":"setup","status":"running"}))
+            } else if cmd.contains("git apply") {
+                ResponseTemplate::new(403)
+            } else {
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"execution_id":"fallback-run","status":"running"}))
+            }
+        })
+        .expect(4)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box/executions/setup"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"status":"completed","exit_code":0})),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box/executions/fallback-run"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status": "completed",
+            "exit_code": 0,
+            "stdout": "test result: ok. 3 passed; 0 failed;",
+            "stderr": ""
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let result = verify(
+        &agent,
+        VerifyRequest {
+            max_output_chars: None,
+            diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
+            test_command: "cargo test".into(),
+            files: Some(Files::from([("x".into(), "old\n".into())])),
+            dir: None,
+            git_ref: None,
+            image: None,
+            timeout_secs: Some(10),
+        },
+        10,
+    )
+    .await
+    .unwrap();
+
+    assert!(result.verified);
+    assert!(result.command_passed);
+    assert_eq!(result.tests_passed, Some(3));
+    assert_eq!(result.tests_failed, Some(0));
+    assert_eq!(result.fallback.as_deref(), Some("sandbox_run"));
+    assert_eq!(
+        serde_json::to_value(&result).unwrap()["fallback"],
+        "sandbox_run"
+    );
+    assert_eq!(result.manifest.snapshot_file_count, 1);
+    assert_eq!(result.manifest.snapshot_file_paths, ["x"]);
+    assert!(result.evidence_receipt.verify().unwrap());
+
+    let requests = server.received_requests().await.unwrap();
+    let exec_commands: Vec<String> = requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/tasks/test-box/executions")
+        .map(|r| {
+            r.body_json::<Value>().unwrap()["command"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert!(exec_commands.iter().any(|c| c.contains("git apply")));
+    assert!(exec_commands
+        .iter()
+        .any(|c| c.contains("sh .airgap/verify.sh") && !c.contains("git apply")));
+    assert_eq!(deletions(&requests), ["/tasks/test-box", "/tasks/test-box"]);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn verify_patch_reports_both_errors_when_sandbox_run_fallback_also_fails() {
+    let server = MockServer::start().await;
+    no_templates(&server).await;
+    forbid_template_deletion(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug":"test-agent","template_build_status":"ready"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/test-agent/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id":"test-box"})))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .and(query_param("path", "/tmp/airgap-input.tar.gz"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(2)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/tasks/test-box/executions"))
         .respond_with(|request: &Request| {
@@ -654,6 +821,7 @@ async fn provider_403_on_patch_execution_is_explained_not_hidden() {
                 ResponseTemplate::new(403)
             }
         })
+        .expect(4)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -661,8 +829,10 @@ async fn provider_403_on_patch_execution_is_explained_not_hidden() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(json!({"status":"completed","exit_code":0})),
         )
+        .expect(2)
         .mount(&server)
         .await;
+
     let agent = AgentBox::new(http_client().unwrap(), config(&server));
     let error = verify(
         &agent,
@@ -683,9 +853,62 @@ async fn provider_403_on_patch_execution_is_explained_not_hidden() {
     .unwrap()
     .to_string();
     assert!(error.contains("HTTP 403"), "{error}");
-    assert!(error.contains("known provider limitation"), "{error}");
-    assert!(error.contains("the diff was not tested"), "{error}");
+    assert!(
+        error.contains("sandbox_run fallback also failed"),
+        "{error}"
+    );
     assert!(error.contains("snapshot selected 1 files"), "{error}");
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn verify_patch_does_not_fallback_on_401_unauthorized() {
+    let server = MockServer::start().await;
+    lifecycle(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(|request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            if value["command"].as_str().unwrap().starts_with("mkdir -p") {
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"execution_id":"setup","status":"running"}))
+            } else {
+                ResponseTemplate::new(401)
+            }
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box/executions/setup"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"status":"completed","exit_code":0})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let error = verify(
+        &agent,
+        VerifyRequest {
+            max_output_chars: None,
+            diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
+            test_command: "cargo test".into(),
+            files: Some(Files::from([("x".into(), "old\n".into())])),
+            dir: None,
+            git_ref: None,
+            image: None,
+            timeout_secs: Some(10),
+        },
+        10,
+    )
+    .await
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(error.contains("HTTP 401"), "{error}");
+    assert!(!error.contains("sandbox_run fallback"), "{error}");
     agent.shutdown().await;
 }
 

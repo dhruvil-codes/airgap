@@ -260,6 +260,8 @@ pub struct VerifyResult {
     pub command_passed: bool,
     pub tests_passed: Option<u64>,
     pub tests_failed: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
     pub evidence_receipt: Receipt,
     pub execution: ExecutionResult,
     #[serde(flatten)]
@@ -317,26 +319,62 @@ pub async fn verify(
     let mut files = snapshot.files;
 
     files.insert(".airgap/patch.diff".into(), request.diff);
-    let command = format!("git init -q && git apply --check .airgap/patch.diff && git apply .airgap/patch.diff && exec sh -c {}", crate::gmi::agentbox::shell_quote(&request.test_command));
-    let execution = agentbox
-        .run(
-            command,
-            files,
-            request.image,
-            request.timeout_secs.unwrap_or(default_timeout),
-        )
+    let command = format!(
+        "git init -q && git apply --check .airgap/patch.diff && git apply .airgap/patch.diff && exec sh -c {}",
+        crate::gmi::agentbox::shell_quote(&request.test_command)
+    );
+    let timeout = request.timeout_secs.unwrap_or(default_timeout);
+    let (execution, fallback, pre_compacted) = match agentbox
+        .run(command, files.clone(), request.image.clone(), timeout)
         .await
-        .map_err(|error| {
+    {
+        Ok(execution) => (execution, None, false),
+        Err(primary_err) if is_provider_execution_error(&primary_err) => {
+            // Some provider accounts reject inline `git init && git apply` execution requests
+            // (e.g. HTTP 403). Fall back to the `sandbox_run` path using a script file so the
+            // patch is still applied to the clean base and tested inside the microVM.
+            let mut fallback_files = files;
+            fallback_files.insert(
+                ".airgap/verify.sh".into(),
+                fallback_verify_script(&request.test_command),
+            );
+            let run_result = run(
+                agentbox,
+                SandboxRequest {
+                    command: "sh .airgap/verify.sh".into(),
+                    files: Some(fallback_files),
+                    dir: None,
+                    git_ref: None,
+                    image: request.image,
+                    timeout_secs: request.timeout_secs,
+                    keep_alive_secs: None,
+                    sandbox_id: None,
+                    max_output_chars: Some(1_000_000),
+                },
+                default_timeout,
+            )
+            .await
+            .map_err(|fallback_err| {
+                if crate::honeypot::is_tripwire(&fallback_err) {
+                    return fallback_err;
+                }
+                anyhow!(
+                    "{primary_err}; sandbox_run fallback also failed: {fallback_err}; snapshot selected {file_count} files"
+                )
+            })?;
+            (
+                run_result.execution,
+                Some("sandbox_run".into()),
+                run_result.output_compacted,
+            )
+        }
+        Err(error) => {
             if crate::honeypot::is_tripwire(&error) {
-                return error;
+                return Err(error);
             }
-            let message = if error.to_string().ends_with("/executions returned HTTP 403") {
-                format!("{error}. GMI AgentBox rejects patch-verification executions on some accounts. This is a known provider limitation (see docs/validation.md), not a result for the patch; the diff was not tested.")
-            } else {
-                error.to_string()
-            };
-            anyhow!("{message}; snapshot selected {file_count} files")
-        })?;
+            return Err(anyhow!("{error}; snapshot selected {file_count} files"));
+        }
+    };
     let (passed, failed) = test_counts(&format!("{}\n{}", execution.stdout, execution.stderr));
     let verified = execution.passed
         && !execution.stdout_truncated
@@ -345,17 +383,44 @@ pub async fn verify(
         && failed == Some(0);
     let receipt = Receipt::from_input_hash(input_hash, &execution, execution.duration_ms, None)?;
     let mut execution = execution;
-    let output_compacted = compact_execution(&mut execution, limit);
+    let output_compacted = pre_compacted || compact_execution(&mut execution, limit);
     Ok(VerifyResult {
         verified,
         command_passed: execution.passed,
         tests_passed: passed,
         tests_failed: failed,
+        fallback,
         evidence_receipt: receipt,
         execution,
         manifest,
         output_compacted,
     })
+}
+
+fn is_provider_execution_error(error: &anyhow::Error) -> bool {
+    if crate::honeypot::is_tripwire(error) {
+        return false;
+    }
+    error.chain().any(|cause| {
+        let message = cause.to_string();
+        let is_exec_endpoint = message.contains("/executions returned HTTP ")
+            || message.contains("/process.Process/Start returned HTTP ");
+        if !is_exec_endpoint {
+            return false;
+        }
+        message
+            .rsplit(" returned HTTP ")
+            .next()
+            .and_then(|code| code.trim().parse::<u16>().ok())
+            .is_some_and(|status| matches!(status, 400 | 403 | 422 | 500..=599))
+    })
+}
+
+fn fallback_verify_script(test_command: &str) -> String {
+    format!(
+        "#!/bin/sh\nset -eu\ngit init -q\ngit apply --check .airgap/patch.diff\ngit apply .airgap/patch.diff\nexec sh -c {}\n",
+        crate::gmi::agentbox::shell_quote(test_command)
+    )
 }
 
 /// Exit 0 alone is not a pass: OOM kills and failed test summaries can still exit 0.
@@ -515,5 +580,43 @@ mod tests {
         let blob = "x".repeat(10_000);
         let short = compact_output(&blob, 1000).unwrap();
         assert!(short.contains("characters omitted") && short.len() < 1200);
+    }
+
+    #[test]
+    fn provider_execution_error_classifier_matches_only_retryable_exec_errors() {
+        for message in [
+            "GMI AgentBox POST /tasks/.../executions returned HTTP 403",
+            "GMI AgentBox POST /tasks/.../executions returned HTTP 400",
+            "GMI AgentBox POST /tasks/.../executions returned HTTP 422",
+            "GMI AgentBox POST /tasks/.../executions returned HTTP 500",
+            "GMI AgentBox POST /tasks/.../executions returned HTTP 503",
+            "E2B POST /process.Process/Start returned HTTP 403",
+        ] {
+            let err = anyhow!(message);
+            assert!(is_provider_execution_error(&err), "{message}");
+            let wrapped = err.context("remote cleanup failed");
+            assert!(is_provider_execution_error(&wrapped), "wrapped: {message}");
+        }
+
+        for message in [
+            "GMI AgentBox POST /tasks/.../executions returned HTTP 401",
+            "GMI AgentBox POST /deployments returned HTTP 403",
+            "GMI AgentBox POST /tasks/.../files returned HTTP 403",
+            "remote command exceeded 10 second deadline",
+            "four sandbox jobs already running; retry later",
+        ] {
+            let err = anyhow!(message);
+            assert!(!is_provider_execution_error(&err), "{message}");
+        }
+    }
+
+    #[test]
+    fn fallback_verify_script_applies_patch_and_quotes_test_command() {
+        let script = fallback_verify_script("pytest -k 'my test'");
+        assert!(script.starts_with("#!/bin/sh\nset -eu\n"));
+        assert!(script.contains("git init -q\n"));
+        assert!(script.contains("git apply --check .airgap/patch.diff\n"));
+        assert!(script.contains("git apply .airgap/patch.diff\n"));
+        assert!(script.contains("exec sh -c 'pytest -k '\"'\"'my test'\"'\"''"));
     }
 }
