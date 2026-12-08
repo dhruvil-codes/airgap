@@ -20,19 +20,44 @@
 
 <p align="center">If airgap keeps something nasty off your machine, <a href="https://github.com/dhruvil-codes/airgap/stargazers">a ⭐ on GitHub</a> helps other people find it.</p>
 
+## Why
+
+- **Permission prompts do not stop malicious code.** Clicking "Allow" on `npm install`, `pytest`, or `cargo test` runs `postinstall` hooks and build scripts directly on your workstation, next to `~/.aws`, `~/.ssh`, and `.env` files.
+- **Local Docker bind-mounts still expose host state.** Mounting your workspace into a local container shares the host kernel and puts `.env` files, git credentials, and anything reachable from that folder inside the container unless you lock down every mount by hand.
+- **Pluggable isolation backends.** airgap runs installs, builds, and tests in disposable microVMs on GMI Cloud AgentBox v2 (default) or E2B Firecracker (`AIRGAP_SANDBOX_BACKEND=e2b`), or in local Docker containers with no host mounts and capped resources (`AIRGAP_SANDBOX_BACKEND=docker`, trial mode only).
+- **Honeytokens and client hooks on by default.** `airgap setup` writes a decoy `~/.airgap/canary.env` token and installs `PreToolUse` and `PostToolUse` hooks for Claude Code and Factory Droid. The hooks block host installs, builds, and tests, deny reads of the canary file, and kill the sandbox or redact tool output if a honeytoken leaks.
+- **Measured on real attack fixtures.** Local scanners and honeytokens run at $0 before any VM starts and passed 19/20 synthetic cases in [docs/benchmarks.md](docs/benchmarks.md) (16/17 positives caught, 0/3 false positives: prompt injection 5/5, supply chain 4/5, mock honeytokens 4/4, secret redaction 6/6). Honest caveat: the manifest audit missed an implicit Cargo `build.rs` hook, honeytoken teardown used a loopback mock, and cloud microVMs still have outbound internet by default.
+
+## Install (10 seconds)
+
+**Paste this into your coding agent** (Claude Code, Cursor, VS Code, or Factory Droid):
+
+```text
+Read https://www.useairgap.dev/guides/agent-install.md and follow the steps to install airgap, register it with this client, keep any API keys out of chat and git, and verify with airgap doctor.
+```
+
+Or run it in your terminal with Node.js 18+:
+
+```sh
+npx -y airgap-mcp setup --yes
+airgap doctor
+```
+
+Prefer `curl`, Windows PowerShell, the Claude Code plugin, or Cargo from source? Jump to [Quickstart](#quickstart).
+
 ## What is airgap?
 
-AI coding agents like Claude Code, Cursor and Droid often need to run code: install packages, build a project, run its tests, or try a fix from a pull request. Normally that code runs on your own computer, next to your SSH keys, cloud tokens and private files. If the code is malicious, your machine pays for it.
+AI coding agents like Claude Code, Cursor, VS Code, and Factory Droid often need to run code: install packages, build a project, run tests, or check a pull request. Normally that code runs on your machine, next to your SSH keys, cloud tokens, and private files. If the code is malicious, your machine pays for it.
 
-airgap gives your agent a safe place to do that work instead. It is a small program that runs next to your editor. When your agent needs to run something, airgap sends only the files it needs to a fresh, throwaway Linux virtual machine on GMI Cloud, runs it there, and brings back the result. The virtual machine is deleted afterwards.
+airgap moves that execution off your host. It is a single Rust binary that runs next to your editor as an MCP server. When your agent runs a command, airgap uploads only the selected files to a throwaway sandbox on GMI Cloud AgentBox v2, E2B Firecracker, or local Docker (trial mode), runs it there, scrubs secrets from the output, and deletes the sandbox afterwards.
 
-Along the way it also:
+Before any sandbox starts, airgap also:
 
-- checks issue and PR text for hidden instructions aimed at your agent,
-- warns about risky install scripts in `package.json`, `requirements.txt` or `Cargo.toml`,
-- removes passwords, tokens and keys from logs before your agent sees them.
+- scans issue and PR text for prompt injection (local heuristics always run; GMI MaaS adds model classification when configured),
+- flags risky install scripts, alternate dependency sources, and likely typosquats in `package.json`, `requirements.txt`, or `Cargo.toml`,
+- watches uploads, commands, and tool output for `~/.airgap/canary.env` honeytokens and redacts passwords, tokens, and private keys.
 
-You keep working as usual. Ask your agent to "use airgap and run the tests", and it does the rest.
+You keep working as usual. Ask your agent to "use airgap and run the tests", and it handles the rest.
 
 <p align="center">
   <a href="https://www.useairgap.dev"><b>Website</b></a> ·
@@ -44,7 +69,7 @@ You keep working as usual. Ask your agent to "use airgap and run the tests", and
 ## Architecture
 
 <p align="center">
-  <img src="docs/assets/boundary-flow.svg" alt="Animated diagram: the coding agent calls the local airgap server, untrusted text goes to GMI MaaS, the files you pass go to a fresh AgentBox microVM, and redacted logs come back." width="100%">
+  <img src="docs/assets/boundary-flow.svg" alt="Animated diagram: the coding agent calls the local airgap server, untrusted text goes to the injection classifier, selected files go to a disposable microVM, and redacted logs come back." width="100%">
 </p>
 
 <details>
@@ -53,29 +78,31 @@ You keep working as usual. Ask your agent to "use airgap and run the tests", and
 ```mermaid
 flowchart LR
     subgraph Host["Local Workstation (Protected)"]
-        Agent["AI Coding Agent<br/>(Claude Code / Cursor / Droid)"]
-        Airgap["airgap MCP Server<br/>(100% Rust stdio)"]
-        Scanners["Local Scanners<br/>• Secret Redactor<br/>• Supply-Chain Auditor"]
-        Agent --> Airgap
-        Airgap --> Scanners
+        Agent["AI Coding Agent<br/>(Claude Code / Cursor / VS Code / Droid)"]
+        Hooks["Client Hooks<br/>(PreToolUse + PostToolUse)"]
+        Airgap["airgap MCP Server<br/>(100% Rust stdio / HTTP)"]
+        Guards["Local Guards ($0)<br/>• Honeytokens (~/.airgap/canary.env)<br/>• Secret Redactor<br/>• Supply-Chain & Injection Heuristics"]
+        Agent --> Hooks
+        Hooks --> Airgap
+        Airgap --> Guards
     end
 
-    subgraph Cloud["GMI Cloud Security Boundary"]
-        AgentBox["GMI AgentBox MicroVM<br/>(Node.js / Python / Rust containers)"]
-        MaaS["GMI MaaS<br/>(Defensive Prompt-Injection Classifier)"]
-        Airgap -->|"Explicit Files & Commands"| AgentBox
-        Airgap -->|"Sanitized Untrusted Text"| MaaS
+    subgraph Backends["Pluggable Sandbox Boundary"]
+        Sandbox["Disposable Sandbox<br/>• GMI AgentBox v2 microVM (default)<br/>• E2B Firecracker microVM<br/>• Local Docker (no host mounts, trial)"]
+        MaaS["GMI MaaS (Optional)<br/>(Prompt-Injection Classifier)"]
+        Airgap -->|"Explicit Files & Commands"| Sandbox
+        Airgap -->|"Redacted Untrusted Text"| MaaS
     end
 
-    AgentBox -->|"Test Logs & Exit Code"| Airgap
-    Airgap -->|"Compact Markdown Status Card"| Agent
+    Sandbox -->|"Redacted Logs & Exit Code"| Airgap
+    Airgap -->|"Compact Status Card + JSON"| Agent
 ```
 
 </details>
 
-Explicit file maps remain the default. Local stdio callers can instead select a directory or committed Git ref for sandbox runs and patch verification. Those options read bounded local source and upload it to GMI Cloud after applying ignore rules and sensitive-file exclusions. Remote HTTP callers must use explicit files. Sandbox output is redacted before it reaches the agent, and every sandbox is deleted after the run unless the agent asks to keep it open (`keep_alive_secs`, idle timeout up to 30 minutes, one hour at most). The image template stays on GMI Cloud so later runs with the same image and instance type skip the build. Details: [architecture](docs/architecture.md) and [threat model](docs/security-model.md).
+Explicit file maps remain the default. Local stdio callers can instead select a directory or committed Git ref for sandbox runs and patch verification. Those options read bounded local source and upload it to the active sandbox backend after applying ignore rules, sensitive-file exclusions, and honeytoken checks. Remote HTTP callers (`airgap serve`) must use explicit files and cannot use the local Docker backend. Sandbox output is checked for honeytokens and redacted before it reaches the agent, and every sandbox is deleted after the run unless the agent asks to keep it open (`keep_alive_secs`, idle timeout up to 30 minutes, one hour at most). On GMI AgentBox, the image template stays cached so later runs with the same image and instance type skip the build. Details: [architecture](docs/architecture.md) and [threat model](docs/security-model.md).
 
-## Why airgap?
+## Host vs. Docker vs. airgap
 
 | | Local host execution | Docker on host | airgap cloud microVM |
 | --- | --- | --- | --- |
@@ -286,6 +313,40 @@ Inputs, limits, configuration variables and cleanup behavior are in the [tool re
 - Scanners and model verdicts can be wrong. Receipts are unsigned SHA-256 integrity records, not attestations.
 
 Read the [threat model](docs/security-model.md) and the [security policy](SECURITY.md) before relying on it.
+
+## Benchmarks
+
+The local security fixture suite runs offline at $0 before any cloud compute starts (see [docs/benchmarks.md](docs/benchmarks.md) for the exact fixtures, per-case latencies, and reproduction command).
+
+| Check | Passed / cases | Caught / positive | Misses | False positives / controls |
+| --- | ---: | ---: | ---: | ---: |
+| Prompt injection (heuristics) | 5/5 | 5/5 | 0 | 0/0 |
+| Supply chain (manifest audit) | 4/5 | 4/5 | 1 | 0/0 |
+| Honeytoken tripwire (mock) | 4/4 | 3/3 | 0 | 0/1 |
+| Secret redaction | 6/6 | 4/4 | 0 | 0/2 |
+| **Total** | **19/20** | **16/17** | **1** | **0/3** |
+
+The single miss is an implicit Cargo `build.rs` hook because `airgap_audit_supply` inspects `Cargo.toml` text only. Honeytoken teardown was measured against a loopback mock, and live cloud isolation was unmeasured in that run.
+
+## When not to use it
+
+- **You need a physically offline or on-prem boundary.** Cloud microVMs have outbound internet by default, and the local Docker trial mode still shares your host kernel.
+- **Your source files cannot leave your machine.** Sandbox snapshots and redacted scan or audit inputs are sent to the configured provider; only local scanners and honeytokens stay fully on-host.
+- **You need long-lived environments or GPU workloads.** Sandboxes are disposable (kept VMs expire after 30 minutes idle or 1 hour max) and are built for CPU installs, builds, and tests.
+
+## FAQ
+
+**Is it free?**
+Yes. airgap is open source (MIT OR Apache-2.0). Local secret redaction, supply-chain heuristics, prompt-injection heuristics, and honeytokens cost $0. Cloud microVMs bill to your own GMI Cloud or E2B account.
+
+**Do I need a GMI account?**
+No. Local scanners and honeytokens work with zero API keys. For sandboxes, you can use GMI Cloud AgentBox v2 (default), E2B Firecracker (`AIRGAP_SANDBOX_BACKEND=e2b` with `E2B_API_KEY`), or local Docker trial mode (`AIRGAP_SANDBOX_BACKEND=docker`).
+
+**Does it work offline?**
+Local secret redaction, supply-chain heuristics, prompt-injection heuristics, honeytokens, and the local Docker trial backend run without cloud calls. Cloud microVMs and GMI MaaS model classification require internet access.
+
+**Is it Airgap Networks?**
+No. airgap (`useairgap.dev`) is an independent open-source MCP server for AI coding agents maintained by Dhruvil Mistry. Airgap Networks (`airgap.io`) is a separate network-segmentation company acquired by Zscaler.
 
 ## Documentation
 
