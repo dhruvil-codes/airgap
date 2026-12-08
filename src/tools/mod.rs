@@ -808,6 +808,11 @@ fn verify_summary(
     }
     card.cleanup_warning(execution);
     card.divider();
+    if let Some(fallback) = value["fallback"].as_str() {
+        card.text(&format!(
+            "FALLBACK: ran via {fallback} after provider execution error; patch applied and tested inside microVM."
+        ));
+    }
     card.text(
         "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox.",
     );
@@ -1512,6 +1517,37 @@ mod tests {
         let text = flat(&out);
         assert!(text.contains("TEST SUITE METRICS"));
         assert!(text.contains("✅ Patch applied cleanly"));
+        assert!(!text.contains("FALLBACK:"));
+        assert!(text.ends_with(
+            "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox."
+        ));
+    }
+
+    #[test]
+    fn verify_card_notes_sandbox_run_fallback() {
+        let ok = json!({
+            "verified": true,
+            "command_passed": true,
+            "tests_passed": 3,
+            "tests_failed": 0,
+            "fallback": "sandbox_run",
+            "execution": {
+                "exit_code": 0,
+                "stdout": "",
+                "stderr": "",
+                "duration_ms": 120,
+                "stdout_truncated": false,
+                "stderr_truncated": false
+            }
+        });
+        let out = verify(&ok);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(text.contains("VERDICT ✅ VERIFIED"), "{text}");
+        assert!(
+            text.contains("FALLBACK: ran via sandbox_run after provider execution error"),
+            "{text}"
+        );
         assert!(text.ends_with(
             "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox."
         ));
