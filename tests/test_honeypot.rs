@@ -23,6 +23,9 @@ use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
 };
 
+#[path = "fixtures/security_benchmark_runner.rs"]
+mod security_benchmark;
+
 const TOKEN: &str = "feedfacecafebeef0123456789abcdef";
 const TEMPLATE: &str = "airgap-docker-io-library-rust-1-bookworm-gmi.sandbox.medium";
 
@@ -76,7 +79,9 @@ async fn provider(server: &MockServer, slug: &str, delete_delay: Duration) {
                 .as_str()
                 .unwrap()
                 .to_owned();
-            let stdout = if command.contains("leak") {
+            let stdout = if command.contains("benchmark-leak") {
+                format!("BENCHMARK_GUEST_OUTPUT\nAIRGAP_CANARY_TOKEN={TOKEN}\n")
+            } else if command.contains("leak") {
                 format!("AIRGAP_CANARY_TOKEN={TOKEN}\n")
             } else {
                 "ok\n".into()
