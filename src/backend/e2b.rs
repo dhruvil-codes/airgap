@@ -71,7 +71,7 @@ pub async fn create(client: &Client, config: &Config, lifetime_secs: u64) -> Res
     let created = response_json(response, "E2B POST /v2/sandboxes")
         .await
         .map_err(|error| {
-            if error.to_string().ends_with("HTTP 404") {
+            if crate::gmi::http_status(&error.to_string()) == Some(404) {
                 anyhow!(
                     "E2B POST /v2/sandboxes: template {} not found; set AIRGAP_E2B_TEMPLATE",
                     config.e2b_template

@@ -1,8 +1,9 @@
 use std::{
     collections::BTreeMap,
+    io::Read,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -37,6 +38,70 @@ fn config(server: &MockServer) -> Arc<Config> {
 }
 
 const RUST_TEMPLATE: &str = "airgap-docker-io-library-rust-1-bookworm-gmi.sandbox.medium";
+const COMMAND_ARCHIVE: &str = "/tmp/airgap-cmd.tar.gz";
+const RUN_COMMAND_SCRIPT: &str = "tar -xzf /tmp/airgap-cmd.tar.gz -C /tmp && sh /tmp/airgap-cmd.sh";
+const RUN_SCRIPT: &str = "tar -xzf /tmp/airgap-run.tar.gz -C /tmp && sh /tmp/airgap-run.sh";
+
+/// The single script inside a multipart upload of a gzip tar archive.
+fn archived_script(request: &Request) -> String {
+    let body = &request.body;
+    let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&body[start..end]));
+    let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+    let mut script = String::new();
+    entry.read_to_string(&mut script).unwrap();
+    script
+}
+
+fn is_command_script(request: &Request) -> bool {
+    request.method.as_str() == "POST"
+        && request.url.path().ends_with("/files")
+        && request
+            .url
+            .query_pairs()
+            .any(|(key, value)| key == "path" && value == COMMAND_ARCHIVE)
+}
+
+/// Decoded scripts of every command-archive upload, in order.
+fn command_scripts(requests: &[Request]) -> Vec<String> {
+    requests
+        .iter()
+        .filter(|r| is_command_script(r))
+        .map(archived_script)
+        .collect()
+}
+
+fn execution_commands(requests: &[Request]) -> Vec<String> {
+    requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path().ends_with("/executions"))
+        .map(|r| {
+            r.body_json::<Value>().unwrap()["command"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// Accepts command-script uploads and remembers the latest one, so an executions
+/// responder can route on the user command that `RUN_COMMAND_SCRIPT` will run.
+#[derive(Clone, Default)]
+struct LastScript(Arc<Mutex<String>>);
+
+impl LastScript {
+    fn get(&self) -> String {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Respond for LastScript {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        *self.0.lock().unwrap() = archived_script(request);
+        ResponseTemplate::new(200).set_body_json(json!([]))
+    }
+}
 
 async fn lifecycle(server: &MockServer) {
     lifecycle_with_task_delete(server, ResponseTemplate::new(204)).await;
@@ -97,6 +162,13 @@ async fn lifecycle_from_template(server: &MockServer, task_delete: impl Respond 
     Mock::given(method("POST"))
         .and(path("/tasks/test-box/files"))
         .and(query_param("path", "/tmp/airgap-input.tar.gz"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(1)
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .and(query_param("path", COMMAND_ARCHIVE))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .expect(1)
         .mount(server)
@@ -193,19 +265,24 @@ async fn sandbox_lifecycle_upload_poll_redact_and_delete_in_order() {
     let launch = body_of(&requests, "POST", "/deployments/test-agent/tasks");
     assert_eq!(launch["timeout_seconds"], 190);
     assert_eq!(launch["instance_type"], "gmi.sandbox.medium");
-    let commands: Vec<String> = requests
-        .iter()
-        .filter(|r| r.url.path() == "/tasks/test-box/executions" && r.method.as_str() == "POST")
-        .map(|r| {
-            r.body_json::<Value>().unwrap()["command"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
+    let commands = execution_commands(&requests);
+    assert_eq!(commands.len(), 2);
     assert!(commands[0].contains("mkdir -p /workspace /root/tmp"));
     assert!(commands[0].contains("corepack enable 2>/dev/null || true"));
-    assert!(commands[1].starts_with("cd /workspace && export TMPDIR=/root/tmp && export PNPM_HOME=/root/.local/share/pnpm && export PATH=\"$PNPM_HOME:$PATH\" && exec sh -c 'cargo test'"));
+    assert_eq!(commands[1], RUN_COMMAND_SCRIPT);
+    let scripts = command_scripts(&requests);
+    assert_eq!(scripts.len(), 1);
+    assert!(scripts[0].contains("cd /workspace || exit 1\nexport TMPDIR=/root/tmp\nexport PNPM_HOME=/root/.local/share/pnpm\nexport PATH=\"$PNPM_HOME:$PATH\"\nexec sh -c 'cargo test'\n"));
+    let order: Vec<&str> = requests
+        .iter()
+        .filter_map(|r| match (r.method.as_str(), r.url.path()) {
+            ("POST", "/tasks/test-box/files") if is_command_script(r) => Some("script"),
+            ("POST", "/tasks/test-box/files") => Some("archive"),
+            ("POST", "/tasks/test-box/executions") => Some("execute"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["archive", "execute", "script", "execute"]);
     assert_eq!(deletions(&requests), ["/tasks/test-box"]);
     agent.shutdown().await;
 }
@@ -634,12 +711,12 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
         assert!(!result.manifest.snapshot_paths_truncated);
         assert!(result.evidence_receipt.verify().unwrap());
         let requests = server.received_requests().await.unwrap();
-        assert!(requests
-            .iter()
-            .any(|r| r.body_json::<Value>().ok().is_some_and(|v| v["command"]
-                .as_str()
-                .is_some_and(|s| s.contains("git apply --check")
-                    && s.contains("git apply .airgap/patch.diff")))));
+        assert!(
+            command_scripts(&requests)
+                .iter()
+                .any(|s| s.contains("git apply --check")
+                    && s.contains("git apply .airgap/patch.diff"))
+        );
         agent.shutdown().await;
     }
 }
@@ -683,15 +760,23 @@ async fn verify_patch_falls_back_to_sandbox_run_on_provider_403() {
         .expect(2)
         .mount(&server)
         .await;
+    let script = LastScript::default();
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .and(query_param("path", COMMAND_ARCHIVE))
+        .respond_with(script.clone())
+        .expect(2)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/tasks/test-box/executions"))
-        .respond_with(|request: &Request| {
+        .respond_with(move |request: &Request| {
             let value: Value = request.body_json().unwrap();
             let cmd = value["command"].as_str().unwrap();
             if cmd.starts_with("mkdir -p") {
                 ResponseTemplate::new(202)
                     .set_body_json(json!({"execution_id":"setup","status":"running"}))
-            } else if cmd.contains("git apply") {
+            } else if cmd == RUN_COMMAND_SCRIPT && script.get().contains("git apply") {
                 ResponseTemplate::new(403)
             } else {
                 ResponseTemplate::new(202)
@@ -753,20 +838,13 @@ async fn verify_patch_falls_back_to_sandbox_run_on_provider_403() {
     assert!(result.evidence_receipt.verify().unwrap());
 
     let requests = server.received_requests().await.unwrap();
-    let exec_commands: Vec<String> = requests
-        .iter()
-        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/tasks/test-box/executions")
-        .map(|r| {
-            r.body_json::<Value>().unwrap()["command"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
-    assert!(exec_commands.iter().any(|c| c.contains("git apply")));
+    let exec_commands = execution_commands(&requests);
     assert!(exec_commands
         .iter()
-        .any(|c| c.contains("sh .airgap/verify.sh") && !c.contains("git apply")));
+        .all(|c| c.starts_with("mkdir -p") || c == RUN_COMMAND_SCRIPT));
+    let scripts = command_scripts(&requests);
+    assert!(scripts[0].contains("git apply"));
+    assert!(scripts[1].contains("sh .airgap/verify.sh") && !scripts[1].contains("git apply"));
     assert_eq!(deletions(&requests), ["/tasks/test-box", "/tasks/test-box"]);
     agent.shutdown().await;
 }
@@ -807,6 +885,13 @@ async fn verify_patch_reports_both_errors_when_sandbox_run_fallback_also_fails()
     Mock::given(method("DELETE"))
         .and(path("/tasks/test-box"))
         .respond_with(ResponseTemplate::new(204))
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .and(query_param("path", COMMAND_ARCHIVE))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .expect(2)
         .mount(&server)
         .await;
@@ -1132,10 +1217,8 @@ async fn six_phase_audit_checks_quotes_and_never_executes_model_output() {
         .map(|r| r.body_json().unwrap())
         .collect();
     assert_eq!(execs.len(), 2);
-    assert!(execs[1]["command"]
-        .as_str()
-        .unwrap()
-        .contains("find . -type f -print"));
+    assert_eq!(execs[1]["command"], RUN_COMMAND_SCRIPT);
+    assert!(command_scripts(&requests)[0].contains("find . -type f -print"));
     agent.shutdown().await;
 }
 
@@ -1383,7 +1466,7 @@ async fn pr_verify_runs_single_script_and_parses_vitest_summary() {
         .await;
     Mock::given(method("POST"))
         .and(path("/tasks/pr-task-1/files"))
-        .and(query_param("path", "/tmp/airgap-run.sh"))
+        .and(query_param("path", "/tmp/airgap-run.tar.gz"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .expect(1)
         .mount(&server)
@@ -1391,7 +1474,7 @@ async fn pr_verify_runs_single_script_and_parses_vitest_summary() {
     Mock::given(method("POST"))
         .and(path("/tasks/pr-task-1/executions"))
         .and(body_partial_json(
-            json!({"command": "sh /tmp/airgap-run.sh", "wait": false}),
+            json!({"command": RUN_SCRIPT, "wait": false}),
         ))
         .respond_with(ResponseTemplate::new(202).set_body_json(json!({
             "execution_id": "exec-pr-1",
@@ -1452,7 +1535,7 @@ async fn pr_verify_runs_single_script_and_parses_vitest_summary() {
         .iter()
         .find(|r| r.url.path() == "/tasks/pr-task-1/files")
         .unwrap();
-    let body_text = String::from_utf8_lossy(&upload.body);
+    let body_text = archived_script(upload);
     assert!(body_text.contains("pull/2313/head:pr-verify"));
     assert!(body_text.contains(sha));
     assert!(body_text.contains("--ignore-scripts"));
@@ -1934,10 +2017,11 @@ async fn concurrent_cold_runs_create_single_template_and_skip_unready_matches() 
         .expect(2)
         .mount(&server)
         .await;
+    // Each run uploads its archive and its command script.
     Mock::given(method("POST"))
         .and(path("/tasks/test-box/files"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
-        .expect(2)
+        .expect(4)
         .mount(&server)
         .await;
     Mock::given(method("DELETE"))
@@ -1968,5 +2052,435 @@ async fn concurrent_cold_runs_create_single_template_and_skip_unready_matches() 
     assert!(r1.unwrap().passed);
     assert!(r2.unwrap().passed);
     assert_eq!(created.load(Ordering::SeqCst), 1);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn run_never_sends_the_user_command_as_plain_text() {
+    let server = MockServer::start().await;
+    lifecycle(&server).await;
+    executions(&server, 0, "1 passed", false).await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let command = "python -m pip install -q pytest && python -m pytest -q";
+    agent
+        .run(
+            command.into(),
+            Files::from([("test_x.py".into(), "def test_x(): pass\n".into())]),
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    // Executions and uploads alike: the script travels only inside the gzip archive.
+    for request in &requests {
+        let body = String::from_utf8_lossy(&request.body);
+        assert!(!body.contains("pytest"), "{} {body}", request.url);
+    }
+    assert_eq!(execution_commands(&requests).len(), 2);
+    assert_eq!(execution_commands(&requests)[1], RUN_COMMAND_SCRIPT);
+    let scripts = command_scripts(&requests);
+    assert_eq!(scripts.len(), 1);
+    assert!(scripts[0].contains(&format!("exec sh -c '{command}'")));
+    agent.shutdown().await;
+}
+
+/// Workspace setup succeeds; the user command's execution gets `rejection`.
+async fn command_execution_rejected(server: &MockServer, rejection: ResponseTemplate) {
+    lifecycle(server).await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(move |request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            if value["command"].as_str().unwrap().starts_with("mkdir -p") {
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"execution_id":"setup","status":"running"}))
+            } else {
+                rejection.clone()
+            }
+        })
+        .expect(2)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box/executions/setup"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"status":"completed","exit_code":0})),
+        )
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn cloudflare_block_on_execution_names_the_gateway_and_cf_ray() {
+    let server = MockServer::start().await;
+    command_execution_rejected(
+        &server,
+        ResponseTemplate::new(403)
+            .insert_header("server", "cloudflare")
+            .insert_header("cf-ray", "a66cb9805d9dcdcf-BOM")
+            .set_body_raw(
+                "<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>blocked</body></html>",
+                "text/html; charset=UTF-8",
+            ),
+    )
+    .await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let error = agent
+        .run("python -m pytest -q".into(), Files::new(), None, 10)
+        .await
+        .unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("returned HTTP 403"), "{message}");
+    assert!(message.contains("Cloudflare gateway"), "{message}");
+    assert!(message.contains("cf-ray=a66cb9805d9dcdcf-BOM"), "{message}");
+    assert!(!message.contains("Attention Required"), "{message}");
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn json_provider_error_reports_support_ids_but_not_remote_prose() {
+    let server = MockServer::start().await;
+    command_execution_rejected(
+        &server,
+        ResponseTemplate::new(403).set_body_json(json!({
+            "code": "Resource.QuotaExceeded",
+            "message": "secret prose sk-live-123",
+            "request_id": "req-abc",
+            "trace_id": "tr-1"
+        })),
+    )
+    .await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let error = agent
+        .run("true".into(), Files::new(), None, 10)
+        .await
+        .unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("returned HTTP 403"), "{message}");
+    for expected in [
+        "code=Resource.QuotaExceeded",
+        "request_id=req-abc",
+        "trace_id=tr-1",
+    ] {
+        assert!(message.contains(expected), "{message}");
+    }
+    assert!(!message.contains("Cloudflare"), "{message}");
+    assert!(!message.contains("secret prose"), "{message}");
+    assert!(!message.contains("sk-live-123"), "{message}");
+    agent.shutdown().await;
+}
+
+/// Every file inside a multipart gzip tar upload, by name.
+fn archived_files(request: &Request) -> BTreeMap<String, String> {
+    let body = &request.body;
+    let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&body[start..end]));
+    archive
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let mut entry = entry.unwrap();
+            let name = entry.path().unwrap().to_string_lossy().into_owned();
+            let mut text = String::new();
+            entry.read_to_string(&mut text).unwrap();
+            (name, text)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn runs_longer_than_the_gmi_execution_limit_are_detached_and_polled() {
+    let server = MockServer::start().await;
+    lifecycle(&server).await;
+    let probes = Arc::new(AtomicUsize::new(0));
+    let counter = probes.clone();
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(move |request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            let command = value["command"].as_str().unwrap();
+            let id = if command.starts_with("mkdir -p") {
+                "setup"
+            } else if command.ends_with("airgap-cmd-launch.sh") {
+                "launch"
+            } else if command == "sh /tmp/airgap-cmd-status.sh" {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                    "pending"
+                } else {
+                    "done"
+                }
+            } else if command == "sh /tmp/airgap-cmd-collect.sh" {
+                "collect"
+            } else {
+                "unexpected"
+            };
+            ResponseTemplate::new(202)
+                .set_body_json(json!({"execution_id": id, "status": "running"}))
+        })
+        .mount(&server)
+        .await;
+    for (id, code, stdout) in [
+        ("setup", 0, ""),
+        ("launch", 0, ""),
+        ("pending", 0, "running\n"),
+        ("done", 0, "done 0 0\n"),
+        ("collect", 0, "3 passed"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/tasks/test-box/executions/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"status":"completed","exit_code":code,"stdout":stdout,"stderr":""}),
+            ))
+            .mount(&server)
+            .await;
+    }
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let output = agent
+        .run(
+            "python -m pytest -q".into(),
+            Files::from([("test_x.py".into(), "def test_x(): pass\n".into())]),
+            None,
+            400,
+        )
+        .await
+        .unwrap();
+    assert!(output.passed, "{output:?}");
+    assert!(!output.stdout_truncated && !output.stderr_truncated);
+    assert_eq!(output.stdout, "3 passed");
+    let requests = server.received_requests().await.unwrap();
+    for request in &requests {
+        let body = String::from_utf8_lossy(&request.body);
+        assert!(!body.contains("pytest"), "{} {body}", request.url);
+    }
+    let launch = body_of(&requests, "POST", "/deployments/test-agent/tasks");
+    assert_eq!(launch["timeout_seconds"], 580);
+    assert_eq!(
+        execution_commands(&requests)[1..],
+        [
+            "tar -xzf /tmp/airgap-cmd.tar.gz -C /tmp && sh /tmp/airgap-cmd-launch.sh",
+            "sh /tmp/airgap-cmd-status.sh",
+            "sh /tmp/airgap-cmd-status.sh",
+            "sh /tmp/airgap-cmd-collect.sh",
+        ]
+    );
+    let upload = requests.iter().find(|r| is_command_script(r)).unwrap();
+    let files = archived_files(upload);
+    assert_eq!(
+        files.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "airgap-cmd-collect.sh",
+            "airgap-cmd-launch.sh",
+            "airgap-cmd-status.sh",
+            "airgap-cmd-stop.sh",
+            "airgap-cmd-wrap.sh",
+            "airgap-cmd.sh",
+        ]
+    );
+    assert!(files["airgap-cmd.sh"].contains("exec sh -c 'python -m pytest -q'"));
+    assert!(files["airgap-cmd-launch.sh"].contains("nohup sh /tmp/airgap-cmd-wrap.sh"));
+    assert!(files["airgap-cmd-wrap.sh"].contains("tail -c 1000001"));
+    assert!(files["airgap-cmd-wrap.sh"].contains("mv /tmp/airgap-cmd.rc.tmp /tmp/airgap-cmd.rc"));
+    assert!(files["airgap-cmd-status.sh"].contains("done $(cut"));
+    assert!(files["airgap-cmd-collect.sh"].contains("exit \"$(cat /tmp/airgap-cmd.rc)\""));
+    assert!(files["airgap-cmd-stop.sh"].contains("signal KILL"));
+    assert!(files["airgap-cmd-stop.sh"].contains("exit 125"));
+    assert_eq!(deletions(&requests), ["/tasks/test-box"]);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn detached_runs_propagate_log_truncation_and_do_not_pass() {
+    let server = MockServer::start().await;
+    lifecycle(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(|request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            let command = value["command"].as_str().unwrap();
+            let stdout = if command == "sh /tmp/airgap-cmd-status.sh" {
+                "done 1 0\n"
+            } else if command == "sh /tmp/airgap-cmd-collect.sh" {
+                "3 passed"
+            } else {
+                ""
+            };
+            ResponseTemplate::new(202).set_body_json(json!({
+                "execution_id": "exec",
+                "status": "completed",
+                "exit_code": 0,
+                "stdout": stdout,
+                "stderr": ""
+            }))
+        })
+        .mount(&server)
+        .await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let output = agent
+        .run("echo big".into(), Files::new(), None, 400)
+        .await
+        .unwrap();
+    assert!(output.stdout_truncated);
+    assert!(!output.stderr_truncated);
+    assert!(!output.passed);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn stale_template_404_with_cf_ray_still_evicts_and_retries() {
+    let server = MockServer::start().await;
+    forbid_template_deletion(&server).await;
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let lc = list_calls.clone();
+    Mock::given(method("GET"))
+        .and(path("/deployments"))
+        .respond_with(move |_: &Request| {
+            let slug = if lc.fetch_add(1, Ordering::SeqCst) == 0 {
+                "stale-agent"
+            } else {
+                "fresh-agent"
+            };
+            ResponseTemplate::new(200).set_body_json(json!([{
+                "title": RUST_TEMPLATE,
+                "template_build_status": "ready",
+                "slug": slug,
+                "image_url": "docker.io/library/rust:1-bookworm"
+            }]))
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/stale-agent/tasks"))
+        .respond_with(ResponseTemplate::new(404).insert_header("cf-ray", "abc123-BOM"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/fresh-agent/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id": "test-box"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status": "running"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    executions(&server, 0, "ok", false).await;
+
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let output = agent
+        .run(
+            "cargo test".into(),
+            Files::from([("Cargo.toml".into(), "[package]".into())]),
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    assert!(output.passed);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn detached_monitoring_failure_deletes_kept_sandbox_if_stop_is_unconfirmed() {
+    let server = MockServer::start().await;
+    no_templates(&server).await;
+    forbid_template_deletion(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug": "test-agent", "template_build_status": "ready"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/test-agent/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id": "test-box"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status": "running"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(|request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            let command = value["command"].as_str().unwrap();
+            if command == "sh /tmp/airgap-cmd-status.sh" {
+                ResponseTemplate::new(502)
+            } else if command == "sh /tmp/airgap-cmd-stop.sh" {
+                ResponseTemplate::new(202).set_body_json(json!({
+                    "execution_id": "stop",
+                    "status": "completed",
+                    "exit_code": 125,
+                    "stdout": "",
+                    "stderr": ""
+                }))
+            } else {
+                ResponseTemplate::new(202).set_body_json(json!({
+                    "execution_id": "ok",
+                    "status": "completed",
+                    "exit_code": 0,
+                    "stdout": "ready",
+                    "stderr": ""
+                }))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let (_, kept) = agent
+        .start_kept("echo first".into(), Files::new(), None, 30, 120)
+        .await
+        .unwrap();
+    let err = agent
+        .reuse_kept(
+            &kept.sandbox_id,
+            "sleep 300".into(),
+            Files::new(),
+            None,
+            400,
+            None,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("could not be confirmed stopped"), "{err}");
+    assert!(!err.contains("still open"), "{err}");
+    let requests = server.received_requests().await.unwrap();
+    assert!(execution_commands(&requests)
+        .iter()
+        .any(|c| c == "sh /tmp/airgap-cmd-stop.sh"));
+    assert_eq!(deletions(&requests), ["/tasks/test-box"]);
     agent.shutdown().await;
 }

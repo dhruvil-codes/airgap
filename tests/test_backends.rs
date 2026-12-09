@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    sync::{Arc, Mutex},
+};
 
 use airgap::{
     backend::{docker, e2b},
@@ -43,9 +47,38 @@ fn command_of(request: &Request) -> String {
     body["process"]["args"][1].as_str().unwrap().to_owned()
 }
 
+const COMMAND_ARCHIVE: &str = "/tmp/airgap-cmd.tar.gz";
+const RUN_COMMAND_SCRIPT: &str = "tar -xzf /tmp/airgap-cmd.tar.gz -C /tmp && sh /tmp/airgap-cmd.sh";
+
+/// The single script inside a multipart upload of a gzip tar archive.
+fn archived_script(request: &Request) -> String {
+    let body = &request.body;
+    let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&body[start..end]));
+    let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+    let mut script = String::new();
+    entry.read_to_string(&mut script).unwrap();
+    script
+}
+
+fn query_path(request: &Request) -> String {
+    request
+        .url
+        .query_pairs()
+        .find(|(key, _)| key == "path")
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default()
+}
+
 /// envd replies for each process: `fail-run` exits 3, `stream-error` ends with an RPC error.
-fn process_reply(request: &Request) -> ResponseTemplate {
-    let command = command_of(request);
+/// User commands run as `RUN_COMMAND_SCRIPT`, so they are matched in `script`, the most
+/// recently uploaded command script.
+fn process_reply(request: &Request, script: &str) -> ResponseTemplate {
+    let mut command = command_of(request);
+    if command == RUN_COMMAND_SCRIPT {
+        command = script.to_owned();
+    }
     let mut body = e2b::frame(&json!({"event": {"start": {"pid": 7}}}));
     let tail = if command.contains("stream-error") {
         end_stream(json!({"error": {"code": "internal", "message": "remote text"}}))
@@ -78,14 +111,21 @@ async fn provider(server: &MockServer) {
         ))
         .mount(server)
         .await;
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
     Mock::given(method("POST"))
         .and(path("/files"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .respond_with(move |request: &Request| {
+            if query_path(request) == COMMAND_ARCHIVE {
+                *recorded.lock().unwrap() = archived_script(request);
+            }
+            ResponseTemplate::new(200).set_body_json(json!([]))
+        })
         .mount(server)
         .await;
     Mock::given(method("POST"))
         .and(path("/process.Process/Start"))
-        .respond_with(process_reply)
+        .respond_with(move |request: &Request| process_reply(request, &script.lock().unwrap()))
         .mount(server)
         .await;
     Mock::given(method("DELETE"))
@@ -139,12 +179,19 @@ async fn e2b_run_uploads_executes_as_root_and_deletes() {
     assert_eq!(body["timeout"], 210);
 
     let uploads = requests(&server, "POST", "/files").await;
-    assert_eq!(uploads.len(), 1);
-    let query: BTreeMap<_, _> = uploads[0].url.query_pairs().into_owned().collect();
-    assert_eq!(query["path"], "/tmp/airgap-input.tar.gz");
-    assert_eq!(query["username"], "root");
-    assert_eq!(header(&uploads[0], "x-access-token"), "envd-token");
-    assert_eq!(header(&uploads[0], "e2b-sandbox-id"), "e2b-box");
+    assert_eq!(uploads.len(), 2, "archive, then the command script");
+    for (upload, expected) in uploads
+        .iter()
+        .zip(["/tmp/airgap-input.tar.gz", COMMAND_ARCHIVE])
+    {
+        let query: BTreeMap<_, _> = upload.url.query_pairs().into_owned().collect();
+        assert_eq!(query["path"], expected);
+        assert_eq!(query["username"], "root");
+        assert_eq!(header(upload, "x-access-token"), "envd-token");
+        assert_eq!(header(upload, "e2b-sandbox-id"), "e2b-box");
+    }
+    let script = archived_script(&uploads[1]);
+    assert!(script.contains("cd /workspace") && script.contains("python main.py"));
 
     let processes = requests(&server, "POST", "/process.Process/Start").await;
     assert_eq!(processes.len(), 2, "workspace setup, then the command");
@@ -154,8 +201,7 @@ async fn e2b_run_uploads_executes_as_root_and_deletes() {
         assert_eq!(header(process, "x-access-token"), "envd-token");
     }
     assert!(command_of(&processes[0]).contains("tar -xzf /tmp/airgap-input.tar.gz"));
-    let command = command_of(&processes[1]);
-    assert!(command.starts_with("cd /workspace") && command.contains("python main.py"));
+    assert_eq!(command_of(&processes[1]), RUN_COMMAND_SCRIPT);
     assert_eq!(
         requests(&server, "DELETE", "/sandboxes/e2b-box")
             .await
@@ -243,6 +289,23 @@ async fn e2b_without_key_fails_before_any_request() {
         .to_string();
     assert!(error.contains("E2B_API_KEY"), "{error}");
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn e2b_404_with_cf_ray_keeps_missing_template_hint() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/sandboxes"))
+        .respond_with(ResponseTemplate::new(404).insert_header("cf-ray", "e2b-ray-1"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let error = agentbox(e2b_config(&server))
+        .run("echo".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("AIRGAP_E2B_TEMPLATE"), "{error}");
 }
 
 #[test]

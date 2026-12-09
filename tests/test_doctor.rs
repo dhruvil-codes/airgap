@@ -1,16 +1,28 @@
 use std::{
     collections::BTreeMap,
+    io::Read,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use airgap::{config::Config, doctor, gmi::http_client};
-use serde_json::json;
+use serde_json::{json, Value};
 use wiremock::{
     matchers::{header, method, path},
-    Mock, MockServer, ResponseTemplate,
+    Mock, MockServer, Request, ResponseTemplate,
 };
 
+/// The single script inside a multipart upload of a gzip tar archive.
+fn archived_script(request: &Request) -> String {
+    let body = &request.body;
+    let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&body[start..end]));
+    let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+    let mut script = String::new();
+    entry.read_to_string(&mut script).unwrap();
+    script
+}
 fn config(server: &MockServer) -> Config {
     let mut config = Config::from_values(BTreeMap::new()).unwrap();
     config.agentbox_base_url = server.uri();
@@ -151,4 +163,126 @@ fn honeypot_status_lines_are_plain_english() {
         "uploads, sandbox logs, Claude Code & Droid"
     );
     assert_eq!(guarding(&[]), "uploads, sandbox logs");
+}
+
+/// One cold AgentBox run: workspace setup succeeds and the probe command gets `reply`.
+async fn probe_provider(server: &MockServer, reply: ResponseTemplate) {
+    probe_provider_with_delete(server, reply, ResponseTemplate::new(204)).await;
+}
+
+async fn probe_provider_with_delete(
+    server: &MockServer,
+    reply: ResponseTemplate,
+    delete_reply: ResponseTemplate,
+) {
+    Mock::given(method("GET"))
+        .and(path("/deployments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug":"probe-agent","template_build_status":"ready"})),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/probe-agent/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id":"probe-box"})))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/probe-box"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/probe-box/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/probe-box/executions"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            if body["command"].as_str().unwrap().starts_with("mkdir -p") {
+                ResponseTemplate::new(200).set_body_json(
+                    json!({"execution_id":"setup","status":"completed","exit_code":0,"stdout":"","stderr":""}),
+                )
+            } else {
+                reply.clone()
+            }
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/probe-box"))
+        .respond_with(delete_reply)
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+fn probe_output(stdout: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(
+        json!({"execution_id":"run","status":"completed","exit_code":0,"stdout":stdout,"stderr":""}),
+    )
+}
+
+#[tokio::test]
+async fn execution_probe_runs_a_command_through_the_sandbox_run_path() {
+    let server = MockServer::start().await;
+    probe_provider(&server, probe_output("42\nairgap-exec-ok\n")).await;
+    doctor::execution_probe(Arc::new(config(&server)))
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    let script = requests
+        .iter()
+        .find(|r| {
+            r.url.path() == "/tasks/probe-box/files"
+                && r.url
+                    .query_pairs()
+                    .any(|(key, value)| key == "path" && value == "/tmp/airgap-cmd.tar.gz")
+        })
+        .map(archived_script)
+        .unwrap();
+    assert!(script.contains("echo airgap-exec-ok"), "{script}");
+    for request in &requests {
+        assert!(!String::from_utf8_lossy(&request.body).contains("airgap-exec-ok"));
+    }
+}
+
+#[tokio::test]
+async fn execution_probe_fails_on_a_rejected_execution_or_missing_marker() {
+    let server = MockServer::start().await;
+    probe_provider(&server, ResponseTemplate::new(403)).await;
+    let error = doctor::execution_probe(Arc::new(config(&server)))
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("HTTP 403"), "{error:#}");
+
+    let server = MockServer::start().await;
+    probe_provider(&server, probe_output("42\n")).await;
+    let error = doctor::execution_probe(Arc::new(config(&server)))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("probe command"), "{error:#}");
+
+    let server = MockServer::start().await;
+    probe_provider_with_delete(
+        &server,
+        probe_output("42\nairgap-exec-ok\n"),
+        ResponseTemplate::new(403),
+    )
+    .await;
+    let error = doctor::execution_probe(Arc::new(config(&server)))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("remote cleanup failed"),
+        "{error:#}"
+    );
 }

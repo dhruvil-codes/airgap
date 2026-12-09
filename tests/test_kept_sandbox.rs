@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    sync::{Arc, Mutex},
+};
 
 use airgap::{
     config::Config,
@@ -23,7 +27,31 @@ fn agentbox(server: &MockServer) -> AgentBox {
     AgentBox::new(http_client().unwrap(), Arc::new(config))
 }
 
+const COMMAND_ARCHIVE: &str = "/tmp/airgap-cmd.tar.gz";
+const RUN_COMMAND_SCRIPT: &str = "tar -xzf /tmp/airgap-cmd.tar.gz -C /tmp && sh /tmp/airgap-cmd.sh";
+
+/// The single script inside a multipart upload of a gzip tar archive.
+fn archived_script(request: &Request) -> String {
+    let body = &request.body;
+    let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&body[start..end]));
+    let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+    let mut script = String::new();
+    entry.read_to_string(&mut script).unwrap();
+    script
+}
+
+fn is_command_script(request: &Request) -> bool {
+    request
+        .url
+        .query_pairs()
+        .any(|(key, value)| key == "path" && value == COMMAND_ARCHIVE)
+}
+
 /// A provider whose executions finish immediately; commands containing `fail-run` get HTTP 500.
+/// User commands run as `RUN_COMMAND_SCRIPT`, so they are matched in the most recently
+/// uploaded command script.
 async fn provider(server: &MockServer) {
     Mock::given(method("GET"))
         .and(path("/deployments"))
@@ -48,16 +76,27 @@ async fn provider(server: &MockServer) {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
         .mount(server)
         .await;
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
     Mock::given(method("POST"))
         .and(path("/tasks/test-box/files"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .respond_with(move |request: &Request| {
+            if is_command_script(request) {
+                *recorded.lock().unwrap() = archived_script(request);
+            }
+            ResponseTemplate::new(200).set_body_json(json!([]))
+        })
         .mount(server)
         .await;
     Mock::given(method("POST"))
         .and(path("/tasks/test-box/executions"))
-        .respond_with(|request: &Request| {
+        .respond_with(move |request: &Request| {
             let body: Value = request.body_json().unwrap();
-            if body["command"].as_str().unwrap().contains("fail-run") {
+            let mut command = body["command"].as_str().unwrap().to_owned();
+            if command == RUN_COMMAND_SCRIPT {
+                command = script.lock().unwrap().clone();
+            }
+            if command.contains("fail-run") {
                 ResponseTemplate::new(500)
             } else {
                 ResponseTemplate::new(200).set_body_json(
@@ -93,6 +132,27 @@ async fn last_command(server: &MockServer) -> String {
         .unwrap();
     let body: Value = request.body_json().unwrap();
     body["command"].as_str().unwrap().to_owned()
+}
+
+/// (archive uploads, command-script uploads)
+async fn uploads(server: &MockServer) -> (usize, usize) {
+    let requests = server.received_requests().await.unwrap();
+    let files: Vec<&Request> = requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/tasks/test-box/files")
+        .collect();
+    let scripts = files.iter().filter(|r| is_command_script(r)).count();
+    (files.len() - scripts, scripts)
+}
+
+async fn last_script(server: &MockServer) -> String {
+    let requests = server.received_requests().await.unwrap();
+    let request = requests
+        .iter()
+        .rev()
+        .find(|r| is_command_script(r))
+        .unwrap();
+    archived_script(request)
 }
 
 #[tokio::test]
@@ -174,9 +234,10 @@ async fn kept_sandbox_survives_runs_is_owner_scoped_and_closes() {
         .await
         .unwrap();
     assert_eq!(kept.keep_alive_secs, 300);
-    assert_eq!(count(&server, "POST", "/tasks/test-box/files").await, 1);
-    let command = last_command(&server).await;
-    assert!(command.starts_with("cd /workspace") && command.contains("'echo two'"));
+    assert_eq!(uploads(&server).await, (1, 2));
+    assert_eq!(last_command(&server).await, RUN_COMMAND_SCRIPT);
+    let script = last_script(&server).await;
+    assert!(script.contains("cd /workspace") && script.contains("'echo two'"));
     agentbox
         .reuse_kept(
             &id,
@@ -188,7 +249,7 @@ async fn kept_sandbox_survives_runs_is_owner_scoped_and_closes() {
         )
         .await
         .unwrap();
-    assert_eq!(count(&server, "POST", "/tasks/test-box/files").await, 2);
+    assert_eq!(uploads(&server).await, (2, 3));
     assert_eq!(
         count(&server, "POST", "/deployments/test-agent/tasks").await,
         1
