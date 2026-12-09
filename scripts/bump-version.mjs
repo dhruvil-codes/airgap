@@ -219,11 +219,16 @@ export function checkVersions(rootDir, expectedVersion = null) {
 
   for (const target of VERSION_TARGETS) {
     const absPath = path.join(rootDir, target.file);
-    if (!fs.existsSync(absPath)) {
-      mismatches.push({ file: target.file, label: "file", expected, found: "<missing>" });
-      continue;
+    let text;
+    try {
+      text = fs.readFileSync(absPath, "utf8");
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        mismatches.push({ file: target.file, label: "file", expected, found: "<missing>" });
+        continue;
+      }
+      throw err;
     }
-    const text = fs.readFileSync(absPath, "utf8");
     for (const rule of target.rules) {
       const match = text.match(rule.pattern);
       if (!match) {
@@ -245,11 +250,16 @@ export function bumpVersions(rootDir, nextVersion, { dryRun = false } = {}) {
 
   for (const target of VERSION_TARGETS) {
     const absPath = path.join(rootDir, target.file);
-    if (!fs.existsSync(absPath)) {
-      errors.push(`${target.file}: file not found`);
-      continue;
+    let original;
+    try {
+      original = fs.readFileSync(absPath, "utf8");
+    } catch (err) {
+      if (err && err.code === "ENOENT") {
+        errors.push(`${target.file}: file not found`);
+        continue;
+      }
+      throw err;
     }
-    const original = fs.readFileSync(absPath, "utf8");
     let current = original;
     let fileOk = true;
 
