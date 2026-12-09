@@ -359,6 +359,7 @@ pub async fn verify(
                     timeout_secs: request.timeout_secs,
                     keep_alive_secs: None,
                     sandbox_id: None,
+                    network: None,
                     max_output_chars: Some(1_000_000),
                 },
                 default_timeout,
