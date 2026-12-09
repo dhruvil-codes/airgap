@@ -78,23 +78,36 @@ fn sandbox_summary(
         );
     }
     card.divider();
+    let stdout_truncated = value["stdout_truncated"].as_bool() == Some(true);
+    let stderr_truncated = value["stderr_truncated"].as_bool() == Some(true);
     if passed {
         card.text("OUTPUT");
-        card.output(stdout, value["stdout_truncated"].as_bool());
+        card.output(stdout, Some(stdout_truncated));
+        if stderr_truncated {
+            card.text("(stderr truncated)");
+        }
     } else {
-        let (output, truncated) = if stderr.trim().is_empty() {
-            (stdout, value["stdout_truncated"].as_bool())
+        let (output, truncated, other_truncated) = if stderr.trim().is_empty() {
+            (stdout, stdout_truncated, stderr_truncated)
         } else {
-            (stderr, value["stderr_truncated"].as_bool())
+            (stderr, stderr_truncated, stdout_truncated)
         };
         card.text("DIAGNOSTIC TRACE");
-        card.output(output, truncated);
+        card.output(output, Some(truncated));
+        if other_truncated {
+            card.text(if stderr.trim().is_empty() {
+                "(stderr truncated)"
+            } else {
+                "(stdout truncated)"
+            });
+        }
         card.divider();
         card.text("💡 REMEDY");
         card.text(&sandbox_remedy(
             exit_code,
             output,
             &format!("{stdout}\n{stderr}"),
+            stdout_truncated || stderr_truncated,
         ));
     }
     card.cleanup_warning(value);
@@ -112,7 +125,10 @@ fn sandbox_summary(
 const OOM_REMEDY: &str = "Process was terminated by SIGKILL (Out of Memory). Try allocating more memory with GMI_AGENTBOX_INSTANCE_TYPE=gmi.sandbox.large or running fewer parallel workers.";
 
 /// `output` is the stream shown to the agent; `all_output` is stdout and stderr combined.
-fn sandbox_remedy(exit_code: i64, output: &str, all_output: &str) -> String {
+fn sandbox_remedy(exit_code: i64, output: &str, all_output: &str, truncated: bool) -> String {
+    if exit_code == 0 && truncated {
+        return "Command exited 0, but stdout or stderr exceeded the capture limit and was truncated. Reduce output volume or write logs to a file.".into();
+    }
     let lower = output.to_ascii_lowercase();
     let failed_tests = sandbox::test_counts(all_output)
         .1
@@ -240,6 +256,9 @@ fn verify_summary(
             "FALLBACK: ran via {fallback} fallback after a provider execution error; patch applied and tested inside microVM."
         ));
     }
+    if let Some(receipt) = receipt_line(&value["evidence_receipt"]) {
+        card.text(&receipt);
+    }
     card.text(
         "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox.",
     );
@@ -355,9 +374,23 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
     }
 
     card.divider();
+    if let Some(receipt) = receipt_line(&value["evidence_receipt"]) {
+        card.text(&receipt);
+    }
     card.text("🔒 Native Remote Clone + SHA-Pinned Checkout. Zero local files read or modified.");
     card.text("Verified by airgap · https://www.useairgap.dev");
     card.finish()
+}
+
+fn receipt_line(receipt: &serde_json::Value) -> Option<String> {
+    let sha = receipt["receipt_sha256"].as_str()?;
+    let short = &sha[..sha.len().min(16)];
+    let status = if receipt["signature"].as_str().is_some() {
+        "signed"
+    } else {
+        "unsigned"
+    };
+    Some(format!("RECEIPT: sha256:{short}... ({status})"))
 }
 
 fn supply_summary(value: &serde_json::Value, elapsed_ms: u64) -> String {
@@ -769,6 +802,73 @@ mod tests {
         assert_card(&out);
         assert!(out.contains("Pass Rate: 0% ["), "{out}");
         assert!(!flat(&out).contains("OUTPUT (last 20 lines)"));
+    }
+
+    #[test]
+    fn sandbox_card_flags_stderr_truncation_and_remedy() {
+        let truncated_pass = json!({
+            "exit_code": 0,
+            "passed": true,
+            "stdout": "ok",
+            "stderr": "noisy",
+            "stdout_truncated": false,
+            "stderr_truncated": true,
+            "duration_ms": 12
+        });
+        let out = sandbox(&truncated_pass);
+        assert_card(&out);
+        assert!(flat(&out).contains("(stderr truncated)"), "{out}");
+
+        let truncated_fail = json!({
+            "exit_code": 0,
+            "passed": false,
+            "stdout": "",
+            "stderr": "flood",
+            "stdout_truncated": false,
+            "stderr_truncated": true,
+            "duration_ms": 12
+        });
+        let out = sandbox(&truncated_fail);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(text.contains("(output truncated)"), "{text}");
+        assert!(
+            text.contains("stdout or stderr exceeded the capture limit"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn pr_verify_card_displays_receipt_digest_and_signature_status() {
+        let value = json!({
+            "status": "verified",
+            "duration_ms": 42,
+            "pr": {"owner": "acme", "repo": "demo", "number": 9},
+            "head_sha": "abcdef1234567890",
+            "image": "python:3.12-bookworm",
+            "injection_scan": {"threat_level": "clean", "is_safe": true},
+            "supply_audit": {"flagged_scripts": []},
+            "tests_passed": 3,
+            "tests_failed": 0,
+            "command_passed": true,
+            "execution": {"exit_code": 0, "stdout": "", "stderr": ""},
+            "evidence_receipt": {
+                "receipt_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "signature": "ed25519:deadbeef"
+            }
+        });
+        let out = format_summary(
+            &Summary::PrVerify {
+                instance_type: "gmi.sandbox.medium".into(),
+            },
+            &value,
+            42,
+        );
+        assert_card(&out);
+        assert!(
+            flat(&out).contains("RECEIPT: sha256:0123456789abcdef... (signed)"),
+            "{out}"
+        );
     }
 
     #[test]
