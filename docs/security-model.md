@@ -43,7 +43,7 @@ Forced termination, an outage or a lost create response can prevent cleanup. San
 
 Secret scanners can miss credentials and redact harmless text. Manifest checks are heuristics without package-source or transitive-dependency analysis. With `osv: true`, `airgap_audit_supply` sends exact pinned package names, ecosystems and versions to OSV.dev and reports its advisories; it never sends manifest text or paths. Model classifiers and audits can produce false positives or false negatives. Never use those outputs as authorization to disclose data or perform sensitive actions.
 
-Hostile tests can forge stdout, summaries and exit codes. A successful test command does not prove that every intended test ran. Receipts detect changes to the recorded data; an unsigned receipt cannot prove who produced it or that remote execution occurred.
+Hostile tests can forge stdout, summaries and exit codes. A successful test command does not prove that every intended test ran. Receipts detect changes to the recorded data. A signed receipt proves possession of the signing key when the verifier pins its public key, but no receipt proves that remote execution occurred.
 
 ## Disclosure
 

@@ -169,6 +169,76 @@ fn exec_prints_help_and_rejects_bad_input_before_any_network_call() {
     }
 }
 
+#[test]
+fn verify_receipt_checks_the_digest_and_reports_unsigned() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut receipt = airgap::receipt::Receipt {
+        schema_version: 1,
+        provider: "gmi".into(),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        input_sha256: "a".repeat(64),
+        output_sha256: "b".repeat(64),
+        duration_ms: 12,
+        provider_token_usage: None,
+        sha256: String::new(),
+        signer: None,
+        signature: None,
+    };
+    receipt.sha256 = airgap::receipt::fingerprint(&receipt).unwrap();
+    let path = cwd.path().join("receipt.json");
+    fs::write(&path, serde_json::to_string(&receipt).unwrap()).unwrap();
+
+    let output = command(cwd.path(), home.path())
+        .args(["verify-receipt", "--file"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Digest     verified"), "{stdout}");
+    assert!(stdout.contains("Signature  unsigned"), "{stdout}");
+
+    let help = command(cwd.path(), home.path())
+        .args(["verify-receipt", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("PUBLIC key"));
+
+    let big = cwd.path().join("big.json");
+    fs::write(&big, "x".repeat(2 * 1024 * 1024 + 1)).unwrap();
+    let output = command(cwd.path(), home.path())
+        .args(["verify-receipt", "--file"])
+        .arg(&big)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("2 MiB"));
+
+    let output = command(cwd.path(), home.path())
+        .args(["verify-receipt", "--file"])
+        .arg(&path)
+        .arg("--public-key")
+        .arg("0".repeat(64))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+
+    receipt.provider = "other".into();
+    fs::write(&path, serde_json::to_string(&receipt).unwrap()).unwrap();
+    let output = command(cwd.path(), home.path())
+        .args(["verify-receipt", "--file"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+}
+
 fn command_with_stdin(cwd: &std::path::Path, home: &std::path::Path) -> Command {
     let mut command = command(cwd, home);
     command.stdin(Stdio::piped()).stdout(Stdio::piped());

@@ -33,7 +33,7 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?m)["']?\b(?P<key>(?:"#,
-        r"(?:[A-Za-z0-9]+[_-])*(?i:api[_-]?key|access[_-]?key|secret|token|password|passwd|credentials?|authorization)",
+        r"(?:[A-Za-z0-9]+[_-])*(?i:api[_-]?key|access[_-]?key|receipt[_-]?key|secret|token|password|passwd|credentials?|authorization)",
         r"|[A-Za-z0-9]*[a-z0-9](?:Api_?Key|Access_?Key|Secret|Token|Password|Passwd|Credentials?|Authorization)",
         r")(?:[_-][A-Za-z0-9]+|[A-Z][a-z0-9]+)*)\b",
         r#"["']?[ \t]*[:=][ \t]*(?i:bearer[ \t]+)?(?:"(?P<double>(?:\\.|[^"\\\r\n])*)(?:"|$)|'(?P<single>(?:\\.|[^'\\\r\n])*)(?:'|$)|(?P<plain>[^\s,;#}\r\n]+))"#,

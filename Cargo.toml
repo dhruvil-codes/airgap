@@ -33,6 +33,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 dotenvy = "0.15"
 toml = "1.2"
 ignore = "0.4.25"
+ed25519-dalek = "2"
 
 [dev-dependencies]
 wiremock = "0.6"

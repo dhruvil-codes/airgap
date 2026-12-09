@@ -77,6 +77,29 @@ fn delimited_and_camel_case_credential_keys_are_redacted() {
 }
 
 #[test]
+fn receipt_signing_keys_are_redacted() {
+    // Low-entropy values so only the assignment rule can match them.
+    let hex = "ab".repeat(32);
+    let base64 = format!("{}=", "A".repeat(43));
+    for (input, secret) in [
+        (format!("AIRGAP_RECEIPT_KEY={hex}"), hex.as_str()),
+        (format!("AIRGAP_RECEIPT_KEY=\"{hex}\""), hex.as_str()),
+        (
+            format!(r#"{{"AIRGAP_RECEIPT_KEY":"{base64}"}}"#),
+            base64.as_str(),
+        ),
+    ] {
+        let result = redact(&input);
+        assert!(
+            !result.sanitized_text.contains(secret),
+            "{input} -> {}",
+            result.sanitized_text
+        );
+        assert!(result.sanitized_text.contains("[REDACTED]"), "{input}");
+    }
+}
+
+#[test]
 fn private_keys_are_redacted_including_incomplete_keys() {
     for input in ["before\n-----BEGIN OPENSSH PRIVATE KEY-----\nabc123\n-----END OPENSSH PRIVATE KEY-----\nafter", "-----BEGIN RSA PRIVATE KEY-----\ntruncated"] {
         let result = redact(input);
