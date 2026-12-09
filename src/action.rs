@@ -12,7 +12,7 @@ use crate::{
     tools::pr::{self, parse_pr_target, PrTarget, PrVerifyRequest},
 };
 
-pub const HELP: &str = "Usage: airgap verify-pr --repo OWNER/REPO --pr NUMBER [options]\n\nVerifies one GitHub pull request in a microVM and prints the result card.\n\n  --test-command CMD   Run CMD instead of the detected test suite\n  --build-command CMD  Run CMD before the tests\n  --image IMAGE        Container image override\n  --timeout SECS       Execution timeout (1..=1800)\n  --no-comment         Do not post or update the PR comment\n  --no-fail            Exit 0 even when the PR is not verified\n\nKeys come from GMI_AGENTBOX_API_KEY (or GMI_API_KEY), GMI_MAAS_API_KEY, and\nGITHUB_TOKEN (or GH_TOKEN) for the comment. The command exits 1 when the PR is\nnot verified, or 2 when the call itself fails.";
+pub const HELP: &str = "Usage: airgap verify-pr --repo OWNER/REPO --pr NUMBER [options]\n\nVerifies one GitHub pull request in a microVM and prints the result card.\n\n  --test-command CMD   Run CMD instead of the detected test suite\n  --build-command CMD  Run CMD before the tests\n  --image IMAGE        Container image override\n  --timeout SECS       Execution timeout (1..=1800)\n  --receipt-out PATH   Write the evidence receipt JSON to PATH\n  --no-comment         Do not post or update the PR comment\n  --no-fail            Exit 0 even when the PR is not verified\n\nKeys come from GMI_AGENTBOX_API_KEY (or GMI_API_KEY), GMI_MAAS_API_KEY, and\nGITHUB_TOKEN (or GH_TOKEN) for the comment. The command exits 1 when the PR is\nnot verified, or 2 when the call itself fails.";
 
 const GITHUB_API_BASE: &str = "https://api.github.com";
 const COMMENT_MARKER: &str = "<!-- airgap-verify -->";
@@ -27,6 +27,7 @@ struct Options {
     build_command: Option<String>,
     image: Option<String>,
     timeout: Option<u64>,
+    receipt_out: Option<String>,
     comment: bool,
     fail: bool,
 }
@@ -70,6 +71,12 @@ pub async fn run(args: &[String]) -> Result<i32> {
     // Waits for the remote VM to be deleted, including after Ctrl-C or a cancelled job.
     agentbox.shutdown().await;
     let result = verified?;
+    if let Some(path) = options.receipt_out.as_deref() {
+        let json = serde_json::to_string_pretty(&result.evidence_receipt)
+            .context("cannot serialize evidence receipt")?;
+        std::fs::write(path, format!("{json}\n"))
+            .with_context(|| format!("cannot write evidence receipt to {path}"))?;
+    }
     println!("{}", result.pr_comment_markdown);
     if options.comment {
         let token = config.github_token.as_deref().context(
@@ -98,6 +105,7 @@ fn parse(args: &[String]) -> Result<Options> {
     let mut build_command = None;
     let mut image = None;
     let mut timeout = None;
+    let mut receipt_out = None;
     let mut comment = true;
     let mut fail = true;
     let mut index = 0;
@@ -143,6 +151,10 @@ fn parse(args: &[String]) -> Result<Options> {
                 comment = false;
                 index += 1;
             }
+            "--receipt-out" => {
+                receipt_out = Some(next(args, index)?);
+                index += 2;
+            }
             "--no-fail" => {
                 fail = false;
                 index += 1;
@@ -157,6 +169,7 @@ fn parse(args: &[String]) -> Result<Options> {
         build_command,
         image,
         timeout,
+        receipt_out,
         comment,
         fail,
     })
@@ -358,6 +371,17 @@ mod tests {
         assert_eq!(options.test_command.as_deref(), Some("cargo test"));
         assert!(!options.comment);
         assert!(!options.fail);
+        assert_eq!(options.receipt_out, None);
+        let with_receipt = parse(&[
+            "--repo".into(),
+            "owner/repo".into(),
+            "--pr".into(),
+            "7".into(),
+            "--receipt-out".into(),
+            "receipt.json".into(),
+        ])
+        .unwrap();
+        assert_eq!(with_receipt.receipt_out.as_deref(), Some("receipt.json"));
         assert!(parse(&["--repo".into()]).is_err());
         assert!(parse(&["--repo".into(), "owner/repo".into()]).is_err());
         assert!(parse(&["--bogus".into()]).is_err());

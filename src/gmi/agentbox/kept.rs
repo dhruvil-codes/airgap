@@ -59,6 +59,7 @@ struct Kept {
     owner: Arc<str>,
     sandbox: SandboxHandle,
     image: String,
+    network: crate::network::NetworkPolicy,
     // The credentials that created the task; later calls and cleanup use the same ones.
     config: Arc<Config>,
     created: Instant,
@@ -228,10 +229,6 @@ impl AgentBox {
         validate_command(&command)?;
         validate_files(&files)?;
         self.check_upload(&command, &files)?;
-        ensure!(
-            self.network.is_open(),
-            "a kept sandbox keeps the network policy it was created with; start a new sandbox to change it"
-        );
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         let (task_id, config, busy, created) = {
             let mut state = self.kept.lock();
@@ -242,6 +239,11 @@ impl AgentBox {
                 .context(
                     "unknown or expired sandbox_id; start a new sandbox with keep_alive_secs",
                 )?;
+            ensure!(
+                self.network.is_open() || self.network == kept.network,
+                "a kept sandbox keeps the network policy it was created with ({}); start a new sandbox to change it",
+                kept.network.describe()
+            );
             if let Some(image) = &image {
                 ensure!(
                     *image == kept.image,
@@ -320,7 +322,8 @@ impl AgentBox {
                 })
             };
             let result = match (result, info) {
-                (Ok(mut execution), Some(info)) => {
+                (Ok(execution), Some(info)) => {
+                    let mut execution = this.with_note(execution);
                     execution.duration_ms = start.elapsed().as_millis() as u64;
                     Ok((execution, info))
                 }
@@ -376,6 +379,7 @@ impl AgentBox {
             owner: self.owner.clone(),
             sandbox,
             image,
+            network: self.network.clone(),
             config: self.config.clone(),
             created: now,
             keep_alive: Duration::from_secs(keep_alive_secs),

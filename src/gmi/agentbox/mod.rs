@@ -596,7 +596,9 @@ impl AgentBox {
     fn finish(&self, raw: RawOutput, start: Instant) -> ExecutionResult {
         let stdout = self.sanitize(&String::from_utf8_lossy(&raw.stdout));
         let stderr = self.sanitize(&String::from_utf8_lossy(&raw.stderr));
-        let passed = crate::tools::sandbox::output_passed(raw.exit_code.into(), &stdout, &stderr);
+        let passed = !raw.stdout_truncated
+            && !raw.stderr_truncated
+            && crate::tools::sandbox::output_passed(raw.exit_code.into(), &stdout, &stderr);
         ExecutionResult {
             exit_code: raw.exit_code,
             stdout,
@@ -674,28 +676,28 @@ impl AgentBox {
                             .and_then(Value::as_str)
                             .unwrap_or(""),
                     );
+                    let stdout_truncated = execution
+                        .get("stdout_truncated")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let stderr_truncated = execution
+                        .get("stderr_truncated")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
                     let passed = !matches!(
                         status,
                         "failed" | "error" | "cancelled" | "canceled" | "timed_out"
-                    ) && crate::tools::sandbox::output_passed(
-                        exit_code.into(),
-                        &stdout,
-                        &stderr,
-                    );
+                    ) && !stdout_truncated
+                        && !stderr_truncated
+                        && crate::tools::sandbox::output_passed(exit_code.into(), &stdout, &stderr);
                     return Ok(ExecutionResult {
                         exit_code,
                         stdout,
                         stderr,
                         duration_ms: start.elapsed().as_millis() as u64,
                         passed,
-                        stdout_truncated: execution
-                            .get("stdout_truncated")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false),
-                        stderr_truncated: execution
-                            .get("stderr_truncated")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false),
+                        stdout_truncated,
+                        stderr_truncated,
                         cleanup_warning: None,
                         sandbox_note: None,
                     });
