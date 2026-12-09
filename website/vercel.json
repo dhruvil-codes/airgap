@@ -129,6 +129,14 @@
       "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/sandbox-cost>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
     },
     {
+      "source": "/guides/firecracker-vs-mcp-servers.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/firecracker-vs-mcp-servers>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/cursor-claude-mcp-injection-scanner.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/cursor-claude-mcp-injection-scanner>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
       "source": "/(llms|llms-full)\\.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
@@ -180,7 +188,7 @@
     { "source": "/api", "destination": "/api/router?route=/api" },
     { "source": "/api/:path*", "destination": "/api/router?route=/api/:path*" },
     { "source": "/:page(docs|guides|about|contact|privacy|terms|conditions)", "destination": "/:page/index.html" },
-    { "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost)", "destination": "/guides/:page/index.html" },
+    { "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost|firecracker-vs-mcp-servers|cursor-claude-mcp-injection-scanner)", "destination": "/guides/:page/index.html" },
     {
       "source": "/:path*",
       "has": [{ "type": "header", "key": "accept", "value": ".*(text/markdown|application/json).*" }],
