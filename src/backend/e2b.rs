@@ -9,7 +9,11 @@ use reqwest::{multipart, Client, RequestBuilder, StatusCode};
 use serde_json::{json, Value};
 
 use super::{push_capped, RawOutput, SandboxHandle};
-use crate::{config::Config, gmi::response_json};
+use crate::{
+    config::Config,
+    gmi::response_json,
+    network::{NetworkMode, NetworkPolicy},
+};
 
 const ENVD_PORT: &str = "49983";
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
@@ -55,15 +59,31 @@ pub fn frame(message: &Value) -> Vec<u8> {
     framed
 }
 
-pub async fn create(client: &Client, config: &Config, lifetime_secs: u64) -> Result<SandboxHandle> {
+pub async fn create(
+    client: &Client,
+    config: &Config,
+    lifetime_secs: u64,
+    network: &NetworkPolicy,
+) -> Result<SandboxHandle> {
+    let mut body = json!({
+        "templateID": config.e2b_template,
+        "timeout": lifetime_secs,
+        "metadata": {"application": "airgap"}
+    });
+    match network {
+        NetworkPolicy::Mode(NetworkMode::Open) => {}
+        NetworkPolicy::Mode(NetworkMode::None) => body["allow_internet_access"] = json!(false),
+        NetworkPolicy::Allow(list) => {
+            body["network"] = json!({
+                "allowOut": list.allow,
+                "denyOut": ["0.0.0.0/0"],
+            });
+        }
+    }
     let response = client
         .post(format!("{}/v2/sandboxes", config.e2b_api_url))
         .header("X-API-Key", api_key(config)?)
-        .json(&json!({
-            "templateID": config.e2b_template,
-            "timeout": lifetime_secs,
-            "metadata": {"application": "airgap"}
-        }))
+        .json(&body)
         .timeout(Duration::from_secs(120))
         .send()
         .await

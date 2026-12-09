@@ -11,6 +11,7 @@ use airgap::{
         agentbox::{AgentBox, Files},
         http_client,
     },
+    network::{NetworkAllowlist, NetworkMode, NetworkPolicy},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
@@ -177,6 +178,7 @@ async fn e2b_run_uploads_executes_as_root_and_deletes() {
     let body: Value = created[0].body_json().unwrap();
     assert_eq!(body["templateID"], "base");
     assert_eq!(body["timeout"], 210);
+    assert!(body.get("network").is_none() && body.get("allow_internet_access").is_none());
 
     let uploads = requests(&server, "POST", "/files").await;
     assert_eq!(uploads.len(), 2, "archive, then the command script");
@@ -339,7 +341,12 @@ fn backend_selection_is_validated_and_ignored_in_workspace_env_files() {
 
 #[test]
 fn docker_containers_get_no_mounts_and_capped_resources() {
-    let args = docker::run_args("docker.io/library/python:3.12-bookworm", 3600).unwrap();
+    let args = docker::run_args(
+        "docker.io/library/python:3.12-bookworm",
+        3600,
+        &NetworkPolicy::default(),
+    )
+    .unwrap();
     for flag in [
         "-v",
         "--volume",
@@ -364,5 +371,41 @@ fn docker_containers_get_no_mounts_and_capped_resources() {
         assert!(joined.contains(expected), "{expected}");
     }
     assert!(joined.ends_with("3600"));
-    assert!(docker::run_args("--privileged", 60).is_err());
+    assert!(docker::run_args("--privileged", 60, &NetworkPolicy::default()).is_err());
+
+    let isolated = docker::run_args("alpine", 60, &NetworkPolicy::Mode(NetworkMode::None)).unwrap();
+    assert!(isolated.join(" ").contains("--network none"));
+    let allowlist = NetworkPolicy::Allow(NetworkAllowlist {
+        allow: vec!["registry.npmjs.org".into()],
+    });
+    assert!(docker::run_args("alpine", 60, &allowlist).is_err());
+}
+
+#[tokio::test]
+async fn e2b_network_policy_is_sent_to_the_create_endpoint() {
+    for (policy, expected) in [
+        (
+            NetworkPolicy::Mode(NetworkMode::None),
+            json!({"allow_internet_access": false}),
+        ),
+        (
+            NetworkPolicy::Allow(NetworkAllowlist {
+                allow: vec!["registry.npmjs.org".into()],
+            }),
+            json!({"network": {"allowOut": ["registry.npmjs.org"], "denyOut": ["0.0.0.0/0"]}}),
+        ),
+    ] {
+        let server = MockServer::start().await;
+        provider(&server).await;
+        agentbox(e2b_config(&server))
+            .with_network(policy)
+            .run("python main.py".into(), files(), None, 30)
+            .await
+            .unwrap();
+        let created = requests(&server, "POST", "/v2/sandboxes").await;
+        let body: Value = created[0].body_json().unwrap();
+        for (key, value) in expected.as_object().unwrap() {
+            assert_eq!(&body[key], value, "{key}");
+        }
+    }
 }

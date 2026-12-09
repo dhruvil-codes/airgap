@@ -176,6 +176,7 @@ async fn run_resolves_directory_snapshot_when_starting_kept_sandbox() {
             timeout_secs: Some(60),
             keep_alive_secs: Some(120),
             sandbox_id: None,
+            network: None,
         },
         60,
     )

@@ -11,7 +11,10 @@ use tokio::{
 };
 
 use super::{push_capped, RawOutput, SandboxHandle};
-use crate::gmi::agentbox::shell_quote;
+use crate::{
+    gmi::agentbox::shell_quote,
+    network::{NetworkMode, NetworkPolicy},
+};
 
 /// Capabilities package managers need as root; every other one is dropped.
 const CAPABILITIES: [&str; 7] = [
@@ -25,7 +28,7 @@ const CAPABILITIES: [&str; 7] = [
 ];
 
 /// `docker run` arguments for a disposable container that removes itself after `lifetime_secs`.
-pub fn run_args(image: &str, lifetime_secs: u64) -> Result<Vec<String>> {
+pub fn run_args(image: &str, lifetime_secs: u64, network: &NetworkPolicy) -> Result<Vec<String>> {
     // A leading dash would be parsed as a docker option.
     ensure!(!image.starts_with('-'), "invalid image reference");
     let mut args: Vec<String> = [
@@ -39,6 +42,15 @@ pub fn run_args(image: &str, lifetime_secs: u64) -> Result<Vec<String>> {
     ]
     .map(String::from)
     .into();
+    match network {
+        NetworkPolicy::Mode(NetworkMode::Open) => {}
+        NetworkPolicy::Mode(NetworkMode::None) => {
+            args.extend(["--network".into(), "none".into()]);
+        }
+        NetworkPolicy::Allow(_) => {
+            bail!("the Docker backend cannot enforce an egress allowlist")
+        }
+    }
     for capability in CAPABILITIES {
         args.extend(["--cap-add".into(), capability.into()]);
     }
@@ -131,8 +143,12 @@ fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 
-pub async fn launch(image: &str, lifetime_secs: u64) -> Result<SandboxHandle> {
-    let output = docker(run_args(image, lifetime_secs)?, None).await?;
+pub async fn launch(
+    image: &str,
+    lifetime_secs: u64,
+    network: &NetworkPolicy,
+) -> Result<SandboxHandle> {
+    let output = docker(run_args(image, lifetime_secs, network)?, None).await?;
     if output.exit_code != 0 {
         return Err(failure("docker run", &output));
     }

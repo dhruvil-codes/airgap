@@ -33,7 +33,7 @@ The explicit `setup`/`init` commands write local editor configuration and routin
 - Provider errors omit raw response bodies. Returned logs receive heuristic redaction and exact replacement of configured provider keys.
 - Contradictory classifier output, missing exit codes and invalid model JSON cannot become successful verification.
 
-These controls are enforced by this client. Image trust, sandbox isolation, network egress (including cloud metadata endpoints such as `169.254.169.254`), provider retention and account authorization remain separate responsibilities of the sandbox provider.
+These controls are enforced by this client. The optional `network` policy is enforced only where the backend exposes egress control, and an unsupported policy fails the call. Image trust, sandbox isolation, egress at the provider edge (including cloud metadata endpoints such as `169.254.169.254`), provider retention and account authorization remain separate responsibilities of the sandbox provider.
 
 ## Residual risks
 

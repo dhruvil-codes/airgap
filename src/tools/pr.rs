@@ -16,6 +16,7 @@ use crate::{
         maas::Maas,
         response_json,
     },
+    network::NetworkPolicy,
     receipt::Receipt,
     tools::{
         injection::{self, InjectionRequest, InjectionResult, ThreatLevel},
@@ -70,6 +71,11 @@ pub struct PrVerifyRequest {
     #[schemars(range(min = 1000, max = 1000000))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_chars: Option<usize>,
+    /// Egress policy for the verification microVM: "open" (default), "none", or
+    /// {"allow": ["registry.npmjs.org"]}. The clone and package installs need network, so "none"
+    /// usually fails. GMI AgentBox supports only "open"; Docker supports "open" and "none";
+    /// E2B supports all three. A backend that cannot enforce it fails the call.
+    pub network: Option<NetworkPolicy>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -276,6 +282,10 @@ pub async fn verify_pr_with_api_base(
     request: PrVerifyRequest,
 ) -> Result<PrVerifyResult> {
     let started = Instant::now();
+    let scoped = (*agentbox)
+        .clone()
+        .with_network(request.network.clone().unwrap_or_default());
+    let agentbox = &scoped;
     let target = parse_pr_target(&request)?;
 
     if let Some(cmd) = request.test_command.as_deref() {
