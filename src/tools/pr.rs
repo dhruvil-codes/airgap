@@ -93,6 +93,7 @@ impl Default for PrVerifyRequest {
             fail_on_supply_risk: true,
             allow_install_scripts: false,
             max_output_chars: None,
+            network: None,
         }
     }
 }
