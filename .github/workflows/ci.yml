@@ -32,6 +32,10 @@ jobs:
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Check version sync and npm launcher tests
+        run: |
+          node scripts/bump-version.mjs --check
+          node --test npm/test/launcher.test.js scripts/bump-version.test.mjs
       - name: Check release packaging
         shell: pwsh
         run: ./scripts/test-package-release.ps1
