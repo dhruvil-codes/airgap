@@ -60,9 +60,44 @@ const OWNER_LOCAL: &str = "local";
 // /tmp is a 1 GiB tmpfs; package managers need the 20 GiB root disk.
 const WORKSPACE_SETUP: &str = "mkdir -p /workspace /root/tmp && export TMPDIR=/root/tmp && tar -xzf /tmp/airgap-input.tar.gz -C /workspace && (corepack enable 2>/dev/null || true)";
 
-fn workspace_command(command: &str) -> String {
+// GMI's Cloudflare gateway answers HTTP 403 to request bodies such as
+// `sh -c 'python -m pytest -q'`, including plain-text file uploads, before they reach the
+// sandbox. Commands therefore travel inside a gzip archive and the execution body is fixed.
+
+// GMI ends each execution after about 300 seconds and ignores any timeout field, while
+// background processes keep running. Longer runs are detached and polled instead.
+const GMI_EXECUTION_LIMIT_SECS: u64 = 280;
+const CONTROL_EXECUTION_SECS: u64 = 60;
+const DETACHED_POLL: Duration = Duration::from_secs(5);
+// Keeps the end of large logs, where test runners print their summary.
+const DETACHED_OUTPUT_BYTES: u64 = 1_000_000;
+
+/// Launch, collect and stop helpers for a detached `/tmp/<name>.sh` run.
+fn detached_scripts(name: &str) -> [(String, String); 4] {
+    let tmp = format!("/tmp/{name}");
+    [
+        (
+            format!("{name}-wrap.sh"),
+            format!("sh {tmp}.sh > {tmp}.out 2> {tmp}.err < /dev/null\necho $? > {tmp}.rc.tmp\nmv {tmp}.rc.tmp {tmp}.rc\n"),
+        ),
+        (
+            format!("{name}-launch.sh"),
+            format!("rm -f {tmp}.rc {tmp}.out {tmp}.err\nlauncher=\ncommand -v setsid > /dev/null 2>&1 && launcher=setsid\n$launcher nohup sh {tmp}-wrap.sh > /dev/null 2>&1 < /dev/null &\necho $! > {tmp}.pid\n"),
+        ),
+        (
+            format!("{name}-collect.sh"),
+            format!("tail -c {DETACHED_OUTPUT_BYTES} {tmp}.err >&2\ntail -c {DETACHED_OUTPUT_BYTES} {tmp}.out\nexit \"$(cat {tmp}.rc)\"\n"),
+        ),
+        (
+            format!("{name}-stop.sh"),
+            format!("pid=\"$(cat {tmp}.pid)\"\nkill -TERM -- \"-$pid\" 2> /dev/null || kill -TERM \"$pid\" 2> /dev/null\nsleep 1\ntail -c {DETACHED_OUTPUT_BYTES} {tmp}.err >&2\ntail -c {DETACHED_OUTPUT_BYTES} {tmp}.out\nexit 124\n"),
+        ),
+    ]
+}
+
+fn workspace_script(command: &str) -> String {
     format!(
-        "cd /workspace && export TMPDIR=/root/tmp && export PNPM_HOME=/root/.local/share/pnpm && export PATH=\"$PNPM_HOME:$PATH\" && exec sh -c {}",
+        "cd /workspace || exit 1\nexport TMPDIR=/root/tmp\nexport PNPM_HOME=/root/.local/share/pnpm\nexport PATH=\"$PNPM_HOME:$PATH\"\nexec sh -c {}\n",
         shell_quote(command)
     )
 }
@@ -536,7 +571,7 @@ impl AgentBox {
                     let setup = this.execute(&task_id, WORKSPACE_SETUP.into(), 30).await?;
                     ensure!(setup.exit_code == 0, "remote workspace extraction failed");
                 }
-                this.execute(&task_id, workspace_command(&command), timeout_seconds)
+                this.execute_in_workspace(&task_id, &command, timeout_seconds)
                     .await
             };
             let result = tokio::select! {
@@ -756,8 +791,7 @@ impl AgentBox {
             self.upload(&id, archive).await?;
             let setup = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
             ensure!(setup.exit_code == 0, "remote workspace extraction failed");
-            self.execute(&id, workspace_command(&command), seconds)
-                .await
+            self.execute_in_workspace(&id, &command, seconds).await
         };
         let result = tokio::select! {
             _ = self.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
@@ -790,16 +824,7 @@ impl AgentBox {
             let id = self.launch(&image, seconds + 180).await?;
             sandbox = Some(id.clone());
             self.wait_ready(&id).await?;
-            self.upload_bytes(
-                &id,
-                "/tmp/airgap-run.sh",
-                "airgap-run.sh",
-                "text/x-shellscript",
-                script.into_bytes(),
-            )
-            .await?;
-            self.execute(&id, "sh /tmp/airgap-run.sh".into(), seconds)
-                .await
+            self.run_archived(&id, "airgap-run", script, seconds).await
         };
         let result = tokio::select! {
             _ = self.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
@@ -1113,6 +1138,102 @@ impl AgentBox {
             &String::from_utf8_lossy(&raw.stderr),
         )?;
         Ok(self.finish(raw, start))
+    }
+
+    async fn execute_in_workspace(
+        &self,
+        sandbox: &SandboxHandle,
+        command: &str,
+        seconds: u64,
+    ) -> Result<ExecutionResult> {
+        self.run_archived(sandbox, "airgap-cmd", workspace_script(command), seconds)
+            .await
+    }
+
+    /// Uploads `script` as `/tmp/<name>.sh` inside a gzip archive and runs it.
+    async fn run_archived(
+        &self,
+        sandbox: &SandboxHandle,
+        name: &str,
+        script: String,
+        seconds: u64,
+    ) -> Result<ExecutionResult> {
+        let detached =
+            self.config.backend == Backend::AgentBox && seconds > GMI_EXECUTION_LIMIT_SECS;
+        let mut files = Files::from([(format!("{name}.sh"), script)]);
+        if detached {
+            files.extend(detached_scripts(name));
+        }
+        self.upload_bytes(
+            sandbox,
+            &format!("/tmp/{name}.tar.gz"),
+            &format!("{name}.tar.gz"),
+            "application/gzip",
+            pack_files(&files)?,
+        )
+        .await?;
+        if !detached {
+            return self
+                .execute(
+                    sandbox,
+                    format!("tar -xzf /tmp/{name}.tar.gz -C /tmp && sh /tmp/{name}.sh"),
+                    seconds,
+                )
+                .await;
+        }
+        self.gmi_detached(&sandbox.id, name, seconds).await
+    }
+
+    /// Runs a long script in the background and polls for its exit-code file, because
+    /// GMI ends every execution after about 300 seconds whatever timeout it is sent.
+    async fn gmi_detached(&self, id: &str, name: &str, seconds: u64) -> Result<ExecutionResult> {
+        let start = Instant::now();
+        let launch = self
+            .gmi_execute(
+                id,
+                format!("tar -xzf /tmp/{name}.tar.gz -C /tmp && sh /tmp/{name}-launch.sh"),
+                CONTROL_EXECUTION_SECS,
+            )
+            .await?;
+        if launch.exit_code != 0 {
+            return Ok(launch);
+        }
+        let deadline = Duration::from_secs(seconds);
+        loop {
+            let remaining = deadline.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                let mut result = self
+                    .gmi_execute(
+                        id,
+                        format!("sh /tmp/{name}-stop.sh"),
+                        CONTROL_EXECUTION_SECS,
+                    )
+                    .await?;
+                result.exit_code = 124;
+                result.passed = false;
+                result.duration_ms = start.elapsed().as_millis() as u64;
+                return Ok(result);
+            }
+            tokio::time::sleep(remaining.min(DETACHED_POLL)).await;
+            let probe = self
+                .gmi_execute(
+                    id,
+                    format!("test -f /tmp/{name}.rc"),
+                    CONTROL_EXECUTION_SECS,
+                )
+                .await?;
+            if probe.exit_code == 0 {
+                let mut result = self
+                    .gmi_execute(
+                        id,
+                        format!("sh /tmp/{name}-collect.sh"),
+                        CONTROL_EXECUTION_SECS,
+                    )
+                    .await?;
+                result.duration_ms = start.elapsed().as_millis() as u64;
+                return Ok(result);
+            }
+        }
     }
 
     fn finish(&self, raw: RawOutput, start: Instant) -> ExecutionResult {

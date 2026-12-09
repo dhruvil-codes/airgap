@@ -22,8 +22,8 @@ pub fn http_client() -> Result<Client> {
 pub async fn response_json(mut response: Response, operation: &str) -> Result<Value> {
     let status = response.status();
     if !status.is_success() {
-        // Provider errors may echo credentials or arbitrary remote text.
-        bail!("{operation} returned HTTP {}", status.as_u16());
+        let detail = error_detail(response).await;
+        bail!("{operation} returned HTTP {}{detail}", status.as_u16());
     }
     let mut body = Vec::new();
     while let Some(chunk) = response
@@ -41,4 +41,59 @@ pub async fn response_json(mut response: Response, operation: &str) -> Result<Va
         return Ok(Value::Null);
     }
     serde_json::from_slice(&body).with_context(|| format!("{operation}: invalid JSON response"))
+}
+
+/// Support identifiers from a failed provider response. Remote prose is never echoed
+/// because it may contain credentials or attacker-controlled text.
+async fn error_detail(mut response: Response) -> String {
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let ray = header("cf-ray");
+    let html = header("content-type").is_some_and(|value| value.starts_with("text/html"));
+    let cloudflare = header("server").is_some_and(|value| value.eq_ignore_ascii_case("cloudflare"));
+    let mut body = Vec::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        body.extend_from_slice(&chunk);
+        if body.len() > 64 * 1024 {
+            break;
+        }
+    }
+    let json = serde_json::from_slice::<Value>(&body).ok();
+    let mut parts = Vec::new();
+    if html && cloudflare {
+        parts.push(
+            "blocked by the provider's Cloudflare gateway before reaching the sandbox".to_owned(),
+        );
+    }
+    for key in ["code", "request_id", "trace_id"] {
+        if let Some(value) = json
+            .as_ref()
+            .and_then(|json| json.get(key))
+            .and_then(Value::as_str)
+            .filter(|value| support_id(value))
+        {
+            parts.push(format!("{key}={value}"));
+        }
+    }
+    if let Some(ray) = ray.filter(|value| support_id(value)) {
+        parts.push(format!("cf-ray={ray}"));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
+    }
+}
+
+fn support_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }

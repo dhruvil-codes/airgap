@@ -810,7 +810,7 @@ fn verify_summary(
     card.divider();
     if let Some(fallback) = value["fallback"].as_str() {
         card.text(&format!(
-            "FALLBACK: ran via {fallback} after provider execution error; patch applied and tested inside microVM."
+            "FALLBACK: ran via {fallback} fallback after a provider execution error; patch applied and tested inside microVM."
         ));
     }
     card.text(
@@ -1545,7 +1545,9 @@ mod tests {
         let text = flat(&out);
         assert!(text.contains("VERDICT ✅ VERIFIED"), "{text}");
         assert!(
-            text.contains("FALLBACK: ran via sandbox_run after provider execution error"),
+            text.contains(
+                "FALLBACK: ran via sandbox_run fallback after a provider execution error"
+            ),
             "{text}"
         );
         assert!(text.ends_with(

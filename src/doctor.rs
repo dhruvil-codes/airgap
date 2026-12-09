@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{ensure, Result};
 use reqwest::Client;
@@ -7,7 +7,11 @@ use serde_json::Value;
 use crate::{
     backend,
     config::{Backend, Config},
-    gmi, setup,
+    gmi::{
+        self,
+        agentbox::{AgentBox, Files},
+    },
+    setup,
 };
 
 #[derive(Debug)]
@@ -74,6 +78,28 @@ pub async fn check(config: &Config, client: &Client) -> Report {
     }
 }
 
+/// Runs one command through the same launch, upload and execute path as
+/// `airgap_sandbox_run`, so a gateway that rejects executions fails here first.
+pub async fn execution_probe(config: Arc<Config>) -> Result<()> {
+    let agent = AgentBox::new(gmi::http_client()?, config);
+    let outcome = agent
+        .run(
+            r#"sh -c 'python3 -c "print(6 * 7)"' && echo airgap-exec-ok"#.into(),
+            Files::from([("airgap-doctor.txt".into(), "probe\n".into())]),
+            None,
+            60,
+        )
+        .await;
+    agent.shutdown().await;
+    let execution = outcome?;
+    ensure!(
+        execution.exit_code == 0 && execution.stdout.contains("airgap-exec-ok"),
+        "probe command exited with code {}",
+        execution.exit_code
+    );
+    Ok(())
+}
+
 struct Check {
     ok: bool,
     label: String,
@@ -102,7 +128,7 @@ pub const HELP: &str = "Usage: airgap doctor [--verbose|-v] [--offline]
 
 Checks the version, sandbox backend, keys, gateways, honeytokens, hooks and connected clients.
   --verbose, -v  list every check, not only the summary and failures
-  --offline      skip the update check against npm and GitHub
+  --offline      skip the update check and the live AgentBox execution probe
 ";
 
 const NPM_LATEST: &str = "https://registry.npmjs.org/airgap-mcp/latest";
@@ -228,8 +254,21 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let (report, update) = runtime.block_on(with_spinner(async {
-        tokio::join!(check(&config, &client), update_status(&client, offline))
+    let probe_execution =
+        !offline && config.backend == Backend::AgentBox && config.agentbox_key.is_some();
+    let probe_config = Arc::new(config.clone());
+    let (report, update, execution) = runtime.block_on(with_spinner(async {
+        tokio::join!(
+            check(&config, &client),
+            update_status(&client, offline),
+            async {
+                if probe_execution {
+                    Some(execution_probe(probe_config).await)
+                } else {
+                    None
+                }
+            }
+        )
     }));
     let home = setup::home_dir();
     let workspace = std::env::current_dir()?;
@@ -322,6 +361,17 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             remedy: "set GMI_MODEL to a model in your catalog, or use airgap_configure",
         },
     ];
+    if let Some(execution) = &execution {
+        checks.push(Check {
+            ok: execution.is_ok(),
+            label: "AgentBox execution".into(),
+            detail: match execution {
+                Ok(()) => "ran a command in a fresh microVM".into(),
+                Err(error) => format!("{error:#}"),
+            },
+            remedy: "if the error names Cloudflare, send GMI support the cf-ray; otherwise check AgentBox credit and quota",
+        });
+    }
     checks.extend(paths.iter().map(|(label, path)| Check {
         ok: true,
         label: (*label).into(),
@@ -371,7 +421,10 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         })
         .collect();
     row("Keys", &keys.join("  "));
-    let gateways_ok = report.maas_ok && report.compute_ok && report.model_available;
+    let gateways_ok = report.maas_ok
+        && report.compute_ok
+        && report.model_available
+        && execution.as_ref().is_none_or(Result::is_ok);
     row(
         "Gateways",
         &if gateways_ok {

@@ -2,9 +2,10 @@
 
 use std::{
     collections::BTreeMap,
+    io::Read,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -45,8 +46,31 @@ fn files() -> Files {
     Files::from([("Cargo.toml".into(), "[package]".into())])
 }
 
+const COMMAND_ARCHIVE: &str = "/tmp/airgap-cmd.tar.gz";
+const RUN_COMMAND_SCRIPT: &str = "tar -xzf /tmp/airgap-cmd.tar.gz -C /tmp && sh /tmp/airgap-cmd.sh";
+
+/// The single script inside a multipart upload of a gzip tar archive.
+fn archived_script(request: &Request) -> String {
+    let body = &request.body;
+    let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&body[start..end]));
+    let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+    let mut script = String::new();
+    entry.read_to_string(&mut script).unwrap();
+    script
+}
+
+fn is_command_script(request: &Request) -> bool {
+    request
+        .url
+        .query_pairs()
+        .any(|(key, value)| key == "path" && value == COMMAND_ARCHIVE)
+}
+
 /// A ready template `slug`, one task `box` and executions that finish immediately; a command
-/// containing `leak` prints the honeytoken.
+/// containing `leak` prints the honeytoken. User commands run as `RUN_COMMAND_SCRIPT`, so
+/// they are matched in the most recently uploaded command script.
 async fn provider(server: &MockServer, slug: &str, delete_delay: Duration) {
     Mock::given(method("GET"))
         .and(path("/deployments"))
@@ -67,18 +91,28 @@ async fn provider(server: &MockServer, slug: &str, delete_delay: Duration) {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
         .mount(server)
         .await;
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
     Mock::given(method("POST"))
         .and(path("/tasks/box/files"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .respond_with(move |request: &Request| {
+            if is_command_script(request) {
+                *recorded.lock().unwrap() = archived_script(request);
+            }
+            ResponseTemplate::new(200).set_body_json(json!([]))
+        })
         .mount(server)
         .await;
     Mock::given(method("POST"))
         .and(path("/tasks/box/executions"))
-        .respond_with(|request: &Request| {
-            let command = request.body_json::<Value>().unwrap()["command"]
+        .respond_with(move |request: &Request| {
+            let mut command = request.body_json::<Value>().unwrap()["command"]
                 .as_str()
                 .unwrap()
                 .to_owned();
+            if command == RUN_COMMAND_SCRIPT {
+                command = script.lock().unwrap().clone();
+            }
             let stdout = if command.contains("benchmark-leak") {
                 format!("BENCHMARK_GUEST_OUTPUT\nAIRGAP_CANARY_TOKEN={TOKEN}\n")
             } else if command.contains("leak") {
@@ -184,8 +218,17 @@ async fn kept_sandbox_that_returns_a_token_is_closed() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("unknown or expired sandbox_id"));
-    // Reuse without files uploads nothing.
-    assert_eq!(count(&server, "POST", "/tasks/box/files").await, 1);
+    // The start uploads the archive and a command script; the reuse without files uploads only
+    // its command script, and the rejected reuse uploads nothing.
+    assert_eq!(count(&server, "POST", "/tasks/box/files").await, 3);
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path() == "/tasks/box/files" && is_command_script(r))
+            .count(),
+        2
+    );
     agent.shutdown().await;
 }
 

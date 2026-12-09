@@ -408,10 +408,19 @@ fn is_provider_execution_error(error: &anyhow::Error) -> bool {
         if !is_exec_endpoint {
             return false;
         }
+        // The provider appends prose after the status ("403. rejected on some
+        // accounts"), so read the leading digits only.
         message
             .rsplit(" returned HTTP ")
             .next()
-            .and_then(|code| code.trim().parse::<u16>().ok())
+            .and_then(|code| {
+                let digits: String = code
+                    .trim()
+                    .chars()
+                    .take_while(|character| character.is_ascii_digit())
+                    .collect();
+                digits.parse::<u16>().ok()
+            })
             .is_some_and(|status| matches!(status, 400 | 403 | 422 | 500..=599))
     })
 }
@@ -591,6 +600,7 @@ mod tests {
             "GMI AgentBox POST /tasks/.../executions returned HTTP 500",
             "GMI AgentBox POST /tasks/.../executions returned HTTP 503",
             "E2B POST /process.Process/Start returned HTTP 403",
+            "GMI AgentBox POST /tasks/.../executions returned HTTP 403. GMI AgentBox rejects patch-verification executions on some accounts.",
         ] {
             let err = anyhow!(message);
             assert!(is_provider_execution_error(&err), "{message}");
