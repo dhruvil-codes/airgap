@@ -134,6 +134,7 @@ async fn security_benchmark_report() -> anyhow::Result<()> {
         let request = SupplyRequest {
             manifest_type,
             manifest_content: content.into(),
+            osv: false,
         };
         let start = Instant::now();
         let audit = audit(request)?;

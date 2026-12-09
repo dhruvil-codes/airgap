@@ -320,20 +320,26 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Check a dependency manifest for install-time code (npm lifecycle scripts, Cargo build scripts), git/path/non-registry dependencies and likely typosquats of popular packages. Best for: an unfamiliar repository before installing its dependencies. Inputs: manifest_type (npm, python or cargo) and manifest_content (the file text, not a path). Returns: risk_score (low or high), flagged_scripts and limitations. Local heuristics only, no advisory database; it reports and never blocks. Next: if high, review the flags with the user, and run installs only in airgap_sandbox_run. Instead use: airgap_verify_pr for a PR, which already runs this audit. TRIGGER AUTOMATICALLY before installing dependencies of an unfamiliar repository.",
+        description = "Check a dependency manifest for install-time code (npm lifecycle scripts, Cargo build scripts), git/path/non-registry dependencies, likely typosquats of popular packages and, with osv: true, published vulnerabilities. Best for: an unfamiliar repository before installing its dependencies. Inputs: manifest_type (npm, python or cargo), manifest_content (the file text, not a path) and optional osv (default false). With osv: true it sends only package names, ecosystems and exact pinned versions to OSV.dev and returns advisories with IDs and severity. Returns: risk_score (low or high), flagged_scripts, advisories, osv_scanned, osv_queries and limitations. It reports and never blocks. Next: if high, review the flags with the user, and run installs only in airgap_sandbox_run. Instead use: airgap_verify_pr for a PR, which already runs the local audit. TRIGGER AUTOMATICALLY before installing dependencies of an unfamiliar repository.",
         annotations(
             title = "Audit a dependency manifest",
             read_only_hint = true,
             idempotent_hint = true,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
-    fn airgap_audit_supply(
+    async fn airgap_audit_supply(
         &self,
+        extensions: Extensions,
         Parameters(request): Parameters<supply::SupplyRequest>,
     ) -> CallToolResult {
         let started = Instant::now();
-        summarized(supply::audit(request), Summary::Supply, started)
+        let scope = self.scope(&extensions);
+        summarized(
+            supply::audit_with_osv(&self.http, &scope.config.osv_api_url, request).await,
+            Summary::Supply,
+            started,
+        )
     }
 
     #[tool(
@@ -939,6 +945,8 @@ fn supply_summary(value: &serde_json::Value, elapsed_ms: u64) -> String {
         .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect())
         .unwrap_or_default();
     let count = flagged.len();
+    let advisory_count = value["advisories"].as_array().map_or(0, Vec::len);
+    let osv_scanned = value["osv_scanned"].as_bool().unwrap_or(false);
     // Flags that run code at install or build time outrank flags that only point at
     // an alternate dependency source.
     let executes_code = flagged.iter().any(|flag| {
@@ -948,22 +956,28 @@ fn supply_summary(value: &serde_json::Value, elapsed_ms: u64) -> String {
     });
     let risk = if value["risk_score"].as_str() == Some("low") || count == 0 {
         "✅ CLEAN"
-    } else if executes_code {
+    } else if executes_code || advisory_count > 0 {
         "🚨 HIGH"
     } else {
         "⚠️ MEDIUM"
     };
     let noun = if count == 1 { "item" } else { "items" };
+    let scope = if osv_scanned {
+        "Manifest + OSV"
+    } else {
+        "Manifest heuristics"
+    };
 
     let mut card = Card::new("◈ AIRGAP SUPPLY-CHAIN AUDIT");
     card.fields(("RISK", risk), ("DURATION", &format!("{elapsed_ms}ms")));
-    card.fields(
-        ("FLAGGED", &format!("{count} {noun}")),
-        ("SCOPE", "Manifest heuristics"),
-    );
+    card.fields(("FLAGGED", &format!("{count} {noun}")), ("SCOPE", scope));
     card.divider();
     if flagged.is_empty() {
-        card.text("No install-time scripts or alternate dependency sources found. Manifest heuristics only; not an advisory scan.");
+        card.text(if osv_scanned {
+            "No install-time scripts, alternate dependency sources or OSV advisories found."
+        } else {
+            "No install-time scripts or alternate dependency sources found. Manifest heuristics only; not an advisory scan."
+        });
     } else {
         card.text("FLAGGED COMMANDS");
         for flag in flagged {
@@ -971,7 +985,11 @@ fn supply_summary(value: &serde_json::Value, elapsed_ms: u64) -> String {
         }
     }
     card.divider();
-    card.text("🔒 Manifest heuristics evaluated. Local host protected.");
+    card.text(if osv_scanned {
+        "🔒 Manifest and OSV checks evaluated. Local host protected."
+    } else {
+        "🔒 Manifest heuristics evaluated. Local host protected."
+    });
     card.finish()
 }
 
@@ -1662,6 +1680,15 @@ mod tests {
         );
         // Wrapped bullets keep a hanging indent under the bullet text.
         assert!(out.contains("│    "), "{out}");
+
+        let osv = json!({"risk_score":"high","flagged_scripts":["osv npm lodash 4.17.20: GHSA-x (HIGH)"],"advisories":[{"id":"GHSA-x"}],"osv_scanned":true});
+        let text = flat(&format_summary(&Summary::Supply, &osv, 0));
+        assert!(text.contains("RISK 🚨 HIGH"), "{text}");
+        assert!(text.contains("SCOPE Manifest + OSV"), "{text}");
+        assert!(
+            text.contains("🔒 Manifest and OSV checks evaluated"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -12,6 +12,7 @@ pub const DEFAULT_NODE_IMAGE: &str = "docker.io/library/node:22-bookworm";
 pub const DEFAULT_E2B_API_URL: &str = "https://api.e2b.app";
 pub const DEFAULT_E2B_SANDBOX_URL: &str = "https://sandbox.e2b.app";
 pub const DEFAULT_E2B_TEMPLATE: &str = "base";
+pub const DEFAULT_OSV_API_URL: &str = "https://api.osv.dev";
 
 /// Where sandbox commands run, selected with `AIRGAP_SANDBOX_BACKEND`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +55,7 @@ pub struct Config {
     pub e2b_api_url: String,
     pub e2b_sandbox_url: String,
     pub e2b_template: String,
+    pub osv_api_url: String,
     pub maas_key: Option<String>,
     pub github_token: Option<String>,
     pub agentbox_base_url: String,
@@ -100,6 +102,7 @@ impl Config {
                             | "E2B_API_URL"
                             | "E2B_SANDBOX_URL"
                             | "AIRGAP_E2B_TEMPLATE"
+                            | "AIRGAP_OSV_API_URL"
                             | "AIRGAP_HONEYTOKENS_FILE"
                             | "AIRGAP_HONEYTOKEN_NO_ECHO"
                             | "AIRGAP_HOOK_ALLOW"
@@ -142,6 +145,10 @@ impl Config {
             e2b_template: get("AIRGAP_E2B_TEMPLATE")
                 .map(|t| t.trim().to_owned())
                 .unwrap_or_else(|| DEFAULT_E2B_TEMPLATE.into()),
+            osv_api_url: get("AIRGAP_OSV_API_URL")
+                .unwrap_or_else(|| DEFAULT_OSV_API_URL.into())
+                .trim_end_matches('/')
+                .into(),
             maas_key: get("GMI_MAAS_API_KEY").or_else(|| get("GMI_API_KEY")),
             github_token: get("GITHUB_TOKEN").or_else(|| get("GH_TOKEN")),
             agentbox_base_url: get("GMI_AGENTBOX_BASE_URL")
@@ -165,6 +172,7 @@ impl Config {
             &config.maas_base_url,
             &config.e2b_api_url,
             &config.e2b_sandbox_url,
+            &config.osv_api_url,
         ] {
             let url = reqwest::Url::parse(base)
                 .map_err(|_| anyhow::anyhow!("invalid provider base URL"))?;
