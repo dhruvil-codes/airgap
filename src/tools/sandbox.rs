@@ -523,20 +523,40 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
     }
 
     // AVA: `  14 tests passed` / `  2 tests failed` (each on its own summary line).
+    // When any test or lifecycle hook fails, AVA's default reporter omits the `N tests passed`
+    // summary line and prints only the failure count while still emitting `  ✔ <title>` (or
+    // `  √ <title>` on Windows) for every passing test. Count those pass lines when AVA reports
+    // failures without a passed-count summary line so `tests_passed` is not misreported as 0.
     static AVA_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^\s*(\d+)\s+tests?\s+(passed|failed)\s*$").expect("static regex")
+        Regex::new(r"(?m)^\s*(\d+)\s+(?:tests?\s+(passed|failed)|lifecycle\s+functions?\s+(failed))(?:\s+\[\d{2}:\d{2}:\d{2}\])?\s*$")
+            .expect("static regex")
     });
+    static AVA_PASS_LINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^\s+[✔√]\s+(.+)$").expect("static regex"));
+    let mut ava_pass_seen = false;
+    let mut ava_fail_seen = false;
     for captures in AVA_SUMMARY.captures_iter(&clean) {
         if let Ok(count) = captures[1].parse::<u64>() {
-            if &captures[2] == "passed" {
+            if captures.get(2).is_some_and(|m| m.as_str() == "passed") {
                 passed = passed.saturating_add(count);
+                ava_pass_seen = true;
             } else {
                 failed = failed.saturating_add(count);
+                ava_fail_seen = true;
             }
             seen = true;
         }
     }
     if seen {
+        if ava_fail_seen && !ava_pass_seen {
+            passed = AVA_PASS_LINE
+                .captures_iter(&clean)
+                .filter(|c| {
+                    let rest = c[1].trim_start();
+                    !rest.is_empty() && !rest.starts_with("[known failure]")
+                })
+                .count() as u64;
+        }
         return (Some(passed), Some(failed));
     }
 

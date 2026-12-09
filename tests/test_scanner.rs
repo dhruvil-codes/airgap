@@ -247,8 +247,42 @@ fn unknown_test_output_never_invents_passing_tests() {
     // AVA
     assert_eq!(test_counts("  14 tests passed\n"), (Some(14), Some(0)));
     assert_eq!(
+        test_counts("  1 test passed [12:34:56]\n"),
+        (Some(1), Some(0))
+    );
+    assert_eq!(
         test_counts("  2 tests failed\n  12 tests passed\n"),
         (Some(12), Some(2))
+    );
+    // Real AVA default-reporter output on a failing run omits `N tests passed` and prints
+    // per-test `✔` (or `√` on Windows) lines before the failure summary.
+    assert_eq!(
+        test_counts(concat!(
+            "  \x1b[32m✔\x1b[39m source › app › Non-interactive mode: exits when AI finishes\n",
+            "  \x1b[32m✔\x1b[39m source › app › CLI parsing integration\n",
+            "  ✔ [known failure] source › app › tracked upstream bug\n",
+            "  ✘ [fail]: scripts › update-homebrew-formula › updates formula\n",
+            "  ─\n\n",
+            "  \x1b[31m5 tests failed\x1b[39m\n",
+            "  25 tests skipped\n",
+            "[ELIFECYCLE] Command failed with exit code 1.\n",
+        )),
+        (Some(2), Some(5))
+    );
+    // AVA Windows tick and lifecycle hook failure
+    assert_eq!(
+        test_counts("  √ suite › passes on windows\n  1 lifecycle function failed\n"),
+        (Some(1), Some(1))
+    );
+    // AVA run where every test fails (no pass lines) still reports 0 passed
+    assert_eq!(
+        test_counts("  ✘ [fail]: suite › broken\n  ─\n\n  2 tests failed\n"),
+        (Some(0), Some(2))
+    );
+    // Unrelated checkmarks without an AVA summary line never invent test counts
+    assert_eq!(
+        test_counts("  ✔ Built bundle in 1.2s\n  ✔ Copied assets\n"),
+        (None, None)
     );
 }
 
