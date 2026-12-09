@@ -167,6 +167,14 @@ fn honeypot_status_lines_are_plain_english() {
 
 /// One cold AgentBox run: workspace setup succeeds and the probe command gets `reply`.
 async fn probe_provider(server: &MockServer, reply: ResponseTemplate) {
+    probe_provider_with_delete(server, reply, ResponseTemplate::new(204)).await;
+}
+
+async fn probe_provider_with_delete(
+    server: &MockServer,
+    reply: ResponseTemplate,
+    delete_reply: ResponseTemplate,
+) {
     Mock::given(method("GET"))
         .and(path("/deployments"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
@@ -211,7 +219,7 @@ async fn probe_provider(server: &MockServer, reply: ResponseTemplate) {
         .await;
     Mock::given(method("DELETE"))
         .and(path("/tasks/probe-box"))
-        .respond_with(ResponseTemplate::new(204))
+        .respond_with(delete_reply)
         .expect(1)
         .mount(server)
         .await;
@@ -262,4 +270,19 @@ async fn execution_probe_fails_on_a_rejected_execution_or_missing_marker() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("probe command"), "{error:#}");
+
+    let server = MockServer::start().await;
+    probe_provider_with_delete(
+        &server,
+        probe_output("42\nairgap-exec-ok\n"),
+        ResponseTemplate::new(403),
+    )
+    .await;
+    let error = doctor::execution_probe(Arc::new(config(&server)))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("remote cleanup failed"),
+        "{error:#}"
+    );
 }

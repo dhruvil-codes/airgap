@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use reqwest::Client;
 use serde_json::Value;
 
@@ -97,6 +97,9 @@ pub async fn execution_probe(config: Arc<Config>) -> Result<()> {
         "probe command exited with code {}",
         execution.exit_code
     );
+    if let Some(warning) = execution.cleanup_warning {
+        bail!("probe command ran, but {warning}");
+    }
     Ok(())
 }
 

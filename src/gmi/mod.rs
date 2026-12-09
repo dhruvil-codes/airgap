@@ -90,6 +90,14 @@ async fn error_detail(mut response: Response) -> String {
     }
 }
 
+/// HTTP status of an error message built by `response_json`. Reads only the leading digits,
+/// because support IDs or provider prose can follow the status.
+pub fn http_status(message: &str) -> Option<u16> {
+    let (_, rest) = message.rsplit_once(" returned HTTP ")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 fn support_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 100

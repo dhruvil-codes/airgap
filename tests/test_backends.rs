@@ -291,6 +291,23 @@ async fn e2b_without_key_fails_before_any_request() {
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn e2b_404_with_cf_ray_keeps_missing_template_hint() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/sandboxes"))
+        .respond_with(ResponseTemplate::new(404).insert_header("cf-ray", "e2b-ray-1"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let error = agentbox(e2b_config(&server))
+        .run("echo".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("AIRGAP_E2B_TEMPLATE"), "{error}");
+}
+
 #[test]
 fn backend_selection_is_validated_and_ignored_in_workspace_env_files() {
     assert_eq!(Backend::parse("").unwrap(), Backend::AgentBox);
