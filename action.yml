@@ -1,0 +1,69 @@
+name: Airgap verify PR
+description: Verify a pull request in an airgap microVM and post the result card
+author: Dhruvil Mistry
+branding:
+  icon: shield
+  color: orange
+inputs:
+  agentbox-api-key:
+    description: GMI AgentBox API key (compute scope)
+    required: true
+  maas-api-key:
+    description: GMI MaaS API key for the injection scan; without it only local heuristics run
+    required: false
+  github-token:
+    description: Token used to post or update the pull request comment
+    required: false
+    default: ${{ github.token }}
+  test-command:
+    description: Command to run instead of the detected test suite
+    required: false
+  build-command:
+    description: Command to run before the tests
+    required: false
+  fail-on-error:
+    description: Fail the job when the pull request is not verified
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Install airgap
+      shell: bash
+      env:
+        AIRGAP_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if ! command -v cargo >/dev/null 2>&1; then
+          echo "::error::airgap verify-pr needs Rust (cargo) on the runner"
+          exit 1
+        fi
+        cargo install --path "$AIRGAP_ACTION_PATH" --locked --root "$RUNNER_TEMP/airgap"
+        echo "$RUNNER_TEMP/airgap/bin" >> "$GITHUB_PATH"
+    - name: Verify the pull request in a microVM
+      shell: bash
+      env:
+        GMI_AGENTBOX_API_KEY: ${{ inputs.agentbox-api-key }}
+        GMI_MAAS_API_KEY: ${{ inputs.maas-api-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        AIRGAP_TEST_COMMAND: ${{ inputs.test-command }}
+        AIRGAP_BUILD_COMMAND: ${{ inputs.build-command }}
+        AIRGAP_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        AIRGAP_PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        set -euo pipefail
+        if [ -z "${AIRGAP_PR_NUMBER:-}" ]; then
+          echo "::error::airgap verify-pr needs a pull_request or pull_request_target event"
+          exit 1
+        fi
+        args=(verify-pr --repo "$GITHUB_REPOSITORY" --pr "$AIRGAP_PR_NUMBER" --comment)
+        if [ -n "${AIRGAP_TEST_COMMAND:-}" ]; then
+          args+=(--test-command "$AIRGAP_TEST_COMMAND")
+        fi
+        if [ -n "${AIRGAP_BUILD_COMMAND:-}" ]; then
+          args+=(--build-command "$AIRGAP_BUILD_COMMAND")
+        fi
+        if [ "${AIRGAP_FAIL_ON_ERROR:-true}" != "true" ]; then
+          args+=(--no-fail)
+        fi
+        airgap "${args[@]}"

@@ -304,6 +304,28 @@ Sandbox and verification cards have the same frame. Their duration includes remo
 
 Inputs, limits, configuration variables and cleanup behavior are in the [tool reference](docs/reference.md). Example arguments: [examples/sandbox-run.json](examples/sandbox-run.json), [examples/redact-secrets.json](examples/redact-secrets.json).
 
+## GitHub Action
+
+The bundled action verifies the triggering pull request in a microVM and posts one comment, updating it on new pushes. It never checks out or runs PR code on the runner.
+
+```yaml
+name: Airgap verify
+on: pull_request_target
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: dhruvil-codes/airgap@main
+        with:
+          agentbox-api-key: ${{ secrets.GMI_AGENTBOX_API_KEY }}
+          maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}
+```
+
+`pull_request_target` runs in the base repository's context so fork pull requests can use the secrets; the action must never check out the PR, and all execution happens in the microVM. The runner needs Rust (cargo), and the action builds the pinned checkout with `cargo install --locked`. Inputs: `agentbox-api-key`, `maas-api-key`, `github-token` (defaults to `github.token`), `test-command`, `build-command` and `fail-on-error` (default `true`). Pin the action to a commit SHA in production. The same verification runs locally with `airgap verify-pr --repo OWNER/REPO --pr NUMBER`.
+
 ## Security boundary
 
 - GMI sandboxes have outbound internet by default. `airgap_sandbox_run` and `airgap_verify_pr` accept a `network` policy (`open`, `none` or an allowlist) on backends that can enforce it. "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.

@@ -109,6 +109,14 @@ airgap exec --file package.json --file src/index.js -- "npm ci && npm test"
 
 Runs one command with `sh -c` from `/workspace` in a fresh microVM and deletes it afterwards. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C deletes the VM before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
 
+## Terminal: `airgap verify-pr`
+
+```sh
+airgap verify-pr --repo OWNER/REPO --pr NUMBER [--test-command CMD] [--build-command CMD]   [--image IMAGE] [--timeout SECS] [--no-comment] [--no-fail]
+```
+
+Runs the same verification as `airgap_verify_pr` and prints the result card. With a GitHub token it posts the card as one marker comment and updates that comment on later runs instead of posting again; `--no-comment` skips the API call. It exits 1 when the PR is not verified and `--no-fail` is not set; a failed call exits non-zero with the reason. `action.yml` wraps this command for GitHub Actions: it installs the pinned checkout with `cargo install --locked`, passes the API keys from action inputs, and verifies `github.event.pull_request.number`. Use `pull_request_target` and never check out the PR in that workflow, since all PR execution happens inside the microVM.
+
 ## Configuration
 
 The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. `GMI_AGENTBOX_BASE_URL`, `GMI_MAAS_BASE_URL`, `AIRGAP_SANDBOX_BACKEND`, `E2B_API_URL`, `E2B_SANDBOX_URL`, `AIRGAP_E2B_TEMPLATE` and `AIRGAP_OSV_API_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.

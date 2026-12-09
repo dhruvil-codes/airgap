@@ -1,3 +1,4 @@
+pub mod action;
 pub mod backend;
 pub mod config;
 pub mod doctor;
