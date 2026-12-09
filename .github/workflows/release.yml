@@ -62,3 +62,73 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  verify:
+    name: Verify checksums and assemble release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check version sync
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then
+            node scripts/bump-version.mjs --check --expected-tag "$RELEASE_TAG"
+          else
+            node scripts/bump-version.mjs --check
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: airgap-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify all 6 target archives and checksums
+        run: |
+          set -euo pipefail
+          VERSION=$(node -e 'import("./scripts/bump-version.mjs").then((m) => console.log(m.readCargoVersion(".")))')
+          EXPECTED_FILES=(
+            "airgap-v${VERSION}-x86_64-unknown-linux-musl.tar.gz"
+            "airgap-v${VERSION}-aarch64-unknown-linux-musl.tar.gz"
+            "airgap-v${VERSION}-x86_64-pc-windows-msvc.zip"
+            "airgap-v${VERSION}-aarch64-pc-windows-msvc.zip"
+            "airgap-v${VERSION}-aarch64-apple-darwin.tar.gz"
+            "airgap-v${VERSION}-x86_64-apple-darwin.tar.gz"
+          )
+          cd release-assets
+          for archive in "${EXPECTED_FILES[@]}"; do
+            test -f "$archive" || { echo "Missing archive: $archive" >&2; exit 1; }
+            test -f "${archive}.sha256" || { echo "Missing checksum: ${archive}.sha256" >&2; exit 1; }
+            sha256sum -c "${archive}.sha256"
+          done
+          COUNT=$(find . -maxdepth 1 -type f | wc -l)
+          if [ "$COUNT" -ne 12 ]; then
+            echo "Expected 12 release files (6 archives + 6 checksums), found $COUNT" >&2
+            ls -la
+            exit 1
+          fi
+          LC_ALL=C cat ./*.sha256 | LC_ALL=C sort -k2 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: airgap-release-verified
+          path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Create or update draft GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          else
+            gh release create "$RELEASE_TAG" release-assets/* --draft --title "$RELEASE_TAG" --generate-notes
+          fi
