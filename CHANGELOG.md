@@ -14,6 +14,7 @@ Changes are recorded here before each release.
 
 ### Changed
 
+- Narrowed the agent rule block (`src/setup.rs`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `rules/airgap-security.mdc`) so Airgap triggers for explicit sandbox requests and untrusted/external code instead of intercepting ordinary local edits, builds, or tests.
 - Provider errors include support IDs (`cf-ray`, `request_id`, `trace_id`) and say when Cloudflare blocked the request, without echoing remote text.
 - The verify_patch result card says `FALLBACK: ran via sandbox_run fallback` when a provider execution error made it fall back.
 - `airgap doctor` runs a small AgentBox command (`airgap-exec-ok`) to check the execution endpoint, unless `--offline` is set.

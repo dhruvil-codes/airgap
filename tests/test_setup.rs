@@ -427,6 +427,8 @@ fn routing_rules_trigger_on_use_airgap_and_run_requests() {
     let rules = setup::merge_rules("").unwrap();
     assert!(rules.contains("'use airgap'"));
     assert!(rules.contains("without waiting for explicit tool names"));
+    assert!(rules.contains("Do NOT route ordinary local edits, builds, or tests"));
+    assert!(!rules.contains("or fix code"));
     for tool in [
         "airgap_verify_pr",
         "airgap_scan_injection",
