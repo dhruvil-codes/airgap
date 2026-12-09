@@ -89,8 +89,8 @@ export const GUIDE_META: GuideMeta[] = [
     group: "compare",
     title: "Docker vs. gVisor vs. Kata Containers vs. Firecracker for AI agent code",
     card: "Which isolation boundary fits code an agent wrote, and what each one costs you.",
-    summary: "Docker, gVisor, Kata Containers and Firecracker compared for running AI-generated code: kernel boundary, startup, setup and when each is enough, plus how to get a microVM without running one yourself.",
-    updated: "2026-12-07",
+    summary: "Docker, gVisor, Kata Containers, Firecracker and airgap compared for sandboxing untrusted AI agent code: kernel boundary, prompt-injection scanning, secret scrubbing, setup and when each is enough.",
+    updated: "2026-12-09",
   },
   {
     slug: "prompt-injection-rce",
@@ -119,10 +119,10 @@ export const GUIDE_META: GuideMeta[] = [
   {
     slug: "team-playbook",
     group: "security",
-    title: "The zero-trust MCP playbook",
-    card: "Routing rules plus client permissions for a whole team.",
-    summary: "Roll airgap out across a team on Claude Code, Cursor, VS Code and Factory Droid with managed routing rules and client permission gates.",
-    updated: "2026-12-05",
+    title: "Zero-trust AI agent execution, pre-run auditing, and secret scrubbing for small teams",
+    card: "Zero-trust policies, pre-execution code auditing and secret scrubbing across a team.",
+    summary: "How small engineering teams secure AI agent code execution across Claude Code, Cursor, VS Code and Factory Droid with zero-trust policies, pre-execution injection and manifest audits, disposable microVMs, and automatic secret scrubbing.",
+    updated: "2026-12-09",
   },
   {
     slug: "test-untrusted-repo-safely",
@@ -163,6 +163,22 @@ export const GUIDE_META: GuideMeta[] = [
     card: "Real per-minute GMI AgentBox and per-second E2B numbers — under a cent for a 2-minute PR run.",
     summary: "Exact compute prices for running coding-agent installs and tests in cloud microVMs with airgap: $0 software, GMI AgentBox v2 from $0.0861/hr ($0.17/hr default Medium), and E2B's $100 free credit.",
     updated: "2026-12-07",
+  },
+  {
+    slug: "firecracker-vs-mcp-servers",
+    group: "compare",
+    title: "Firecracker vs. MCP servers for running Claude Code and Cursor safely in isolation",
+    card: "Hypervisor isolation vs. an MCP security layer — and why you need both against prompt injection.",
+    summary: "How AWS Firecracker microVMs compare to MCP servers like airgap for isolating Claude Code and Cursor execution, defending against prompt injection, and scrubbing secrets without managing KVM infrastructure.",
+    updated: "2026-12-09",
+  },
+  {
+    slug: "cursor-claude-mcp-injection-scanner",
+    group: "walkthroughs",
+    title: "Best MCP server for Cursor and Claude Code to scan for prompt injection before execution",
+    card: "Scan text and manifests before install, run in cloud microVMs, and scrub secrets on return.",
+    summary: "How airgap works as an open-source MCP server for Cursor and Claude Code to scan external text and PRs for prompt injection, audit manifests before execution, isolate builds in disposable microVMs, and scrub secrets.",
+    updated: "2026-12-09",
   },
 ];
 

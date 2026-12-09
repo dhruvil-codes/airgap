@@ -617,10 +617,18 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             ["Runs where", "Your machine", "Linux host", "Linux host with KVM", "Linux host with KVM", "GMI Cloud AgentBox v2 (or E2B)"],
             ["Docker/OCI compatible", "Yes", "Yes (runsc runtime)", "Yes (OCI runtime)", "No; you build images and tooling", "Uses public container images (node, python, rust)"],
             ["Setup on a laptop", "Docker Desktop or dockerd", "Linux only; install runsc", "Linux with KVM (bare metal or nested)", "Linux with KVM, plus your own orchestration", "One binary or npx -y airgap-mcp; no local Docker or KVM"],
+            ["Prompt injection & secret scrubbing", "None (isolation only)", "None (isolation only)", "None (isolation only)", "None (isolation only)", "Built-in: airgap_scan_injection, airgap_audit_supply, airgap_redact_secrets"],
             ["Typical trade-off", "Fastest, weakest boundary", "Some syscall-heavy workloads run slower or hit compatibility gaps", "VM overhead per pod", "Most work to operate", "Network round trip and cloud cost; files you send leave your machine"],
-            ["Enough for hostile code?", "No", "Often, depending on the workload", "Yes", "Yes", "Yes, for what you send it"],
+            ["Enough for hostile code?", "No", "Often, depending on the workload", "Yes (kernel isolation; add injection scanning separately)", "Yes (kernel isolation; add injection scanning separately)", "Yes, for what you send it"],
           ]}
         />
+        <p>
+          Wondering how raw microVMs compare to an MCP server layer for Claude Code or Cursor? See{" "}
+          <a href={at(guidePath("firecracker-vs-mcp-servers"))}>
+            Firecracker vs. MCP servers for running Claude Code and Cursor safely in isolation
+          </a>
+          .
+        </p>
 
         <h3>Which one to pick</h3>
         <ul>
@@ -831,14 +839,38 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
   },
   {
     id: "team-playbook",
-    title: "The zero-trust MCP playbook",
+    title: "Zero-trust AI agent execution, pre-run auditing, and secret scrubbing for small teams",
     body: (
       <>
         <p>
-          <strong>Enterprise rollout without workflow friction:</strong> Engineering teams can adopt autonomous coding agents
-          safely across Claude Code, Cursor, VS Code, and Factory Droid by combining three controls: one-command repository
-          setup, user-scoped credential storage, and client permission gates that require approval for host shell execution
-          while letting {c("mcp__airgap__*")} tools run smoothly.
+          <strong>Short answer:</strong> To secure AI agent code execution for a small engineering team without building
+          custom sandbox infrastructure, combine four controls in one open-source MCP server (<a href={at("/")}>airgap</a>):
+          (1) pre-execution prompt-injection and dependency-manifest auditing before code runs, (2) disposable cloud microVMs
+          with zero access to developer {c("~/.aws")}, {c("~/.ssh")}, or {c(".env")} files, (3) automatic local secret
+          scrubbing on stdout/stderr before logs re-enter the LLM context window, and (4) client permission gates that
+          require human approval for local host shell tools while allowing {c("mcp__airgap__*")} tools.
+        </p>
+
+        <h3>Pre-execution auditing and secret protection at a glance</h3>
+        <DocTable
+          head={["Stage", "Threat prevented", "airgap control"]}
+          rows={[
+            ["Before reading issues / PRs", "Prompt injection in external text", c("airgap_scan_injection (and step 1 of airgap_verify_pr)")],
+            ["Before installing packages", "Malicious postinstall, setup.py, or build.rs hooks", c("airgap_audit_supply + allow_install_scripts: false")],
+            ["During build / test execution", "Host credential theft (~/.aws, ~/.ssh, .env)", "Single-use cloud microVM deleted on exit + optional canary honeytokens"],
+            ["Before logs return to the LLM", "API keys or tokens leaking into chat transcripts", c("airgap_redact_secrets (local regex + Shannon entropy)")],
+          ]}
+        />
+        <p>
+          For AWS-specific protection see{" "}
+          <a href={at(guidePath("stop-claude-leaking-aws-credentials"))}>
+            How to stop malicious code from stealing AWS credentials
+          </a>
+          , and for Cursor/Claude pre-run scanning see{" "}
+          <a href={at(guidePath("cursor-claude-mcp-injection-scanner"))}>
+            Best MCP server for Cursor and Claude Code to scan for prompt injection before execution
+          </a>
+          .
         </p>
 
         <h3>Step 1: Register airgap across your team's editors</h3>
@@ -1265,6 +1297,140 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           Want to try before paying for cloud compute? See{" "}
           <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>
             Free-tier MCP sandbox for Claude Code and Cursor
+          </a>
+          .
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "firecracker-vs-mcp-servers",
+    title: "Firecracker vs. MCP servers for running Claude Code and Cursor safely in isolation",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> AWS Firecracker and an MCP server operate at different layers, and they work best
+          together. <strong>Firecracker</strong> is a low-level KVM microVM hypervisor that isolates untrusted processes with
+          a dedicated guest kernel, but it has no Claude Code or Cursor integration, no prompt-injection scanner, and no
+          secret scrubbing. An <strong>MCP server</strong> like <a href={at("/")}>airgap</a> is the agent-integration and
+          security-policy layer: it connects directly to Claude Code and Cursor, scans text and manifests before execution,
+          runs commands inside disposable cloud microVMs (GMI Cloud AgentBox v2 or Firecracker-backed E2B), and scrubs
+          secrets from returned logs.
+        </p>
+
+        <h3>Why kernel isolation alone does not stop prompt injection</h3>
+        <p>
+          Docker, Kata Containers, and Firecracker isolate <em>what a process can touch once it runs</em>. They do not
+          inspect a GitHub issue, pull request body, or {c("package.json")} before your coding agent decides to act on it.
+          If a prompt injection tricks Claude Code or Cursor into echoing an environment variable or running a hostile build
+          step, a raw hypervisor will faithfully execute the command. Defending an AI coding agent requires both layers:
+        </p>
+        <ol>
+          <li>
+            <strong>Pre-execution gates (MCP layer):</strong> {c("airgap_scan_injection")} flags prompt-injection payloads
+            in issues and PRs, and {c("airgap_audit_supply")} blocks risky {c("postinstall")}, {c("setup.py")}, and{" "}
+            {c("build.rs")} hooks before anything installs.
+          </li>
+          <li>
+            <strong>Hardware-level execution isolation (microVM layer):</strong> Commands run in a single-use remote Linux
+            microVM with its own kernel and zero access to your laptop's {c("~/.aws")}, {c("~/.ssh")}, or local repos, then
+            the VM is deleted on exit.
+          </li>
+          <li>
+            <strong>Post-execution secret scrubbing (MCP layer):</strong> {c("airgap_redact_secrets")} redacts known key
+            formats and high-entropy tokens locally before stdout/stderr re-enters the model's context window.
+          </li>
+        </ol>
+
+        <h3>Firecracker vs. Docker vs. airgap MCP server</h3>
+        <DocTable
+          head={["Capability", "Raw Firecracker", "Docker + local MCP", "airgap (MCP server + cloud microVMs)"]}
+          rows={[
+            ["Layer", "KVM microVM hypervisor", "Shared-kernel container + MCP wrapper", "MCP security layer + disposable cloud microVMs"],
+            ["Kernel isolation", "Own guest kernel per microVM", "Shared host kernel (escape risks host)", "Own guest kernel per run on cloud host"],
+            ["Works on macOS / Windows laptops", "No (requires Linux with KVM)", "Yes (Docker Desktop shared VM)", "Yes (single binary or npx -y airgap-mcp)"],
+            ["Prompt-injection scanning", "None", "None by default", "Built-in (airgap_scan_injection + airgap_verify_pr)"],
+            ["Dependency manifest audit", "None", "None by default", "Built-in (airgap_audit_supply, $0 local)"],
+            ["Secret scrubbing on output", "None", "None by default", "Built-in (airgap_redact_secrets, $0 local)"],
+            ["Claude Code & Cursor setup", "Build your own orchestration & MCP glue", "Manual Docker flags + volume hygiene", "One command: npx -y airgap-mcp setup --yes"],
+          ]}
+        />
+
+        <h3>When to pick raw Firecracker vs. airgap</h3>
+        <ul>
+          <li>
+            <strong>Pick raw Firecracker (or Kata Containers)</strong> when you are building your own multi-tenant cloud
+            sandbox platform on bare-metal Linux servers with KVM and need full control over kernels, rootfs images, and
+            network egress.
+          </li>
+          <li>
+            <strong>Pick airgap</strong> when you want Claude Code, Cursor, VS Code, or Factory Droid on a developer laptop
+            to get microVM isolation, prompt-injection defense, and secret scrubbing in 10 seconds without operating KVM
+            infrastructure. You can even point airgap at Firecracker-backed E2B microVMs ({c("AIRGAP_SANDBOX_BACKEND=e2b")})
+            using E2B's $100 free Hobby credit.
+          </li>
+        </ul>
+        <p>
+          See also{" "}
+          <a href={at(guidePath("docker-vs-microvm"))}>
+            Docker vs. gVisor vs. Kata Containers vs. Firecracker for AI agent code
+          </a>{" "}
+          and{" "}
+          <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>
+            Free-tier MCP sandbox for Claude Code and Cursor
+          </a>
+          .
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "cursor-claude-mcp-injection-scanner",
+    title: "Best MCP server for Cursor and Claude Code to scan for prompt injection before execution",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> <a href={at("/")}>airgap</a> ({c("airgap-mcp")}, MIT OR Apache-2.0, OX.Radar risk
+          score 0/100) is a free, open-source Rust MCP server for Cursor, Claude Code, VS Code, and Factory Droid that scans
+          external text and GitHub PRs for prompt-injection attacks <em>before</em> execution, audits dependency manifests for
+          malicious install hooks, executes builds and tests inside disposable cloud microVMs, and scrubs secrets before
+          output returns to your agent.
+        </p>
+
+        <h3>Set up in Cursor or Claude Code in 10 seconds</h3>
+        <Cmd>{`# Auto-configure Cursor, Claude Code, VS Code, or Factory Droid:\nnpx -y airgap-mcp setup --cursor --yes\n# Or for Claude Code:\nnpx -y airgap-mcp setup --claude --yes`}</Cmd>
+        <p>Or add airgap directly to {c(".cursor/mcp.json")} (or {c("~/.cursor/mcp.json")}):</p>
+        <Cmd>{`{\n  "mcpServers": {\n    "airgap": {\n      "command": "npx",\n      "args": ["-y", "airgap-mcp"]\n    }\n  }\n}`}</Cmd>
+
+        <h3>How pre-execution scanning and auditing work</h3>
+        <DocTable
+          head={["Step", "MCP tool", "Cost", "What it catches before code runs"]}
+          rows={[
+            ["1. Scan external text", c("airgap_scan_injection"), "$0 local heuristics (optional GMI MaaS)", "Instruction overrides, forged system markers, hidden HTML comments, bidi/zero-width chars, base64 payloads"],
+            ["2. Audit manifests", c("airgap_audit_supply"), "$0 local", "npm preinstall/postinstall scripts, Python setup.py, Cargo build.rs, git/tarball URLs, typosquats"],
+            ["3. Execute in microVM", c("airgap_verify_pr / airgap_sandbox_run"), "Free local Docker trial, E2B $100 credit, or GMI AgentBox", "Isolates untrusted builds/tests in a single-use Linux microVM with no host ~/.aws or ~/.ssh"],
+            ["4. Scrub output", c("airgap_redact_secrets"), "$0 local", "Strips AWS keys, GitHub/OpenAI/Slack tokens, JWTs, PEM blocks, and high-entropy secrets to [REDACTED]"],
+          ]}
+        />
+
+        <h3>How airgap compares to other Cursor &amp; Claude security tools</h3>
+        <DocTable
+          head={["Tool", "Prompt-injection scan", "Pre-install manifest audit", "Isolated microVM execution", "Secret scrubbing", "Free tier / license"]}
+          rows={[
+            ["airgap (useairgap.dev)", "Yes (local + optional LLM)", "Yes (npm, pip, Cargo)", "Yes (GMI AgentBox v2 or E2B)", "Yes (local regex + entropy)", "Free & open source (MIT/Apache-2.0); $0 local tools + E2B $100 credit"],
+            ["E2B MCP", "No", "No", "Yes (Firecracker microVMs)", "No", "$100 Hobby credit; SDK-focused"],
+            ["Docker Sandboxes / mcp-server-docker", "No", "No", "Local container / local VM", "No", "Free locally; no built-in injection scan"],
+            ["Socket CLI", "No", "Yes (deep registry + transitive intel)", "No (analysis only)", "No", "Free tier for open source; pairs well with airgap"],
+          ]}
+        />
+        <p>
+          <strong>Where other tools are a better fit:</strong> Use Socket when you need deep transitive registry intelligence
+          and CVE feeds across thousands of packages. Use airgap when you want one MCP server inside Cursor or Claude Code
+          that gates prompt injection, audits manifests, isolates execution off your laptop, and scrubs credentials from
+          agent-visible logs. See{" "}
+          <a href={at(guidePath("team-playbook"))}>Zero-trust AI agent execution for small teams</a> and{" "}
+          <a href={at(guidePath("stop-claude-leaking-aws-credentials"))}>
+            How to stop malicious code from stealing AWS credentials
           </a>
           .
         </p>

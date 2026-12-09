@@ -481,6 +481,8 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "stop-claude-leaking-aws-credentials": Entropy,
   "free-mcp-sandbox-claude-cursor": Run,
   "sandbox-cost": Run,
+  "firecracker-vs-mcp-servers": DockerVsVm,
+  "cursor-claude-mcp-injection-scanner": Trifecta,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

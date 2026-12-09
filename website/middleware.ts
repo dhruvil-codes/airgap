@@ -24,6 +24,8 @@ export const config = {
     "/guides/stop-claude-leaking-aws-credentials",
     "/guides/free-mcp-sandbox-claude-cursor",
     "/guides/sandbox-cost",
+    "/guides/firecracker-vs-mcp-servers",
+    "/guides/cursor-claude-mcp-injection-scanner",
     "/about",
     "/contact",
     "/privacy",
