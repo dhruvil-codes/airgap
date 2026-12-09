@@ -1,0 +1,788 @@
+mod detached;
+mod kept;
+mod templates;
+mod upload;
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use anyhow::{bail, ensure, Context, Result};
+use reqwest::{Client, Method};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::{oneshot, Mutex, Semaphore};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+use crate::{
+    backend::{self, RawOutput, SandboxHandle},
+    config::{validate_timeout, Backend, Config},
+    gmi::response_json,
+    honeypot::Honeytokens,
+    network::{NetworkMode, NetworkPolicy},
+    tools::secrets::redact,
+};
+
+use detached::{detached_scripts, GMI_EXECUTION_LIMIT_SECS};
+use kept::KeptRegistry;
+use templates::{identifier, TemplateCache};
+use upload::{validate_command, validate_image, workspace_script, WORKSPACE_SETUP};
+
+pub use kept::{
+    KeptSandbox, KEPT_LIFETIME_SECS, MAX_KEEP_ALIVE_SECS, MAX_KEPT_PER_OWNER, MIN_KEEP_ALIVE_SECS,
+};
+pub use templates::template_title;
+pub use upload::{
+    detect_image, pack_files, package_store_setup, pnpm_cache_hydration, shell_quote,
+    validate_files, Files, CLEAN_PNPM_STORE, LOCAL_PNPM_STORE, MAX_FILES_BYTES,
+    PREWARMED_CARGO_HOME, PREWARMED_PNPM_STORE,
+};
+
+const CLEANUP_WARNING: &str =
+    "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)";
+
+/// Where a one-shot job sends its result early when cleanup runs in the background.
+type Delivery = Option<oneshot::Sender<Result<ExecutionResult>>>;
+
+/// Status polls start fast because most short commands finish within a second.
+fn poll_delay(elapsed: Duration) -> Duration {
+    if elapsed < Duration::from_millis(500) {
+        Duration::from_millis(50)
+    } else if elapsed < Duration::from_secs(2) {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_millis(250)
+    }
+}
+const OWNER_LOCAL: &str = "local";
+
+#[derive(Clone)]
+pub struct AgentBox {
+    client: Client,
+    config: Arc<Config>,
+    jobs: TaskTracker,
+    shutdown: CancellationToken,
+    slots: Arc<Semaphore>,
+    template_lock: Arc<Mutex<()>>,
+    owner: Arc<str>,
+    kept: Arc<KeptRegistry>,
+    honeytokens: Arc<Honeytokens>,
+    templates: Arc<TemplateCache>,
+    background_cleanup: bool,
+    network: NetworkPolicy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionResult {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub duration_ms: u64,
+    pub passed: bool,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup_warning: Option<String>,
+    /// Set when the configured backend changes what the request asked for, e.g. E2B
+    /// running its template instead of the requested image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_note: Option<String>,
+}
+
+impl AgentBox {
+    pub fn new(client: Client, config: Arc<Config>) -> Self {
+        Self {
+            client,
+            config,
+            jobs: TaskTracker::new(),
+            shutdown: CancellationToken::new(),
+            slots: Arc::new(Semaphore::new(4)),
+            template_lock: Arc::new(Mutex::new(())),
+            owner: OWNER_LOCAL.into(),
+            kept: Arc::default(),
+            honeytokens: Arc::new(Honeytokens::load()),
+            templates: Arc::default(),
+            background_cleanup: false,
+            network: NetworkPolicy::default(),
+        }
+    }
+
+    /// Replaces the honeytokens loaded from the user's tokens file.
+    pub fn with_honeytokens(mut self, honeytokens: Arc<Honeytokens>) -> Self {
+        self.honeytokens = honeytokens;
+        self
+    }
+
+    /// Returns one-shot results before their sandbox is deleted; the deletion still runs as a
+    /// tracked job that `shutdown` waits for. For long-lived servers, not the one-shot CLI.
+    pub fn with_background_cleanup(mut self) -> Self {
+        self.background_cleanup = true;
+        self
+    }
+
+    pub fn honeytokens(&self) -> &Honeytokens {
+        &self.honeytokens
+    }
+
+    /// Sets the egress policy for sandboxes this handle starts.
+    pub fn with_network(mut self, network: NetworkPolicy) -> Self {
+        self.network = network;
+        self
+    }
+
+    fn check_upload(&self, command: &str, files: &Files) -> Result<()> {
+        self.honeytokens
+            .check_outgoing("the sandbox command", command)?;
+        self.honeytokens.check_files(files)
+    }
+
+    fn scan_output(&self, stdout: &str, stderr: &str) -> Result<()> {
+        self.honeytokens.check_incoming("sandbox stdout", stdout)?;
+        self.honeytokens.check_incoming("sandbox stderr", stderr)
+    }
+
+    /// Scopes kept sandboxes to `owner`: other owners cannot see, run in or close them.
+    pub fn with_owner(mut self, owner: &str) -> Self {
+        self.owner = owner.into();
+        self
+    }
+
+    fn with_config(&self, config: Arc<Config>) -> Self {
+        Self {
+            config,
+            ..self.clone()
+        }
+    }
+
+    /// Returns a lightweight tenant-scoped handle sharing the HTTP client, shutdown
+    /// lifecycle, and active-job tracker while isolating credentials, concurrency
+    /// slots, and template build coordination.
+    pub fn scoped(
+        &self,
+        config: Arc<Config>,
+        slots: Arc<Semaphore>,
+        template_lock: Arc<Mutex<()>>,
+    ) -> Self {
+        Self {
+            client: self.client.clone(),
+            config,
+            jobs: self.jobs.clone(),
+            shutdown: self.shutdown.clone(),
+            slots,
+            template_lock,
+            owner: self.owner.clone(),
+            kept: self.kept.clone(),
+            honeytokens: self.honeytokens.clone(),
+            templates: self.templates.clone(),
+            background_cleanup: self.background_cleanup,
+            network: self.network.clone(),
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        self.shutdown.cancel();
+        self.jobs.close();
+        let _ = tokio::time::timeout(Duration::from_secs(35), self.jobs.wait()).await;
+    }
+
+    async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+        let operation_path = path
+            .split('/')
+            .enumerate()
+            .map(
+                |(index, part)| {
+                    if matches!(index, 2 | 4) {
+                        "..."
+                    } else {
+                        part
+                    }
+                },
+            )
+            .collect::<Vec<_>>()
+            .join("/");
+        let operation = format!("GMI AgentBox {method} {operation_path}");
+        let key = self
+            .config
+            .agentbox_key
+            .as_deref()
+            .context("set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY")?;
+        let mut request = self
+            .client
+            .request(method, format!("{}{path}", self.config.agentbox_base_url))
+            .bearer_auth(key);
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|_| anyhow::anyhow!("{operation}: network request failed"))?;
+        response_json(response, &operation).await
+    }
+
+    pub async fn run(
+        &self,
+        command: String,
+        files: Files,
+        image: Option<String>,
+        timeout_seconds: u64,
+    ) -> Result<ExecutionResult> {
+        validate_timeout(timeout_seconds)?;
+        validate_command(&command)?;
+        validate_files(&files)?;
+        self.check_upload(&command, &files)?;
+        self.config.compute_ready()?;
+        ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        let permit = self
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .context("four sandbox jobs already running; retry later")?;
+        let image = image.unwrap_or_else(|| detect_image(&files).into());
+        validate_image(&image)?;
+        let archive = pack_files(&files)?;
+        let this = self.clone();
+        let (sender, receiver) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        let worker_cancel = cancel.clone();
+        let guard = cancel.drop_guard();
+        // A cancelled MCP caller cancels execution immediately while cleanup still runs to completion.
+        self.jobs.spawn(async move {
+            // Held until the sandbox is deleted, including a background deletion.
+            let _permit = permit;
+            let mut sender = Some(sender);
+            let result = this
+                .run_job(
+                    command,
+                    archive,
+                    image,
+                    timeout_seconds,
+                    false,
+                    worker_cancel,
+                    &mut sender,
+                )
+                .await
+                .map(|(execution, _)| execution);
+            if let Some(sender) = sender {
+                let _ = sender.send(result);
+            }
+        });
+        let result = receiver.await.context("sandbox worker stopped")?;
+        guard.disarm();
+        result
+    }
+
+    /// Runs a self-contained POSIX shell script inside a disposable sandbox without
+    /// packing or extracting a file archive. Uses a single execution call (`sh /tmp/airgap-run.sh`)
+    /// to save an API round-trip and avoid provider command-filter rejections on complex inline shells.
+    pub async fn run_script(
+        &self,
+        script: String,
+        image: String,
+        timeout_seconds: u64,
+    ) -> Result<ExecutionResult> {
+        validate_timeout(timeout_seconds)?;
+        ensure!(
+            !script.trim().is_empty() && script.len() <= 128 * 1024 && !script.contains('\0'),
+            "script must contain 1..131072 bytes without NUL"
+        );
+        self.honeytokens
+            .check_outgoing("the sandbox script", &script)?;
+        self.config.compute_ready()?;
+        ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        validate_image(&image)?;
+        let permit = self
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .context("four sandbox jobs already running; retry later")?;
+        let this = self.clone();
+        let (sender, receiver) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        let worker_cancel = cancel.clone();
+        let guard = cancel.drop_guard();
+        // A cancelled MCP caller cancels execution immediately while cleanup still runs to completion.
+        self.jobs.spawn(async move {
+            let _permit = permit;
+            let mut sender = Some(sender);
+            let result = this
+                .run_script_job(script, image, timeout_seconds, worker_cancel, &mut sender)
+                .await;
+            if let Some(sender) = sender {
+                let _ = sender.send(result);
+            }
+        });
+        let result = receiver.await.context("sandbox worker stopped")?;
+        guard.disarm();
+        result
+    }
+
+    pub fn default_node_image(&self) -> &str {
+        &self.config.node_image
+    }
+
+    pub fn cache_base_url(&self) -> Option<&str> {
+        self.config.cache_base_url.as_deref()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_job(
+        &self,
+        command: String,
+        archive: Vec<u8>,
+        image: String,
+        seconds: u64,
+        keep: bool,
+        cancel: CancellationToken,
+        early: &mut Delivery,
+    ) -> Result<(ExecutionResult, Option<SandboxHandle>)> {
+        let mut sandbox = None;
+        let start = Instant::now();
+        let task_seconds = if keep {
+            KEPT_LIFETIME_SECS
+        } else {
+            seconds + 180
+        };
+        // Provisioning gets its own budget: building a new image can take minutes.
+        let job = async {
+            let id = self.launch(&image, task_seconds).await?;
+            sandbox = Some(id.clone());
+            self.wait_ready(&id).await?;
+            self.upload(&id, archive).await?;
+            let setup = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
+            ensure!(setup.exit_code == 0, "remote workspace extraction failed");
+            self.execute_in_workspace(&id, &command, seconds).await
+        };
+        let result = tokio::select! {
+            _ = self.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
+            _ = cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
+            result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
+        };
+        let result = result.map(|execution| self.with_note(execution));
+        match (keep, result, sandbox) {
+            (true, Ok(mut execution), Some(id)) => {
+                execution.duration_ms = start.elapsed().as_millis() as u64;
+                Ok((execution, Some(id)))
+            }
+            (_, result, sandbox) => self
+                .finalize_job(result, sandbox.as_ref(), start, early)
+                .await
+                .map(|execution| (execution, None)),
+        }
+    }
+    async fn run_script_job(
+        &self,
+        script: String,
+        image: String,
+        seconds: u64,
+        cancel: CancellationToken,
+        early: &mut Delivery,
+    ) -> Result<ExecutionResult> {
+        let mut sandbox = None;
+        let start = Instant::now();
+        let job = async {
+            let id = self.launch(&image, seconds + 180).await?;
+            sandbox = Some(id.clone());
+            self.wait_ready(&id).await?;
+            self.run_archived(&id, "airgap-run", script, seconds).await
+        };
+        let result = tokio::select! {
+            _ = self.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
+            _ = cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
+            result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
+        };
+        let result = result.map(|execution| self.with_note(execution));
+        self.finalize_job(result, sandbox.as_ref(), start, early)
+            .await
+    }
+
+    fn with_note(&self, mut execution: ExecutionResult) -> ExecutionResult {
+        execution.sandbox_note = match self.config.backend {
+            Backend::AgentBox => None,
+            Backend::E2b => Some(format!(
+                "ran in an E2B sandbox from template {}; the image setting applies only to the agentbox and docker backends",
+                self.config.e2b_template
+            )),
+            Backend::Docker => Some(
+                "ran in a local Docker container, which shares this machine's kernel".into(),
+            ),
+        };
+        execution
+    }
+
+    /// Starts a sandbox that lives for at most `task_seconds`.
+    async fn launch(&self, image: &str, task_seconds: u64) -> Result<SandboxHandle> {
+        self.network.validate()?;
+        match (self.config.backend, &self.network) {
+            (Backend::AgentBox, NetworkPolicy::Mode(NetworkMode::Open)) => {}
+            (Backend::AgentBox, _) => bail!(
+                "GMI AgentBox does not expose egress control; set AIRGAP_SANDBOX_BACKEND=e2b or docker, or omit network"
+            ),
+            (Backend::Docker, NetworkPolicy::Allow(_)) => bail!(
+                "the Docker backend cannot enforce an egress allowlist; use network \"none\" or the E2B backend"
+            ),
+            _ => {}
+        }
+        match self.config.backend {
+            Backend::AgentBox => {
+                let agent_slug = self.template(image).await?;
+                let id = match self.launch_task(&agent_slug, task_seconds).await {
+                    // A cached template deleted on the provider side: look it up again once.
+                    Err(error)
+                        if crate::gmi::http_status(&error.to_string()) == Some(404)
+                            && self.forget_template(image, &agent_slug) =>
+                    {
+                        let agent_slug = self.template(image).await?;
+                        self.launch_task(&agent_slug, task_seconds).await?
+                    }
+                    result => result?,
+                };
+                Ok(SandboxHandle { id, token: None })
+            }
+            Backend::E2b => {
+                backend::e2b::create(&self.client, &self.config, task_seconds, &self.network).await
+            }
+            Backend::Docker => backend::docker::launch(image, task_seconds, &self.network).await,
+        }
+    }
+
+    async fn wait_ready(&self, sandbox: &SandboxHandle) -> Result<()> {
+        match self.config.backend {
+            Backend::AgentBox => self.wait_running(&sandbox.id).await,
+            // E2B and Docker return only once the sandbox runs.
+            Backend::E2b | Backend::Docker => Ok(()),
+        }
+    }
+
+    async fn launch_task(&self, agent_slug: &str, task_seconds: u64) -> Result<String> {
+        let launched = self
+            .request(
+                Method::POST,
+                &format!("/deployments/{agent_slug}/tasks"),
+                Some(json!({
+                    "idc_name": self.config.idc, "instance_type": self.config.instance_type,
+                    "timeout_seconds": task_seconds, "env": [], "ports": [],
+                    "metadata": {"application": "airgap"}
+                })),
+            )
+            .await?;
+        identifier(&launched, &["task_id", "id"])
+    }
+
+    async fn wait_running(&self, id: &str) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            let state = self
+                .request(Method::GET, &format!("/tasks/{id}"), None)
+                .await?;
+            match state
+                .get("task_status")
+                .or_else(|| state.get("status"))
+                .and_then(Value::as_str)
+            {
+                Some("running") => return Ok(()),
+                Some("error" | "deleted" | "stopped" | "stopping") => {
+                    bail!("AgentBox sandbox failed to start")
+                }
+                _ => tokio::time::sleep(poll_delay(start.elapsed())).await,
+            }
+        }
+    }
+
+    async fn finalize_job(
+        &self,
+        result: Result<ExecutionResult>,
+        sandbox: Option<&SandboxHandle>,
+        start: Instant,
+        early: &mut Delivery,
+    ) -> Result<ExecutionResult> {
+        // Successful results go back first; failures (tripwires included) wait for the delete.
+        if let (true, Some(_), Ok(execution)) = (self.background_cleanup, sandbox, &result) {
+            if let Some(sender) = early.take() {
+                let mut execution = execution.clone();
+                execution.duration_ms = start.elapsed().as_millis() as u64;
+                let _ = sender.send(Ok(execution.clone()));
+                let cleanup =
+                    tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
+                if !matches!(cleanup, Ok(Ok(()))) {
+                    eprintln!("airgap: {CLEANUP_WARNING}");
+                }
+                return Ok(execution);
+            }
+        }
+        // Explicit awaited cleanup, including failures. Drop cannot await network IO.
+        let cleanup = tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
+        let cleanup_failed = !matches!(cleanup, Ok(Ok(())));
+        match result {
+            Ok(mut result) => {
+                result.duration_ms = start.elapsed().as_millis() as u64;
+                if cleanup_failed {
+                    result.cleanup_warning = Some(CLEANUP_WARNING.into());
+                }
+                Ok(result)
+            }
+            Err(error) if cleanup_failed => Err(error.context(CLEANUP_WARNING)),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn execute(
+        &self,
+        sandbox: &SandboxHandle,
+        command: String,
+        seconds: u64,
+    ) -> Result<ExecutionResult> {
+        let start = Instant::now();
+        let raw = match self.config.backend {
+            Backend::AgentBox => return self.gmi_execute(&sandbox.id, command, seconds).await,
+            Backend::E2b => {
+                backend::e2b::execute(&self.client, &self.config, sandbox, command, seconds).await?
+            }
+            Backend::Docker => backend::docker::execute(sandbox, command, seconds).await?,
+        };
+        // Scan before redaction, which can rewrite a high-entropy token.
+        self.scan_output(
+            &String::from_utf8_lossy(&raw.stdout),
+            &String::from_utf8_lossy(&raw.stderr),
+        )?;
+        Ok(self.finish(raw, start))
+    }
+
+    async fn execute_in_workspace(
+        &self,
+        sandbox: &SandboxHandle,
+        command: &str,
+        seconds: u64,
+    ) -> Result<ExecutionResult> {
+        self.run_archived(sandbox, "airgap-cmd", workspace_script(command), seconds)
+            .await
+    }
+
+    /// Uploads `script` as `/tmp/<name>.sh` inside a gzip archive and runs it.
+    async fn run_archived(
+        &self,
+        sandbox: &SandboxHandle,
+        name: &str,
+        script: String,
+        seconds: u64,
+    ) -> Result<ExecutionResult> {
+        let detached =
+            self.config.backend == Backend::AgentBox && seconds > GMI_EXECUTION_LIMIT_SECS;
+        let mut files = Files::from([(format!("{name}.sh"), script)]);
+        if detached {
+            files.extend(detached_scripts(name));
+        }
+        self.upload_bytes(
+            sandbox,
+            &format!("/tmp/{name}.tar.gz"),
+            &format!("{name}.tar.gz"),
+            "application/gzip",
+            pack_files(&files)?,
+        )
+        .await?;
+        if !detached {
+            return self
+                .execute(
+                    sandbox,
+                    format!("tar -xzf /tmp/{name}.tar.gz -C /tmp && sh /tmp/{name}.sh"),
+                    seconds,
+                )
+                .await;
+        }
+        self.gmi_detached(&sandbox.id, name, seconds).await
+    }
+
+    fn finish(&self, raw: RawOutput, start: Instant) -> ExecutionResult {
+        let stdout = self.sanitize(&String::from_utf8_lossy(&raw.stdout));
+        let stderr = self.sanitize(&String::from_utf8_lossy(&raw.stderr));
+        let passed = crate::tools::sandbox::output_passed(raw.exit_code.into(), &stdout, &stderr);
+        ExecutionResult {
+            exit_code: raw.exit_code,
+            stdout,
+            stderr,
+            duration_ms: start.elapsed().as_millis() as u64,
+            passed,
+            stdout_truncated: raw.stdout_truncated,
+            stderr_truncated: raw.stderr_truncated,
+            cleanup_warning: None,
+            sandbox_note: None,
+        }
+    }
+
+    async fn gmi_execute(
+        &self,
+        id: &str,
+        command: String,
+        seconds: u64,
+    ) -> Result<ExecutionResult> {
+        let start = Instant::now();
+        let mut execution = self
+            .request(
+                Method::POST,
+                &format!("/tasks/{id}/executions"),
+                Some(json!({"command": command, "wait": false})),
+            )
+            .await?;
+        let execution_id = identifier(&execution, &["execution_id", "id"])?;
+        let polling = async {
+            loop {
+                let status = execution
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if matches!(
+                    status,
+                    "completed"
+                        | "failed"
+                        | "succeeded"
+                        | "finished"
+                        | "exited"
+                        | "error"
+                        | "cancelled"
+                        | "canceled"
+                        | "timed_out"
+                ) {
+                    self.scan_output(
+                        execution
+                            .get("stdout")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                        execution
+                            .get("stderr")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                    )?;
+                    // Timed-out, cancelled and errored runs report a null exit code.
+                    let exit_code = match execution.get("exit_code").and_then(Value::as_i64) {
+                        Some(code) => i32::try_from(code).unwrap_or(-1),
+                        None => match status {
+                            "timed_out" => 124,
+                            "cancelled" | "canceled" => 130,
+                            _ => -1,
+                        },
+                    };
+                    let stdout = self.sanitize(
+                        execution
+                            .get("stdout")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                    );
+                    let stderr = self.sanitize(
+                        execution
+                            .get("stderr")
+                            .and_then(Value::as_str)
+                            .unwrap_or(""),
+                    );
+                    let passed = !matches!(
+                        status,
+                        "failed" | "error" | "cancelled" | "canceled" | "timed_out"
+                    ) && crate::tools::sandbox::output_passed(
+                        exit_code.into(),
+                        &stdout,
+                        &stderr,
+                    );
+                    return Ok(ExecutionResult {
+                        exit_code,
+                        stdout,
+                        stderr,
+                        duration_ms: start.elapsed().as_millis() as u64,
+                        passed,
+                        stdout_truncated: execution
+                            .get("stdout_truncated")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        stderr_truncated: execution
+                            .get("stderr_truncated")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        cleanup_warning: None,
+                        sandbox_note: None,
+                    });
+                }
+                tokio::time::sleep(poll_delay(start.elapsed())).await;
+                execution = self
+                    .request(
+                        Method::GET,
+                        &format!("/tasks/{id}/executions/{execution_id}"),
+                        None,
+                    )
+                    .await?;
+            }
+        };
+        match tokio::time::timeout(Duration::from_secs(seconds), polling).await {
+            Ok(result) => result,
+            Err(_) => {
+                let _ = self
+                    .request(
+                        Method::POST,
+                        &format!("/tasks/{id}/executions/{execution_id}/cancel"),
+                        None,
+                    )
+                    .await;
+                bail!("remote command exceeded {seconds} second deadline");
+            }
+        }
+    }
+
+    fn sanitize(&self, text: &str) -> String {
+        let mut output = text.to_owned();
+        for key in [
+            &self.config.agentbox_key,
+            &self.config.e2b_key,
+            &self.config.maas_key,
+            &self.config.github_token,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !key.is_empty() {
+                output = output.replace(key, "[REDACTED]");
+            }
+        }
+        redact(&output).sanitized_text
+    }
+
+    /// Deletes only the ephemeral task; the deployment template stays warm for reuse.
+    async fn cleanup(&self, sandbox: Option<&SandboxHandle>) -> Result<()> {
+        let Some(sandbox) = sandbox else {
+            return Ok(());
+        };
+        match self.config.backend {
+            Backend::AgentBox => self.delete(&format!("/tasks/{}", sandbox.id)).await,
+            Backend::E2b => backend::e2b::delete(&self.client, &self.config, sandbox).await,
+            Backend::Docker => backend::docker::delete(sandbox).await,
+        }
+    }
+
+    async fn delete(&self, path: &str) -> Result<()> {
+        for attempt in 0..5 {
+            let response = self
+                .client
+                .delete(format!("{}{path}", self.config.agentbox_base_url))
+                .bearer_auth(
+                    self.config
+                        .agentbox_key
+                        .as_deref()
+                        .context("missing compute key")?,
+                )
+                .send()
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!("GMI AgentBox DELETE /tasks/...: network request failed")
+                })?;
+            if response.status().is_success() || response.status() == reqwest::StatusCode::NOT_FOUND
+            {
+                return Ok(());
+            }
+            if !matches!(response.status().as_u16(), 409 | 429 | 500..=599) {
+                bail!(
+                    "GMI AgentBox DELETE /tasks/... returned HTTP {}",
+                    response.status().as_u16()
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await;
+        }
+        bail!("GMI AgentBox DELETE /tasks/...: retries exhausted")
+    }
+}
