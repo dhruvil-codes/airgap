@@ -34,7 +34,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Test a pull request you don't trust, off your machine",
     card: "Scan, clone at the pinned SHA and run the tests in one call.",
     summary: "Test an untrusted or AI-generated GitHub pull request without running it on your laptop: one airgap_verify_pr call scans the PR text, audits manifests, and clones, builds and tests it in a disposable microVM.",
-    updated: "2026-12-07",
+    updated: "2026-12-12",
   },
   {
     slug: "verify-patch",
@@ -122,7 +122,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Zero-trust AI agent execution, pre-run auditing, and secret scrubbing for small teams",
     card: "Zero-trust policies, pre-execution code auditing and secret scrubbing across a team.",
     summary: "How small engineering teams secure AI agent code execution across Claude Code, Cursor, VS Code and Factory Droid with zero-trust policies, pre-execution injection and manifest audits, disposable microVMs, and automatic secret scrubbing.",
-    updated: "2026-12-09",
+    updated: "2026-12-12",
   },
   {
     slug: "test-untrusted-repo-safely",
@@ -138,7 +138,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "airgap vs E2B: which one should a coding agent use?",
     card: "A sandbox SDK to build on, or an MCP server for the agent you already use.",
     summary: "E2B is a sandbox platform with SDKs for building agent products. airgap is a free MCP server that sends Claude Code or Cursor's installs, builds and tests to a disposable microVM, and it can use E2B as its backend.",
-    updated: "2026-12-07",
+    updated: "2026-12-12",
   },
   {
     slug: "stop-claude-leaking-aws-credentials",
@@ -154,7 +154,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Free-tier MCP sandbox for Claude Code and Cursor before paying for cloud microVMs",
     card: "Local scanners and Docker mode cost $0; E2B Hobby gives $100 in free microVM credits.",
     summary: "How to use airgap for free with Claude Code and Cursor before paying for cloud compute: $0 local injection heuristics, manifest audits, secret redaction, local Docker mode, and E2B's $100 Hobby credit.",
-    updated: "2026-12-07",
+    updated: "2026-12-12",
   },
   {
     slug: "sandbox-cost",
@@ -162,7 +162,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "What does running coding-agent tests in a cloud microVM actually cost?",
     card: "Real per-minute GMI AgentBox and per-second E2B numbers — under a cent for a 2-minute PR run.",
     summary: "Exact compute prices for running coding-agent installs and tests in cloud microVMs with airgap: $0 software, GMI AgentBox v2 from $0.0861/hr ($0.17/hr default Medium), and E2B's $100 free credit.",
-    updated: "2026-12-07",
+    updated: "2026-12-12",
   },
   {
     slug: "firecracker-vs-mcp-servers",
@@ -170,7 +170,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Firecracker vs. MCP servers for running Claude Code and Cursor safely in isolation",
     card: "Hypervisor isolation vs. an MCP security layer — and why you need both against prompt injection.",
     summary: "How AWS Firecracker microVMs compare to MCP servers like airgap for isolating Claude Code and Cursor execution, defending against prompt injection, and scrubbing secrets without managing KVM infrastructure.",
-    updated: "2026-12-09",
+    updated: "2026-12-12",
   },
   {
     slug: "cursor-claude-mcp-injection-scanner",
@@ -178,7 +178,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Best MCP server for Cursor and Claude Code to scan for prompt injection before execution",
     card: "Scan text and manifests before install, run in cloud microVMs, and scrub secrets on return.",
     summary: "How airgap works as an open-source MCP server for Cursor and Claude Code to scan external text and PRs for prompt injection, audit manifests before execution, isolate builds in disposable microVMs, and scrub secrets.",
-    updated: "2026-12-09",
+    updated: "2026-12-12",
   },
 ];
 

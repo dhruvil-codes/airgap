@@ -30,6 +30,13 @@ const SECTIONS: DocSection[] = [
           account.
         </p>
         <p>
+          When enabled, PostHog counts page views, setup clicks, GitHub links and successful install-command copies.
+          The site stores a random visit ID and referral category in tab storage for 30 minutes of inactivity.
+          We send those values and the page path, not clipboard contents, query strings or full referrer URLs.
+          PostHog receives standard network information such as your IP address. We disable geolocation and person
+          profiles and do not record sessions. We skip PostHog for Do Not Track or Global Privacy Control signals.
+        </p>
+        <p>
           The site is hosted on Vercel, which processes standard request data (such as IP address, user agent and the URL
           requested) to serve pages and keep the service secure, as described in Vercel's own privacy policy.
         </p>
@@ -82,8 +89,8 @@ export function PrivacyPage() {
     <DocPage
       badge="Legal"
       title="Privacy"
-      lead="The short version: this site collects nothing about you, and the airgap binary sends only what you pass in a tool call."
-      updated="November 2026"
+      lead="This site measures visits and setup activity without cookies. The airgap binary has no telemetry."
+      updated="December 2026"
       sections={SECTIONS}
     />
   );

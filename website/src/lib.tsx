@@ -3,6 +3,7 @@ import { AnimatePresence, m, useInView, useReducedMotion, useScroll, useSpring, 
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Check, Copy, X } from "lucide-react";
 import type { CodeLine } from "./content";
+import { track } from "./analytics";
 
 export const EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
 export const SPRING = { type: "spring", stiffness: 380, damping: 32, mass: 0.9 } as const;
@@ -74,6 +75,7 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
     try {
       await navigator.clipboard.writeText(value);
       setState("copied");
+      if (label === "Copy install command") track("install_command_copied");
     } catch {
       setState("failed");
     }
