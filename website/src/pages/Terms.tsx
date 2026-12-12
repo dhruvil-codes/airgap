@@ -64,8 +64,8 @@ const SECTIONS: DocSection[] = [
     title: "This website",
     body: (
       <p>
-        This site is static. It sets no cookies and has no accounts; it counts page views with cookieless Vercel Web
-        Analytics, as described on the <a href={at("/privacy")}>Privacy</a> page. The copy buttons write to your
+        This site sets no cookies and has no accounts. It measures visits and setup activity with Vercel Web
+        Analytics and optional PostHog, as described on the <a href={at("/privacy")}>Privacy</a> page. The copy buttons write to your
         clipboard only when you click them. Links to GitHub and GMI Cloud take you to sites with their own policies.
       </p>
     ),
@@ -99,7 +99,7 @@ export function TermsPage() {
       badge="Legal"
       title="Terms"
       lead="The short version: airgap is free, open-source software provided as is, under MIT OR Apache-2.0. GMI Cloud services are yours to pay for under your own agreement."
-      updated="November 2026"
+      updated="December 2026"
       sections={SECTIONS}
     />
   );

@@ -4,6 +4,7 @@ import "./site.css";
 import { StrictMode, type ComponentType } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import App, { routeOf } from "./App";
+import { startAnalytics } from "./analytics";
 import { GUIDE_META, guidePath } from "./guides/meta";
 
 type ResolvedRoute = { Page: ComponentType; title?: string; missing?: boolean; bare?: boolean };
@@ -72,5 +73,8 @@ void loadRoute(path, og).then((route) => {
   else {
     root.replaceChildren();
     createRoot(root).render(app);
+  }
+  if (import.meta.env.PROD && !og && !route.missing && window.location.hostname === "www.useairgap.dev") {
+    startAnalytics(import.meta.env.VITE_POSTHOG_PROJECT_TOKEN, import.meta.env.VITE_POSTHOG_HOST, path);
   }
 });

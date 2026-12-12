@@ -118,6 +118,14 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <Prompt>use airgap to verify acme/api#142</Prompt>
         <Prompt>verify https://github.com/acme/api/pull/142 with airgap and run cargo test</Prompt>
 
+        <h3>Can Claude Code test a public GitHub PR without a local checkout?</h3>
+        <p>
+          Yes. With the <a href={at(guidePath("agent-install"))}>airgap MCP server configured</a>, paste the
+          PR URL into Claude Code. The agent and MCP server run on your machine, but the checkout, dependency
+          install and tests run in the cloud VM. You do not need a self-hosted runner or a workflow file in
+          the contributor's fork. If your policy forbids sending source code to a cloud provider, skip this workflow.
+        </p>
+
         <h3>Why one call beats manual chaining</h3>
         <p>
           Without {c("airgap_verify_pr")}, verifying an external PR on your laptop means checking out an untrusted branch,
@@ -843,17 +851,38 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> To secure AI agent code execution for a small engineering team without building
-          custom sandbox infrastructure, combine four controls in one open-source MCP server (<a href={at("/")}>airgap</a>):
-          (1) pre-execution prompt-injection and dependency-manifest auditing before code runs, (2) disposable cloud microVMs
-          with zero access to developer {c("~/.aws")}, {c("~/.ssh")}, or {c(".env")} files, (3) automatic local secret
-          scrubbing on stdout/stderr before logs re-enter the LLM context window, and (4) client permission gates that
-          require human approval for local host shell tools while allowing {c("mcp__airgap__*")} tools.
+          <strong>Short answer:</strong> For a small team using Claude Code or Cursor,{" "}
+          <a href={at("/")}>airgap</a> ({c("airgap-mcp")}) can check pull request text and dependency manifests
+          before a build, run the build in a disposable cloud microVM and scrub the returned logs. Set your
+          client to require approval for local shell commands. An MCP server cannot enforce that policy on its own.
+        </p>
+
+        <h3>What did the pre-run checks catch?</h3>
+        <p>
+          On 8 December 2026, airgap 0.3.2 passed 19 of 20 synthetic checks. It detected 16 of 17 positive
+          cases and passed three benign controls. The manifest audit missed an implicit Cargo {c("build.rs")}:
+          the file was not declared in the manifest the scanner received. Reviewing a manifest is not the same
+          as reviewing the source code.
+        </p>
+        <DocTable
+          head={["Check", "Passed", "What the test measured"]}
+          rows={[
+            ["Prompt injection", "5/5", "Local heuristics on synthetic text, without a model"],
+            ["Manifest audit", "4/5", "Findings from manifest text alone"],
+            ["Secret redaction", "6/6", "Exact output and redaction counts, including two benign controls"],
+            ["Tripwire", "4/4", "Client behavior against a mock provider, including one benign control"],
+          ]}
+        />
+        <p>
+          These results do not measure live cloud isolation or predict real-world detection rates. See the{" "}
+          <a href="https://github.com/dhruvil-codes/airgap/blob/0aef8b7/docs/benchmarks.md">test cases and reproduction steps</a>.
+          To try the workflow, <a href={at(guidePath("cursor-claude-mcp-injection-scanner"))}>configure your client</a>{" "}
+          and <a href={at(guidePath("verify-pr"))}>verify a public PR</a>.
         </p>
 
         <h3>Pre-execution auditing and secret protection at a glance</h3>
         <DocTable
-          head={["Stage", "Threat prevented", "airgap control"]}
+          head={["Stage", "Risk", "airgap control"]}
           rows={[
             ["Before reading issues / PRs", "Prompt injection in external text", c("airgap_scan_injection (and step 1 of airgap_verify_pr)")],
             ["Before installing packages", "Malicious postinstall, setup.py, or build.rs hooks", c("airgap_audit_supply + allow_install_scripts: false")],
@@ -1015,6 +1044,20 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           want the agent's {c("npm install")}, builds, tests and pull-request checks to run in a throwaway Linux microVM
           instead of on your laptop. They also work together: airgap can run its sandboxes on E2B with{" "}
           {c("AIRGAP_SANDBOX_BACKEND=e2b")}.
+        </p>
+
+        <h3>Does airgap mean an offline deployment?</h3>
+        <p>
+          No. The airgap MCP server from <a href={at("/")}>useairgap.dev</a> runs locally, but sends build
+          inputs to GMI Cloud or E2B. You do not have to host a sandbox service. If your team already uses
+          E2B, you can keep that account and add the MCP server without paying airgap a seat fee.
+          Your provider still bills for usage.
+        </p>
+        <p>
+          For a team with a $50 monthly budget, compare your provider's plan fee and runtime charges
+          with the <a href={at(guidePath("sandbox-cost"))}>worked compute examples</a>. For EU-only workloads,
+          confirm where both the build and any model requests run before sending code. A local MCP server
+          does not guarantee data residency.
         </p>
 
         <h3>What each one is</h3>
@@ -1189,10 +1232,12 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> <a href={at("/")}>airgap</a> itself is free and open source (MIT OR
-          Apache-2.0). Its local prompt-injection, manifest and secret-redaction checks cost $0 with no API keys, its
-          local Docker trial mode costs $0, and its E2B backend works on E2B's free Hobby tier ($100 one-time usage
-          credit).
+          <strong>Short answer:</strong> You can use the <a href={at("/")}>airgap MCP server</a> with Claude Code
+          or Cursor without buying cloud compute. Local text scanning, manifest checks and log redaction need no
+          provider key. Running code in a cloud microVM is separate: the{" "}
+          <a href="https://e2b.dev/pricing">E2B Hobby plan</a> lists a one-time $100 usage credit as of
+          12 December 2026. That credit does not renew monthly. Check{" "}
+          <a href={at(guidePath("sandbox-cost"))}>compute costs</a> before scheduling recurring builds.
         </p>
 
         <h3>What you can run for $0 before paying for cloud compute</h3>
@@ -1281,6 +1326,24 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           ]}
         />
 
+        <h3>What does a month of builds cost?</h3>
+        <p>
+          The airgap MCP server from <a href={at("/")}>useairgap.dev</a> has no seat fee. For GMI Medium,
+          multiply total billed minutes by $0.17 and divide by 60. These estimates assume the times below
+          are billed minutes, including any setup and idle time.
+        </p>
+        <ul>
+          <li>100 two-minute tests: 200 minutes, about $0.57 in compute.</li>
+          <li>20 ten-minute PR checks per week for four weeks: 800 minutes, about $2.27 in compute.</li>
+          <li>500 five-minute builds: 2,500 minutes, about $7.08 in compute.</li>
+        </ul>
+        <p>
+          These are compute estimates in US dollars, not the full invoice. Add your coding assistant
+          subscription, any provider plan fee, model usage and applicable taxes. For a PR scan, multiply
+          input and output token counts by the respective model rates. The number of builds alone cannot
+          tell you how many tokens the scans use.
+        </p>
+
         <h3>Example: verifying an untrusted GitHub PR</h3>
         <ul>
           <li>
@@ -1316,6 +1379,15 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           security-policy layer: it connects directly to Claude Code and Cursor, scans text and manifests before execution,
           runs commands inside disposable cloud microVMs (GMI Cloud AgentBox v2 or Firecracker-backed E2B), and scrubs
           secrets from returned logs.
+        </p>
+
+        <h3>Which layer should a team choose?</h3>
+        <p>
+          If you already operate containers and need a separate guest kernel, compare{" "}
+          <a href={at(guidePath("docker-vs-microvm"))}>Docker and Kata Containers</a>. If you are building a
+          VM platform, evaluate Firecracker. If you need Claude Code to check a PR before running its tests,
+          start with the <a href={at(guidePath("team-playbook"))}>airgap workflow and test results</a>.
+          With E2B as the backend, the same run can use both an MCP server and Firecracker.
         </p>
 
         <h3>Why kernel isolation alone does not stop prompt injection</h3>
@@ -1397,7 +1469,13 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           output returns to your agent.
         </p>
 
-        <h3>Set up in Cursor or Claude Code in 10 seconds</h3>
+        <h3>What does the scanner actually read?</h3>
+        <p>
+          The injection check reads text such as an issue or PR description. The manifest audit checks
+          dependency declarations. Neither is a full source-code review. See{" "}
+          <a href={at(guidePath("team-playbook"))}>the measured results and the case the audit missed</a>.
+        </p>
+        <h3>Set up in Cursor or Claude Code</h3>
         <Cmd>{`# Auto-configure Cursor, Claude Code, VS Code, or Factory Droid:\nnpx -y airgap-mcp setup --cursor --yes\n# Or for Claude Code:\nnpx -y airgap-mcp setup --claude --yes`}</Cmd>
         <p>Or add airgap directly to {c(".cursor/mcp.json")} (or {c("~/.cursor/mcp.json")}):</p>
         <Cmd>{`{\n  "mcpServers": {\n    "airgap": {\n      "command": "npx",\n      "args": ["-y", "airgap-mcp"]\n    }\n  }\n}`}</Cmd>
