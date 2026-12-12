@@ -3,16 +3,36 @@
 // agent-friendly 404s. It answers only from /agent/knowledge.json and /agent/corpus.json, which the build
 // writes into the static site, and never runs code or calls a model.
 
+import { PostHogMCP } from "@posthog/mcp";
+
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type Obj = Record<string, any>;
 type Chunk = { url: string; title: string; section: string; text: string };
 type Data = { knowledge: Obj; chunks: Chunk[]; tokens: string[][]; df: Map<string, number> };
 type Loader = (origin: string, path: string) => Promise<unknown>;
+type McpMeta = { protocolVersion?: string; sessionId?: string };
 
 const SITE_ORIGIN = "https://www.useairgap.dev";
 const MCP_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY = 64 * 1024;
 const MAX_QUERY = 500;
+
+// ---------- PostHog MCP analytics ----------
+// One client for the whole function. Without a token it stays off (and says so outside production) instead of breaking the server.
+declare const process: { env: Record<string, string | undefined> };
+const POSTHOG_TOKEN = process.env.POSTHOG_PROJECT_TOKEN;
+const POSTHOG_HOST = process.env.POSTHOG_HOST;
+const posthog: PostHogMCP | null = POSTHOG_TOKEN ? new PostHogMCP(POSTHOG_TOKEN, { ...(POSTHOG_HOST ? { host: POSTHOG_HOST } : {}), enableExceptionAutocapture: true }) : null;
+if (!POSTHOG_TOKEN && process.env.NODE_ENV !== "production") {
+  console.warn("POSTHOG_PROJECT_TOKEN variable required by PostHog is missing or un-configured, this causes events to be silently missed. This error stops appearing once POSTHOG_PROJECT_TOKEN is configured");
+}
+// Serverless: send queued events before the invocation ends, never failing or stalling the reply for long.
+async function flushAnalytics() {
+  if (!posthog) return;
+  try {
+    await Promise.race([posthog.flush(), new Promise((resolve) => setTimeout(resolve, 1500))]);
+  } catch {}
+}
 
 const CORS: Record<string, string> = {
   "access-control-allow-origin": "*",
@@ -174,7 +194,79 @@ const textResult = (value: unknown, isError = false) => ({
   isError,
 });
 
-async function mcpCall(data: Data, origin: string, msg: Obj): Promise<Obj | null> {
+// Wraps the dispatcher below with PostHog MCP analytics: advertises the extra tool arguments, strips them before the tool runs, and captures each call.
+async function mcpCall(data: Data, origin: string, msg: Obj, meta: McpMeta = {}): Promise<Obj | null> {
+  if (!posthog || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return mcpDispatch(data, origin, msg);
+  const params = (msg.params ?? {}) as Obj;
+  const tools = data.knowledge.docsMcpTools as Obj[];
+  const { protocolVersion } = meta;
+  const sessionId = meta.sessionId?.slice(0, 128);
+
+  if (msg.method === "tools/list") {
+    const reply = await mcpDispatch(data, origin, msg);
+    if (!reply?.result) return reply;
+    posthog.captureToolsList({ toolNames: tools.map((t) => String(t.name)), sessionId, protocolVersion });
+    return { ...reply, result: { ...reply.result, tools: posthog.prepareToolList(tools) } };
+  }
+
+  if (msg.method === "initialize") {
+    const reply = await mcpDispatch(data, origin, msg);
+    if (reply?.result?.protocolVersion === "2025-11-25") {
+      posthog.captureInitialize({ clientName: params.clientInfo?.name, clientVersion: params.clientInfo?.version, protocolVersion: "2025-11-25" });
+    }
+    return reply;
+  }
+
+  if (msg.method !== "tools/call") return mcpDispatch(data, origin, msg);
+
+  const name = String(params.name ?? "");
+  const prepared = posthog.prepareToolCall(name, params.arguments, { originalTool: tools.find((t) => t.name === name), sessionId });
+  const started = Date.now();
+  let reply: Obj | null;
+  try {
+    reply = await mcpDispatch(data, origin, { ...msg, params: { ...params, arguments: prepared.args ?? {} } });
+  } catch (e) {
+    posthog.captureToolCall({
+      toolName: name,
+      intent: prepared.intent,
+      intentSource: prepared.intentSource,
+      llmModel: prepared.llmModel,
+      llmModelSource: prepared.llmModelSource,
+      parameters: prepared.args,
+      durationMs: Date.now() - started,
+      isError: true,
+      errorType: "exception",
+      sessionId,
+      protocolVersion,
+    });
+    throw e;
+  }
+  let finalSessionId = sessionId;
+  let conversationId: string | undefined;
+  if (reply?.result) {
+    const final = posthog.prepareToolResult(reply.result, prepared);
+    finalSessionId = final.sessionId ?? sessionId;
+    conversationId = final.conversationId;
+    reply = { ...reply, result: final.result };
+  }
+  posthog.captureToolCall({
+    toolName: name,
+    intent: prepared.intent,
+    intentSource: prepared.intentSource,
+    llmModel: prepared.llmModel,
+    llmModelSource: prepared.llmModelSource,
+    parameters: prepared.args,
+    response: reply?.result ?? reply?.error,
+    durationMs: Date.now() - started,
+    isError: Boolean(reply?.error || reply?.result?.isError),
+    sessionId: finalSessionId,
+    conversationId,
+    protocolVersion,
+  });
+  return reply;
+}
+
+async function mcpDispatch(data: Data, origin: string, msg: Obj): Promise<Obj | null> {
   const id = msg.id ?? null;
   const isNotification = msg.id === undefined;
   const k = data.knowledge;
@@ -270,7 +362,9 @@ async function mcp(request: Request, data: Data, origin: string) {
   const batch = Array.isArray(body);
   const messages = (batch ? body : [body]) as Obj[];
   if (!messages.length) return json(rpcError(null, -32600, "Invalid Request"), 400, headers);
-  const replies = (await Promise.all(messages.map((m) => (m && typeof m === "object" ? mcpCall(data, origin, m) : Promise.resolve(rpcError(null, -32600, "Invalid Request")))))).filter(Boolean);
+  const meta: McpMeta = { protocolVersion: request.headers.get("mcp-protocol-version") ?? undefined, sessionId: request.headers.get("mcp-session-id") ?? undefined };
+  const replies = (await Promise.all(messages.map((m) => (m && typeof m === "object" ? mcpCall(data, origin, m, meta) : Promise.resolve(rpcError(null, -32600, "Invalid Request")))))).filter(Boolean);
+  await flushAnalytics();
   if (!replies.length) return new Response(null, { status: 202, headers: { ...CORS, ...headers } });
   return json(batch ? replies : replies[0], 200, { "cache-control": "no-store", ...headers });
 }

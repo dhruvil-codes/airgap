@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { CLIENTS, INSTALL, LINKS, VERSION, at } from "../content";
 import { CopyButton, GithubIcon, Mark, Ticks } from "../lib";
 import { GateStack } from "./GatesIso";
+import posthog from "../posthog";
 
 export function OgCard() {
   return (
@@ -29,10 +30,16 @@ export function OgCard() {
           <CopyButton value={INSTALL[0].command} label="Copy install command" />
         </div>
         <div className="og-actions">
-          <a className="btn btn--accent" href={at("/docs")}>
+          <a className="btn btn--accent" href={at("/docs")} onClick={() => posthog.capture("docs_cta_clicked", { location: "cta_banner" })}>
             Get started <ArrowRight size={15} strokeWidth={1.8} />
           </a>
-          <a className="btn btn--on-dark" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
+          <a
+            className="btn btn--on-dark"
+            href={LINKS.repo}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => posthog.capture("github_repo_clicked", { location: "cta_banner" })}
+          >
             <GithubIcon size={15} /> dhruvil-codes/airgap
           </a>
         </div>

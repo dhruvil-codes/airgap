@@ -4,6 +4,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { ArrowUpRight, Menu, Star, X } from "lucide-react";
 import { LINKS, PRODUCT_NAV, RESOURCE_NAV, type NavLink, at } from "../content";
 import { GithubIcon, Mark, ScrollProgress, cx } from "../lib";
+import posthog from "../posthog";
 
 function MenuLinks({ items }: { items: NavLink[] }) {
   return (
@@ -134,7 +135,13 @@ export function Header() {
         </NavigationMenu.Root>
 
         <div className="header-actions">
-          <a className="nav-action hide-sm" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
+          <a
+            className="nav-action hide-sm"
+            href={LINKS.repo}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => posthog.capture("github_repo_clicked", { location: "header" })}
+          >
             <Star size={15} strokeWidth={1.8} className="star-ic" />
             Star on GitHub
             {stars !== null && (
@@ -178,7 +185,13 @@ export function Header() {
                   ))}
                 </nav>
                 <div className="sheet-actions">
-                  <a className="btn btn--ghost" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
+                  <a
+                    className="btn btn--ghost"
+                    href={LINKS.repo}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => posthog.capture("github_repo_clicked", { location: "mobile_menu" })}
+                  >
                     <GithubIcon size={15} /> GitHub
                   </a>
                 </div>

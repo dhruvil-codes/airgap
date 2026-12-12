@@ -5,12 +5,17 @@ import { ArrowRight, ArrowUpRight, Check, Star } from "lucide-react";
 import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
 import { CLIENTS, INSTALL, LINKS, VERSION, at } from "../content";
 import { Badge, CopyButton, EASE, Ticks } from "../lib";
+import posthog from "../posthog";
 
 export function InstallTabs() {
   const [value, setValue] = useState<string>(INSTALL[0].value);
   const current = INSTALL.find((i) => i.value === value) ?? INSTALL[0];
   return (
-    <Tabs.Root className="install" value={value} onValueChange={(v) => setValue(String(v))}>
+    <Tabs.Root className="install" value={value} onValueChange={(v) => {
+        setValue(String(v));
+        posthog.capture("install_method_selected", { install_method: String(v) });
+      }}
+    >
       <div className="install-bar">
         <Tabs.List className="seg" aria-label="Install method">
           {INSTALL.map((i) => (
@@ -180,10 +185,20 @@ export function Hero() {
             <InstallTabs />
           </div>
           <div className="hero-ctas">
-            <a className="btn btn--accent" href={at(at("/docs"))}>
+            <a
+              className="btn btn--accent"
+              href={at(at("/docs"))}
+              onClick={() => posthog.capture("docs_cta_clicked", { location: "hero" })}
+            >
               Read the docs <ArrowRight size={15} strokeWidth={1.8} />
             </a>
-            <a className="btn btn--ghost" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
+            <a
+              className="btn btn--ghost"
+              href={LINKS.repo}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => posthog.capture("github_repo_clicked", { location: "hero" })}
+            >
               <Star size={15} strokeWidth={1.8} className="star-ic" /> Star on GitHub
             </a>
           </div>
@@ -206,7 +221,10 @@ export function Hero() {
                   className="client-pill"
                   href="#setup"
                   title={`Show the ${c.name} setup command`}
-                  onClick={() => window.dispatchEvent(new CustomEvent("airgap:client", { detail: c.tab }))}
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent("airgap:client", { detail: c.tab }));
+                    posthog.capture("client_setup_selected", { client: c.name });
+                  }}
                 >
                   <img src={c.logo} alt="" width={16} height={16} />
                   {c.name}

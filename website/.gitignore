@@ -3,3 +3,4 @@ dist/
 .ssr/
 *.tsbuildinfo
 *.local
+.env.local
