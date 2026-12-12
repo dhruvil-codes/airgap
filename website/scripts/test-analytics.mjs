@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { startAnalytics, track } from "../src/analytics.ts";
 
-test("anonymous referral, navigation and intent", async () => {
+test("anonymous referral, navigation and intent", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const requests = [];
   const store = new Map();
   let click;
@@ -23,6 +24,8 @@ test("anonymous referral, navigation and intent", async () => {
   assert.equal(requests.length, 0);
   start();
   assert.equal(requests[0].data.properties.ai_source, "ChatGPT");
+  assert.equal(requests[0].data.properties.$session_id, requests[0].data.distinct_id);
+  assert.equal(requests[0].data.properties.$host, "www.useairgap.dev");
   document.referrer = "https://www.useairgap.dev/";
   start();
   track("install_command_copied");
@@ -36,6 +39,15 @@ test("anonymous referral, navigation and intent", async () => {
   assert.equal(requests.at(-1).data.event, "github_clicked");
   link("https://www.useairgap.dev/#setup");
   assert.equal(requests.at(-1).data.event, "quickstart_started");
+  t.mock.timers.tick(25 * 60_000);
+  track("github_clicked");
+  t.mock.timers.tick(10 * 60_000);
+  start();
+  assert.equal(requests.at(-1).data.distinct_id, requests[0].data.distinct_id);
+  t.mock.timers.tick(31 * 60_000);
+  track("quickstart_started");
+  assert.notEqual(requests.at(-1).data.distinct_id, requests[0].data.distinct_id);
+  assert.equal(requests.at(-1).data.properties.ai_source, "Direct");
   document.referrer = "https://chatgpt.com.example.org/";
   start();
   assert.equal(requests.at(-1).data.properties.ai_source, "Other");
@@ -50,5 +62,6 @@ test("anonymous referral, navigation and intent", async () => {
     assert.equal(req.referrerPolicy, "no-referrer");
     assert.ok(!req.body.includes("never"));
     assert.equal(req.data.properties.$process_person_profile, false);
+    assert.equal(req.data.properties.$session_id, req.data.distinct_id);
   }
 });

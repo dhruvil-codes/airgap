@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, m, useInView, useReducedMotion, useScroll, useSpring, useTransform } from "motion/react";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Check, Copy, X } from "lucide-react";
-import type { CodeLine } from "./content";
+import { INSTALL, type CodeLine } from "./content";
 import { track } from "./analytics";
 
 export const EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
@@ -75,12 +75,18 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
     try {
       await navigator.clipboard.writeText(value);
       setState("copied");
-      if (label === "Copy install command") track("install_command_copied");
     } catch {
       setState("failed");
+      return;
+    } finally {
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setState("idle"), 1600);
     }
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setState("idle"), 1600);
+    const installs = value.split("\n").some((line) =>
+      INSTALL.some(({ command }) => line.trim() === command) ||
+      /^npx -y airgap-mcp (?:--version$|setup(?: |$))/.test(line.trim()),
+    );
+    if (installs) track("install_command_copied");
   }
 
   const Glyph = state === "copied" ? Check : state === "failed" ? X : Copy;
