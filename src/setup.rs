@@ -274,7 +274,7 @@ pub fn merge_config(
     entry.insert("args".into(), json!(["--mcp"]));
     entry.insert("type".into(), "stdio".into());
     // A stale URL can make clients select remote transport over the local command.
-    for field in ["url", "headers", "oauth", "headersHelper"] {
+    for field in ["url", "serverUrl", "headers", "oauth", "headersHelper"] {
         entry.remove(field);
     }
     let mut discovered = Map::new();

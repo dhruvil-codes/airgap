@@ -135,6 +135,7 @@ async fn security_benchmark_report() -> anyhow::Result<()> {
             manifest_type,
             manifest_content: content.into(),
             osv: false,
+            cargo_build_rs: None,
         };
         let start = Instant::now();
         let sibling = (fixture == "cargo-implicit-build-rs"

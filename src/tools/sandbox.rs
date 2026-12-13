@@ -676,6 +676,7 @@ fn gate_patch_security(diff: &str) -> Result<()> {
                     manifest_content: content,
                     manifest_type: crate::tools::supply::ManifestType::Python,
                     osv: false,
+                    cargo_build_rs: None,
                 })?;
                 ensure!(
                     audit.flagged_scripts.is_empty(),
@@ -690,6 +691,7 @@ fn gate_patch_security(diff: &str) -> Result<()> {
                             manifest_content: content.clone(),
                             manifest_type: crate::tools::supply::ManifestType::Npm,
                             osv: false,
+                            cargo_build_rs: None,
                         })
                     {
                         ensure!(
@@ -713,6 +715,7 @@ fn gate_patch_security(diff: &str) -> Result<()> {
                             manifest_content: content.clone(),
                             manifest_type: crate::tools::supply::ManifestType::Cargo,
                             osv: false,
+                            cargo_build_rs: None,
                         })
                     {
                         ensure!(

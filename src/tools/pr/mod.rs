@@ -752,6 +752,7 @@ async fn audit_pr_manifests(
             manifest_type: kind,
             manifest_content: content,
             osv: false,
+            cargo_build_rs: None,
         })?;
         audited.push(path.to_owned());
         for flag in res.flagged_scripts {

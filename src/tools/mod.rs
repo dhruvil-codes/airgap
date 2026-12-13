@@ -338,12 +338,12 @@ impl Airgap {
     async fn airgap_audit_supply(
         &self,
         extensions: Extensions,
-        Parameters(request): Parameters<supply::SupplyInput>,
+        Parameters(request): Parameters<supply::SupplyRequest>,
     ) -> CallToolResult {
         let started = Instant::now();
         let scope = self.scope(&extensions);
         summarized(
-            supply::audit_input(&self.http, &scope.config.osv_api_url, request).await,
+            supply::audit_with_osv(&self.http, &scope.config.osv_api_url, request).await,
             Summary::Supply,
             started,
         )

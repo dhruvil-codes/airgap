@@ -13,6 +13,7 @@ fn request(kind: ManifestType, content: &str, osv: bool) -> SupplyRequest {
         manifest_type: kind,
         manifest_content: content.into(),
         osv,
+        cargo_build_rs: None,
     }
 }
 

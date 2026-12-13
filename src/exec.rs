@@ -265,7 +265,11 @@ pub async fn run_session(
         Ok(code)
     }
     .await;
-    agentbox.close_kept(&kept.sandbox_id).await?;
+    if let Err(error) = agentbox.close_kept(&kept.sandbox_id).await {
+        if !error.to_string().contains("unknown or expired sandbox_id") {
+            eprintln!("airgap: {error}");
+        }
+    }
     result
 }
 

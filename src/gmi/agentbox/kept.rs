@@ -210,17 +210,19 @@ impl AgentBox {
                     )
                     .await?;
                 let task_id = task_id.context("sandbox was not kept")?;
-                // The reaper may already have deleted every kept sandbox for shutdown.
-                if this.shutdown.is_cancelled() {
-                    let _ =
-                        tokio::time::timeout(Duration::from_secs(30), this.cleanup(Some(&task_id)))
-                            .await;
-                    bail!("server shutting down; sandbox deleted");
+                // Check shutdown under the reaper's registry lock so a VM cannot be
+                // registered after the final shutdown drain exits.
+                match this.register(task_id, image, keep_alive_secs, permit) {
+                    Ok(info) => Ok((execution, info)),
+                    Err(sandbox) => {
+                        let _ = tokio::time::timeout(
+                            Duration::from_secs(30),
+                            this.cleanup(Some(&sandbox)),
+                        )
+                        .await;
+                        bail!("server shutting down; sandbox deleted");
+                    }
                 }
-                Ok((
-                    execution,
-                    this.register(task_id, image, keep_alive_secs, permit),
-                ))
             }
             .await;
             let _ = sender.send(result);
@@ -391,7 +393,11 @@ impl AgentBox {
         image: String,
         keep_alive_secs: u64,
         permit: OwnedSemaphorePermit,
-    ) -> KeptSandbox {
+    ) -> std::result::Result<KeptSandbox, SandboxHandle> {
+        let mut state = self.kept.lock();
+        if self.shutdown.is_cancelled() {
+            return Err(sandbox);
+        }
         let id = format!("sbx_{}", uuid::Uuid::new_v4().simple());
         let now = Instant::now();
         let kept = Kept {
@@ -407,8 +413,8 @@ impl AgentBox {
             _permit: permit,
         };
         let info = kept.info(&id);
-        self.kept.lock().sandboxes.insert(id, kept);
-        info
+        state.sandboxes.insert(id, kept);
+        Ok(info)
     }
 
     fn ensure_reaper(&self) {

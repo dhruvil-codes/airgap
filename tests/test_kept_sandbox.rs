@@ -185,6 +185,108 @@ async fn cli_session_reuses_one_vm_and_deletes_it_on_eof_or_error() {
 }
 
 #[tokio::test]
+async fn cli_session_preserves_tripwire_error_and_exit_code_on_close_failure() {
+    let canary = "0123456789abcdef0123456789abcdef";
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/deployments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug":"test-agent","template_build_status":"ready"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/test-agent/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id":"test-box"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
+        .mount(&server)
+        .await;
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .respond_with(move |request: &Request| {
+            if is_command_script(request) {
+                *recorded.lock().unwrap() = archived_script(request);
+            }
+            ResponseTemplate::new(200).set_body_json(json!([]))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            let mut command = body["command"].as_str().unwrap().to_owned();
+            if command == RUN_COMMAND_SCRIPT {
+                command = script.lock().unwrap().clone();
+            }
+            if command.contains("leak-canary") {
+                ResponseTemplate::new(200).set_body_json(
+                    json!({"execution_id":"run","status":"completed","exit_code":0,"stdout":canary}),
+                )
+            } else {
+                ResponseTemplate::new(200).set_body_json(
+                    json!({"execution_id":"run","status":"completed","exit_code":0,"stdout":"ok"}),
+                )
+            }
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    // 1. Follow-up honeytoken tripwire must not be replaced by "unknown or expired sandbox_id".
+    let agent = agentbox(&server).with_honeytokens(Arc::new(airgap::honeypot::Honeytokens::new(
+        vec![canary.into()],
+        true,
+    )));
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    tx.send(Ok("leak-canary".into())).await.unwrap();
+    drop(tx);
+    let err = airgap::exec::run_session(
+        &agent,
+        airgap::tools::snapshot::Snapshot::new(Files::new()).unwrap(),
+        "cargo fetch".into(),
+        IMAGE.into(),
+        60,
+        rx,
+    )
+    .await
+    .unwrap_err();
+    assert!(airgap::honeypot::is_tripwire(&err), "{err}");
+
+    // 2. A failing DELETE must not discard a completed command's exit code.
+    let (_tx, rx) = tokio::sync::mpsc::channel(1);
+    drop(_tx);
+    let code = airgap::exec::run_session(
+        &agent,
+        airgap::tools::snapshot::Snapshot::new(Files::new()).unwrap(),
+        "cargo fetch".into(),
+        IMAGE.into(),
+        60,
+        rx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(code, 0);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
 async fn run_resolves_directory_snapshot_when_starting_kept_sandbox() {
     let server = MockServer::start().await;
     provider(&server).await;

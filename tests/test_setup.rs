@@ -419,10 +419,14 @@ fn missing_keys_do_not_erase_existing_editor_credentials() {
 
 #[test]
 fn stale_remote_transport_does_not_override_the_installed_stdio_command() {
-    let old = json!({"mcpServers":{"airgap":{"url":"https://example.invalid","headers":{"Authorization":"synthetic"},"custom":true}}});
+    let old = json!({"mcpServers":{"airgap":{"url":"https://example.invalid","serverUrl":"https://example.invalid/mcp","headers":{"Authorization":"synthetic"},"custom":true}}});
     let new = setup::merge_config(old, "mcpServers", &config(), "airgap", true).unwrap();
     let server = &new["mcpServers"]["airgap"];
-    assert!(server.get("url").is_none() && server.get("headers").is_none());
+    assert!(
+        server.get("url").is_none()
+            && server.get("serverUrl").is_none()
+            && server.get("headers").is_none()
+    );
     assert_eq!(server["command"], "airgap");
     assert_eq!(server["custom"], true);
 }

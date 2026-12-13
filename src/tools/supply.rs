@@ -27,6 +27,9 @@ pub struct SupplyRequest {
     /// package names, ecosystems and versions.
     #[serde(default)]
     pub osv: bool,
+    /// For Cargo, whether a build.rs file exists beside this Cargo.toml. Omit if unknown.
+    #[serde(default)]
+    pub cargo_build_rs: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -70,22 +73,16 @@ struct Dependency {
     version: String,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct SupplyInput {
-    #[serde(flatten)]
-    pub manifest: SupplyRequest,
-    /// For Cargo, whether a build.rs file exists beside this Cargo.toml. Omit if unknown.
-    pub cargo_build_rs: Option<bool>,
-}
-
 pub fn audit(request: SupplyRequest) -> Result<SupplyResult> {
-    audit_with_context(request, None)
+    let cargo_build_rs = request.cargo_build_rs;
+    audit_with_context(request, cargo_build_rs)
 }
 
 pub fn audit_with_context(
     request: SupplyRequest,
     cargo_build_rs: Option<bool>,
 ) -> Result<SupplyResult> {
+    let cargo_build_rs = cargo_build_rs.or(request.cargo_build_rs);
     crate::check_text(&request.manifest_content)?;
     let mut flagged = Vec::new();
     match request.manifest_type {
@@ -217,24 +214,7 @@ pub async fn audit_with_osv(
     api_base: &str,
     request: SupplyRequest,
 ) -> Result<SupplyResult> {
-    audit_input(
-        client,
-        api_base,
-        SupplyInput {
-            manifest: request,
-            cargo_build_rs: None,
-        },
-    )
-    .await
-}
-
-pub async fn audit_input(
-    client: &reqwest::Client,
-    api_base: &str,
-    input: SupplyInput,
-) -> Result<SupplyResult> {
-    let request = input.manifest;
-    let mut result = audit_with_context(request.clone(), input.cargo_build_rs)?;
+    let mut result = audit(request.clone())?;
     if !request.osv {
         return Ok(result);
     }
@@ -1237,6 +1217,7 @@ mod tests {
             manifest_type,
             manifest_content: manifest_content.into(),
             osv: false,
+            cargo_build_rs: None,
         })
         .unwrap()
         .flagged_scripts
@@ -1323,6 +1304,7 @@ mod tests {
             manifest_type: kind,
             manifest_content: content.into(),
             osv: true,
+            cargo_build_rs: None,
         };
         let (npm, skipped) = pinned_dependencies(&request(
             ManifestType::Npm,
@@ -1443,5 +1425,22 @@ mod tests {
         assert!(!one_edit_apart("lodash", "lodash"));
         assert!(!one_edit_apart("lodash", "ldoahs"));
         assert!(!one_edit_apart("react", "redux"));
+    }
+
+    #[test]
+    fn supply_request_rejects_unknown_fields_and_accepts_cargo_build_rs() {
+        let unknown = r#"{"manifest_type":"npm","manifest_content":"{}","osvv":true}"#;
+        assert!(serde_json::from_str::<SupplyRequest>(unknown).is_err());
+
+        let with_ctx: SupplyRequest = serde_json::from_str(
+            r#"{"manifest_type":"cargo","manifest_content":"[package]\nname=\"demo\"\n","cargo_build_rs":true}"#,
+        )
+        .unwrap();
+        let res = audit(with_ctx).unwrap();
+        assert!(matches!(res.risk_score, RiskScore::High));
+        assert!(res
+            .flagged_scripts
+            .iter()
+            .any(|flag| flag.contains("implicit Cargo build.rs")));
     }
 }

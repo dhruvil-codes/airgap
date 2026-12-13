@@ -262,11 +262,15 @@ async fn invalid_tools_and_inputs_return_protocol_errors_without_crashing() {
             4,
             json!({"name":"airgap_verify_patch","arguments":{"diff":"diff --git a/a b/a","test_command":"true"}}),
         ),
+        (
+            5,
+            json!({"name":"airgap_audit_supply","arguments":{"manifest_type":"npm","manifest_content":"{}","osvv":true}}),
+        ),
     ] {
         let response = client.request(id, "tools/call", params).await;
         assert!(response.get("error").is_some() || response["result"]["isError"] == true);
     }
-    let response = client.request(5, "tools/list", json!({})).await;
+    let response = client.request(6, "tools/list", json!({})).await;
     assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 10);
     client.close().await;
 }
