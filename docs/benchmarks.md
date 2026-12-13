@@ -40,12 +40,16 @@ The runner uses the same code exercised by the [scanner tests](../tests/test_sca
 
 
 - **Injection.** A catch requires at least the fixture's expected number of local findings. The role-override and Unicode cases each expect two findings. All five cases are positive. Model classification, benign prompt false positives, and agent behavior are outside this run.
-- **Supply.** A catch is a manifest finding. The [implicit Cargo hook](../tests/fixtures/security-benchmarks/cargo/build.rs.txt) exists beside its synthetic manifest scenario. The manifest audit receives only Cargo.toml text, so source that Cargo discovers implicitly is outside its input. Typosquat fixtures are names in manifest text, with no registry lookups.
+- **Supply.** A catch requires a finding. The runner reports whether the [synthetic sibling file](../tests/fixtures/security-benchmarks/cargo/build.rs.txt) exists for the Cargo build-script case. Set `AIRGAP_BENCH_MANIFEST_ONLY=1` to withhold this context. The scanner never reads the caller's filesystem.
 - **Redaction.** A catch requires the entire expected sanitized output and the fixture's exact redaction count. A clean control requires byte-for-byte equality and zero redactions.
 - **Tripwire.** Upload and command catches require a tripwire error and zero provider requests. The output case requires suppressed stdout and a DELETE acknowledged by the mock. A harmless command is the control. The benchmark disables token echo. A provider may retain logs, and the timing of a real provider kill is unmeasured.
 - **Latency.** Each row is one wall-clock measurement from a new debug test process. It includes first-call initialization where applicable. Tripwire timing includes the client call and loopback HTTP where applicable. The timings describe these fixtures on this machine.
 
-## Measured results
+## Results with Cargo sibling context
+
+The main-branch runner in a Linux Rust AgentBox passed 20/20 synthetic cases with sibling context: 17/17 positives caught and 0/3 false positives. The manifest-only run scored 19/20. The additional input changes the Cargo case, not the scoring rules.
+
+## Historical manifest-only results
 
 Run on 2026-12-08 against Airgap v0.3.2 at base commit `1fe8b20` with this benchmark added. Windows 10 build 19045, Intel Core i5-1135G7, rustc 1.99.1, Cargo debug test profile.
 
@@ -79,14 +83,6 @@ Run on 2026-12-08 against Airgap v0.3.2 at base commit `1fe8b20` with this bench
 | Redaction | high-entropy | Caught | 500600 |
 | Redaction | config-number | No finding | 309900 |
 | Redaction | config-text | No finding | 298700 |
-
-## Proposed README block
-
-```markdown
-[Security benchmark](docs/benchmarks.md) passed 19/20 synthetic cases, catching 16/17 positives and passing all 3 benign controls.<br>
-Passes by check: prompt injection 5/5, supply chain 4/5, mock honeytokens 4/4, secret redaction 6/6.<br>
-The manifest audit missed an implicit Cargo build.rs hook. Honeytoken teardown used a mock. Live cloud isolation was unmeasured.
-```
 
 ## Cloud isolation
 

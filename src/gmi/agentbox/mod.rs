@@ -228,6 +228,23 @@ impl AgentBox {
         image: Option<String>,
         timeout_seconds: u64,
     ) -> Result<ExecutionResult> {
+        self.run_snapshot(
+            command,
+            crate::tools::snapshot::Snapshot::new(files)?,
+            image,
+            timeout_seconds,
+        )
+        .await
+    }
+
+    pub(crate) async fn run_snapshot(
+        &self,
+        command: String,
+        snapshot: crate::tools::snapshot::Snapshot,
+        image: Option<String>,
+        timeout_seconds: u64,
+    ) -> Result<ExecutionResult> {
+        let files = snapshot.files;
         validate_timeout(timeout_seconds)?;
         validate_command(&command)?;
         validate_files(&files)?;
@@ -241,7 +258,7 @@ impl AgentBox {
             .context("four sandbox jobs already running; retry later")?;
         let image = image.unwrap_or_else(|| detect_image(&files).into());
         validate_image(&image)?;
-        let archive = pack_files(&files)?;
+        let archive = self.pack_snapshot(&files, &snapshot.binary)?;
         let this = self.clone();
         let (sender, receiver) = oneshot::channel();
         let cancel = CancellationToken::new();

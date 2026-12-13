@@ -46,7 +46,9 @@ Injection classification passed for both benign build instructions and a hidden 
 
 The initial repository audit misclassified ordinary hardening advice as a vulnerability. The prompt now requires a source-supported security impact and reachable untrusted entry point leading to a dangerous sink or violated boundary. One recheck failed closed on a model schema mismatch. The final retry completed six calls and returned zero vulnerabilities and 29 rejected hypotheses for the harmless fixture, with provider-reported token usage and a receipt. This small sample does not establish general audit accuracy.
 
-**Live patch verification remains blocked.** `POST /tasks/:id/executions` consistently returned HTTP 403 for the verification request. Separate Python-image diagnostics launched a sandbox, uploaded files and executed ordinary commands. A recheck on 2026-12-04 narrowed the trigger: the same 403 occurs through `airgap_sandbox_run` whenever the execution request's command contains the `git init && git apply --check … && git apply …` chain, while ordinary commands on the same image succeed. The trigger is being reported to GMI, and airgap does not route around the denial; `airgap_verify_patch` returns the 403 with an explanation instead. Its client mechanics are covered by mocks; live end-to-end verification is not claimed to work on that account.
+**Patch verification, 2026-12-04.** AgentBox returned HTTP 403 for the direct verification request on the tested account. The published v0.3.2 release reports this failure without retrying.
+
+**Main after [#32](https://github.com/dhruvil-codes/airgap/pull/32).** The sandbox runner retries eligible execution failures, including a 403 with explanatory text. Two subsequent end-to-end benchmark runs completed in about 12.5 seconds each. This result applies to the tested build and account, not every provider.
 
 The final resource check found zero active sandboxes and no remaining `airgap-*` templates. Existing unrelated resources were left untouched. A scan found no supplied API key values in source, documentation, scripts or evidence.
 

@@ -18,6 +18,8 @@ pub struct SnapshotManifest {
     pub snapshot_total_bytes: usize,
     pub snapshot_file_paths: Vec<String>,
     pub snapshot_paths_truncated: bool,
+    pub skipped_binary_count: usize,
+    pub skipped_binary_files: Vec<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

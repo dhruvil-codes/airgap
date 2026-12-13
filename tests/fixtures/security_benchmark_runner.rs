@@ -4,7 +4,7 @@ use airgap::{
     tools::{
         injection::{scan_local, InjectionRequest},
         secrets::redact,
-        supply::{audit, SupplyRequest},
+        supply::{audit_with_context, SupplyRequest},
     },
 };
 use std::{
@@ -137,7 +137,14 @@ async fn security_benchmark_report() -> anyhow::Result<()> {
             osv: false,
         };
         let start = Instant::now();
-        let audit = audit(request)?;
+        let sibling = (fixture == "cargo-implicit-build-rs"
+            && std::env::var_os("AIRGAP_BENCH_MANIFEST_ONLY").is_none())
+        .then(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/security-benchmarks/cargo/build.rs.txt")
+                .is_file()
+        });
+        let audit = audit_with_context(request, sibling)?;
         let elapsed = start.elapsed();
         let flagged = !audit.flagged_scripts.is_empty();
         report.record("Supply", fixture, true, flagged, elapsed);

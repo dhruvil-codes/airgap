@@ -183,6 +183,38 @@ fn directory_honors_gitignore_and_always_excludes_sensitive_files() {
             ]
         );
         assert_eq!(snapshot.file_count, 6, "{:?}", snapshot.file_paths);
+        let report = serde_json::to_value(snapshot.manifest()).unwrap();
+        assert_eq!(report["skipped_binary_count"], 1);
+        assert_eq!(report["skipped_binary_files"], json!(["binary.bin"]));
+    });
+}
+
+#[test]
+fn exec_includes_binary_fixtures_only_on_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    git(root, &["init", "-q"]);
+    write(root, "testdata/sample.zip", [80, 75, 255, 0]);
+    write(root, ".env", [255]);
+    commit(root);
+    in_dir(root, || {
+        for args in [["--dir", "."], ["--git-ref", "HEAD"]] {
+            let opts = airgap::exec::parse(&[
+                args[0].into(),
+                args[1].into(),
+                "--include-binary".into(),
+                "--".into(),
+                "true".into(),
+            ])
+            .unwrap()
+            .unwrap();
+            let snapshot = airgap::exec::load_snapshot(&opts).unwrap();
+            assert_eq!(snapshot.file_paths, ["testdata/sample.zip"]);
+            assert_eq!(
+                snapshot.manifest().snapshot_total_bytes,
+                "testdata/sample.zip".len() + 4
+            );
+        }
     });
 }
 
@@ -316,6 +348,9 @@ fn git_ref_reads_committed_tree_and_skips_sensitive_and_invalid_files() {
             "pub fn committed() {}\n"
         );
         assert!(!snapshot.files.contains_key("untracked.rs"));
+        let report = serde_json::to_value(snapshot.manifest()).unwrap();
+        assert_eq!(report["skipped_binary_count"], 1);
+        assert_eq!(report["skipped_binary_files"], json!(["binary.dat"]));
         assert!(resolve(None, None, Some("not-a-revision")).is_err());
         assert!(resolve(None, None, Some("a")).is_err());
         assert!(resolve(None, None, Some("--help")).is_err());
@@ -522,6 +557,8 @@ fn source_loader_has_no_network_or_provider_dependency() {
             snapshot_total_bytes: 14,
             snapshot_file_paths: vec!["file.txt".into()],
             snapshot_paths_truncated: false,
+            skipped_binary_count: 0,
+            skipped_binary_files: vec![],
         },
         output_compacted: false,
     })

@@ -70,7 +70,22 @@ struct Dependency {
     version: String,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct SupplyInput {
+    #[serde(flatten)]
+    pub manifest: SupplyRequest,
+    /// For Cargo, whether a build.rs file exists beside this Cargo.toml. Omit if unknown.
+    pub cargo_build_rs: Option<bool>,
+}
+
 pub fn audit(request: SupplyRequest) -> Result<SupplyResult> {
+    audit_with_context(request, None)
+}
+
+pub fn audit_with_context(
+    request: SupplyRequest,
+    cargo_build_rs: Option<bool>,
+) -> Result<SupplyResult> {
     crate::check_text(&request.manifest_content)?;
     let mut flagged = Vec::new();
     match request.manifest_type {
@@ -156,6 +171,8 @@ pub fn audit(request: SupplyRequest) -> Result<SupplyResult> {
                 if build.as_bool() != Some(false) {
                     flagged.push("package.build: build script executes code".into());
                 }
+            } else if cargo_build_rs == Some(true) && manifest.get("package").is_some() {
+                flagged.push("implicit Cargo build.rs beside Cargo.toml executes code".into());
             }
             for key in [
                 "dependencies",
@@ -182,7 +199,11 @@ pub fn audit(request: SupplyRequest) -> Result<SupplyResult> {
     Ok(SupplyResult {
         risk_score: if flagged.is_empty() { RiskScore::Low } else { RiskScore::High },
         flagged_scripts: flagged,
-        limitations: "Manifest heuristics only; low does not mean safe. Typosquat checks cover one-edit look-alikes of an embedded list of popular names. Without osv: true, no advisory database, package source, transitive dependency, implicit Cargo build.rs, or Python build backend inspection.".into(),
+        limitations: format!("Manifest heuristics only; low does not mean safe. No package source, transitive dependency or Python build backend inspection. OSV requires osv: true.{}", match (request.manifest_type, cargo_build_rs) {
+            (ManifestType::Cargo,None) => " No sibling file context: implicit Cargo build.rs not checked.",
+            (ManifestType::Cargo,Some(_)) => " Cargo build.rs presence supplied by the caller.",
+            _ => "",
+        }),
         advisories: Vec::new(),
         osv_scanned: false,
         osv_queries: 0,
@@ -196,7 +217,24 @@ pub async fn audit_with_osv(
     api_base: &str,
     request: SupplyRequest,
 ) -> Result<SupplyResult> {
-    let mut result = audit(request.clone())?;
+    audit_input(
+        client,
+        api_base,
+        SupplyInput {
+            manifest: request,
+            cargo_build_rs: None,
+        },
+    )
+    .await
+}
+
+pub async fn audit_input(
+    client: &reqwest::Client,
+    api_base: &str,
+    input: SupplyInput,
+) -> Result<SupplyResult> {
+    let request = input.manifest;
+    let mut result = audit_with_context(request.clone(), input.cargo_build_rs)?;
     if !request.osv {
         return Ok(result);
     }

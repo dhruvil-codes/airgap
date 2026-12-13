@@ -26,7 +26,7 @@
 - **Local Docker bind-mounts still expose host state.** Mounting your workspace into a local container shares the host kernel and puts `.env` files, git credentials, and anything reachable from that folder inside the container unless you lock down every mount by hand.
 - **Pluggable isolation backends.** airgap runs installs, builds, and tests in disposable microVMs on GMI Cloud AgentBox v2 (default) or E2B Firecracker (`AIRGAP_SANDBOX_BACKEND=e2b`), or in local Docker containers with no host mounts and capped resources (`AIRGAP_SANDBOX_BACKEND=docker`, trial mode only).
 - **Honeytokens and client hooks on by default.** `airgap setup` writes a decoy `~/.airgap/canary.env` token and installs `PreToolUse` and `PostToolUse` hooks for Claude Code and Factory Droid. The hooks block host installs, builds, and tests, deny reads of the canary file, and kill the sandbox or redact tool output if a honeytoken leaks.
-- **Measured on real attack fixtures.** Local scanners and honeytokens run at $0 before any VM starts and passed 19/20 synthetic cases in [docs/benchmarks.md](docs/benchmarks.md) (16/17 positives caught, 0/3 false positives: prompt injection 5/5, supply chain 4/5, mock honeytokens 4/4, secret redaction 6/6). Honest caveat: the manifest audit missed an implicit Cargo `build.rs` hook, honeytoken teardown used a loopback mock, and cloud microVMs still have outbound internet by default.
+- **Local checks.** The [synthetic benchmark](docs/benchmarks.md) passed 19/20 cases with manifest text alone and 20/20 when the caller also reported the Cargo build script. Neither run measured cloud isolation.
 
 ## Install (10 seconds)
 
@@ -102,6 +102,15 @@ flowchart LR
 
 Explicit file maps remain the default. Local stdio callers can instead select a directory or committed Git ref for sandbox runs and patch verification. Those options read bounded local source and upload it to the active sandbox backend after applying ignore rules, sensitive-file exclusions, and honeytoken checks. Remote HTTP callers (`airgap serve`) must use explicit files and cannot use the local Docker backend. Sandbox output is checked for honeytokens and redacted before it reaches the agent, and every sandbox is deleted after the run unless the agent asks to keep it open (`keep_alive_secs`, idle timeout up to 30 minutes, one hour at most). On GMI AgentBox, the image template stays cached so later runs with the same image and instance type skip the build. Details: [architecture](docs/architecture.md) and [threat model](docs/security-model.md).
 
+## Choosing a sandbox for a coding agent
+
+| If you need to... | Start with | What to check |
+| --- | --- | --- |
+| Test a GitHub PR from an MCP client | `airgap_verify_pr` | The receipt identifies the commit and test outcome. |
+| Build a sandbox into your own application | [E2B SDK or airgap](https://www.useairgap.dev/guides/airgap-vs-e2b.md) | E2B exposes lifecycle APIs. Airgap can use E2B as a backend. |
+| Run locally without cloud credentials | [Docker or a microVM](https://www.useairgap.dev/guides/docker-vs-microvm.md) | Local Docker shares the host kernel. Check your isolation requirements. |
+| Repeat a build without reinstalling packages | [Warm sessions](docs/reference.md#terminal-airgap-exec) | A session keeps workspace state. Start fresh before changing revisions. |
+
 ## Host vs. Docker vs. airgap
 
 | | Local host execution | Docker on host | airgap cloud microVM |
@@ -165,7 +174,7 @@ airgap setup --cursor   # one editor only
 airgap setup --rules-only --yes   # agent routing rules only
 ```
 
-Setup registers the server for Claude Code, Cursor, VS Code and Factory Droid, and adds a managed routing-rule block to `.cursorrules`, `CLAUDE.md` and `AGENTS.md`. For Claude Code it adds `mcp__airgap__*` to `permissions.allow` without changing `permissions.defaultMode`, so airgap tools run without prompts while host tools (`Bash`, `Write`, `Edit`) keep their existing confirmation gates (pass `--claude-bypass-permissions` only if you explicitly want to disable all Claude Code tool prompts; see [setup](docs/setup.md#claude-code-permissions)). GMI keys are written only to user-level configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`). Workspace files such as `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `.factory/mcp.json` never store credentials, and setup removes keys it finds there. Set `GMI_AGENTBOX_API_KEY` and `GMI_MAAS_API_KEY` first (see [.env.example](.env.example)); local scanners work without them.
+Setup registers the server for Claude Code, Cursor, VS Code, Factory Droid and Antigravity (on main), and adds a managed routing-rule block to `.cursorrules`, `CLAUDE.md` and `AGENTS.md`. For Claude Code it adds `mcp__airgap__*` to `permissions.allow` without changing `permissions.defaultMode`, so airgap tools run without prompts while host tools (`Bash`, `Write`, `Edit`) keep their existing confirmation gates (pass `--claude-bypass-permissions` only if you explicitly want to disable all Claude Code tool prompts; see [setup](docs/setup.md#claude-code-permissions)). GMI keys are written only to user-level configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files such as `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `.factory/mcp.json` never store credentials, and setup removes keys it finds there. Set `GMI_AGENTBOX_API_KEY` and `GMI_MAAS_API_KEY` first (see [.env.example](.env.example)); local scanners work without them.
 
 **3. Check health.**
 
@@ -294,7 +303,7 @@ Sandbox and verification cards have the same frame. Their duration includes remo
 | `airgap_verify_pr` | AgentBox + MaaS | Verifies a GitHub pull request in one call: scans the PR text for prompt injection and audits changed manifests in parallel, then checks out the exact audited head SHA inside a microVM, builds if needed and runs the tests (only the changed tests when it can pick them safely). Blocks before provisioning if the audit finds high-risk install scripts. Takes the same optional `network` policy as `airgap_sandbox_run`. |
 | `airgap_sandbox_run` | AgentBox | Runs a command against explicit files or, for local stdio callers, a selected directory or committed Git ref. Returns exit code, redacted output and a bounded snapshot manifest. With `keep_alive_secs` the VM stays open and later calls pass its `sandbox_id` to reuse installed packages and files. Optional `network` sets the egress policy where the backend can enforce it. |
 | `airgap_sandbox_close` | AgentBox | Deletes a VM kept open by `airgap_sandbox_run`. Kept VMs are also deleted when idle, after one hour, or when the server exits. |
-| `airgap_verify_patch` | AgentBox | Applies a unified diff to a clean base snapshot from explicit files or a local directory or Git ref, then runs the test command. Verified only with exit 0, untruncated logs and a recognized Rust or pytest summary. On the tested account GMI currently rejects this execution with HTTP 403; the error says so and the diff is reported as untested. |
+| `airgap_verify_patch` | AgentBox | Applies a unified diff to a clean base snapshot from explicit files or a local directory or Git ref, then runs the test command. Verified only with exit 0, untruncated logs and a recognized Rust or pytest summary. On main, an execution-endpoint HTTP 403 triggers a retry through the sandbox runner. The published v0.3.2 binary lacks this fallback. |
 | `airgap_scan_injection` | MaaS + Local | Classifies issue, PR, log or feedback text as clean, suspicious or malicious. Local pattern heuristics always run; text is redacted before it goes to the model. A heuristic hit or malformed model output never yields a clean verdict. Without `GMI_MAAS_API_KEY` only the heuristics run and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | Local | Scrubs private keys, known token formats, credential assignments and high-entropy strings. Sends nothing to the cloud. |
 | `airgap_audit_supply` | Local or OSV.dev | Flags install-time scripts, alternate dependency sources and possible typosquats (names one edit away from a popular package) in `package.json`, `requirements.txt` or `Cargo.toml`. With `osv: true`, also queries OSV.dev for published advisories on exact pinned versions and reports IDs and severity; it sends only package names, ecosystems and versions. |
@@ -343,12 +352,12 @@ The local security fixture suite runs offline at $0 before any cloud compute sta
 | Check | Passed / cases | Caught / positive | Misses | False positives / controls |
 | --- | ---: | ---: | ---: | ---: |
 | Prompt injection (heuristics) | 5/5 | 5/5 | 0 | 0/0 |
-| Supply chain (manifest audit) | 4/5 | 4/5 | 1 | 0/0 |
+| Supply chain (with Cargo sibling context) | 5/5 | 5/5 | 0 | 0/0 |
 | Honeytoken tripwire (mock) | 4/4 | 3/3 | 0 | 0/1 |
 | Secret redaction | 6/6 | 4/4 | 0 | 0/2 |
-| **Total** | **19/20** | **16/17** | **1** | **0/3** |
+| **Total** | **20/20** | **17/17** | **0** | **0/3** |
 
-The single miss is an implicit Cargo `build.rs` hook because `airgap_audit_supply` inspects `Cargo.toml` text only. Honeytoken teardown was measured against a loopback mock, and live cloud isolation was unmeasured in that run.
+The manifest-only baseline scored 19/20. Main accepts `cargo_build_rs` to tell `airgap_audit_supply` whether `build.rs` exists next to `Cargo.toml`. The benchmark uses a loopback mock for honeytoken teardown and does not measure cloud isolation.
 
 ## When not to use it
 
@@ -400,7 +409,7 @@ Tests run offline against local HTTP mocks and a real stdio child process; they 
 
 ## Known limitations
 
-airgap is in early development. Offline tests and release builds pass on Linux, macOS and Windows. Live sandbox runs and inference work on the tested account, but live `airgap_verify_patch` runs currently get HTTP 403 from GMI, so a local diff cannot be verified there yet. GitHub PRs are not affected; use `airgap_verify_pr`. The first run for each image builds a template, which can take minutes. See the [validation record](docs/validation.md) for what has been tested.
+airgap is in early development. Offline tests and release builds pass on Linux, macOS and Windows. The published v0.3.2 binary can report an untested diff after an AgentBox HTTP 403. Builds from main retry eligible execution failures. The first run for each image builds a template, which can take minutes. See the [validation record](docs/validation.md).
 
 ## Star history
 

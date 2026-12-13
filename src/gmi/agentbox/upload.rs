@@ -223,18 +223,61 @@ pub fn validate_files(files: &Files) -> Result<()> {
     Ok(())
 }
 
+impl AgentBox {
+    pub(super) fn pack_snapshot(
+        &self,
+        files: &Files,
+        binary: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        for (path, bytes) in binary {
+            self.honeytokens.check_outgoing(
+                &format!("uploaded file {path:?}"),
+                &String::from_utf8_lossy(bytes),
+            )?;
+        }
+        pack_with_binary(files, binary)
+    }
+}
+
 pub fn pack_files(files: &Files) -> Result<Vec<u8>> {
+    pack_with_binary(files, &BTreeMap::new())
+}
+
+fn pack_with_binary(files: &Files, binary: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
     validate_files(files)?;
+    let total = files
+        .iter()
+        .map(|(path, text)| path.len() + text.len())
+        .sum::<usize>()
+        + binary.values().map(Vec::len).sum::<usize>();
+    ensure!(total <= MAX_FILES_BYTES, "snapshot exceeds 8 MiB limit");
     let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
     for (path, content) in files {
+        let content = binary.get(path).map_or(content.as_bytes(), Vec::as_slice);
         let mut header = tar::Header::new_gnu();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);
         header.set_mtime(0);
         header.set_cksum();
-        archive.append_data(&mut header, path, Cursor::new(content.as_bytes()))?;
+        archive.append_data(&mut header, path, Cursor::new(content))?;
     }
     Ok(archive.into_inner()?.finish()?)
+}
+
+#[test]
+fn binary_tar_roundtrip() {
+    let path = String::from("testdata/sample.zip");
+    let data = vec![80, 75, 255, 0];
+    let archive = pack_with_binary(
+        &Files::from([(path.clone(), String::new())]),
+        &BTreeMap::from([(path.clone(), data.clone())]),
+    )
+    .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    tar::Archive::new(flate2::read::GzDecoder::new(&archive[..]))
+        .unpack(tmp.path())
+        .unwrap();
+    assert_eq!(std::fs::read(tmp.path().join(path)).unwrap(), data);
 }
 
 pub fn detect_image(files: &Files) -> &'static str {

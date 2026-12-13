@@ -20,8 +20,12 @@ const MAX_FILES: usize = 2000;
 #[derive(Clone, Debug, Serialize)]
 pub struct Snapshot {
     pub files: Files,
+    #[serde(skip)]
+    pub(crate) binary: std::collections::BTreeMap<String, Vec<u8>>,
     pub file_count: usize,
     pub file_paths: Vec<String>,
+    pub skipped_binary_count: usize,
+    pub skipped_binary_files: Vec<String>,
 }
 
 impl Snapshot {
@@ -31,8 +35,53 @@ impl Snapshot {
         Ok(Self {
             file_count: files.len(),
             files,
+            binary: Default::default(),
             file_paths,
+            skipped_binary_count: 0,
+            skipped_binary_files: Vec::new(),
         })
+    }
+
+    fn insert(
+        &mut self,
+        path: String,
+        bytes: Vec<u8>,
+        include_binary: bool,
+        total: &mut usize,
+    ) -> Result<()> {
+        let size = bytes.len();
+        let content = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(err) if include_binary => {
+                // Keep one path index for validation and image detection. The tar writer uses the original bytes.
+                self.binary.insert(path.clone(), err.into_bytes());
+                String::new()
+            }
+            Err(_) => {
+                self.skipped_binary_count += 1;
+                if self.skipped_binary_files.len() < 20 {
+                    self.skipped_binary_files.push(path);
+                }
+                return Ok(());
+            }
+        };
+        ensure!(
+            self.files.len() < MAX_FILES,
+            "maximum 2000 files per snapshot"
+        );
+        *total = checked_snapshot_size(*total, &path, size)?;
+        ensure!(
+            self.files.insert(path, content).is_none(),
+            "duplicate snapshot path"
+        );
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Self> {
+        validate_files(&self.files)?;
+        self.file_count = self.files.len();
+        self.file_paths = self.files.keys().cloned().collect();
+        Ok(self)
     }
 
     pub fn manifest(&self) -> SnapshotManifest {
@@ -42,9 +91,12 @@ impl Snapshot {
                 .files
                 .iter()
                 .map(|(path, content)| path.len() + content.len())
-                .sum(),
+                .sum::<usize>()
+                + self.binary.values().map(Vec::len).sum::<usize>(),
             snapshot_file_paths: self.file_paths.iter().take(200).cloned().collect(),
             snapshot_paths_truncated: self.file_count > 200,
+            skipped_binary_count: self.skipped_binary_count,
+            skipped_binary_files: self.skipped_binary_files.clone(),
         }
     }
 }
@@ -55,9 +107,13 @@ pub enum Source<'a> {
 }
 
 pub fn load(source: Source<'_>) -> Result<Snapshot> {
+    discover(source, false)
+}
+
+pub(crate) fn discover(source: Source<'_>, include_binary: bool) -> Result<Snapshot> {
     match source {
-        Source::Directory(dir) => load_directory(dir),
-        Source::GitRef(git_ref) => load_git_ref(git_ref),
+        Source::Directory(dir) => load_directory(dir, include_binary),
+        Source::GitRef(git_ref) => load_git_ref(git_ref, include_binary),
     }
 }
 
@@ -74,7 +130,7 @@ pub fn validate_source(
     Ok(())
 }
 
-fn load_directory(dir: &str) -> Result<Snapshot> {
+fn load_directory(dir: &str, include_binary: bool) -> Result<Snapshot> {
     validate_source_path(dir)?;
     let mut selected = Path::new(dir).to_path_buf();
     let mut ancestors = Vec::new();
@@ -146,7 +202,7 @@ fn load_directory(dir: &str) -> Result<Snapshot> {
     ] {
         overrides.add(pattern)?;
     }
-    let mut files = Files::new();
+    let mut snapshot = Snapshot::new(Files::new())?;
     let mut total_bytes = 0usize;
     for entry in WalkBuilder::new(&root)
         .hidden(false)
@@ -174,20 +230,12 @@ fn load_directory(dir: &str) -> Result<Snapshot> {
             continue;
         }
         let bytes = read_bounded(entry.path())?;
-        let Ok(content) = String::from_utf8(bytes) else {
-            continue;
-        };
-        ensure!(files.len() < MAX_FILES, "maximum 2000 files per snapshot");
-        total_bytes = checked_snapshot_size(total_bytes, &path, &content)?;
-        ensure!(
-            files.insert(path, content).is_none(),
-            "duplicate snapshot path"
-        );
+        snapshot.insert(path, bytes, include_binary, &mut total_bytes)?;
     }
-    Snapshot::new(files)
+    snapshot.finish()
 }
 
-fn load_git_ref(git_ref: &str) -> Result<Snapshot> {
+fn load_git_ref(git_ref: &str, include_binary: bool) -> Result<Snapshot> {
     ensure!(
         !git_ref.trim().is_empty() && !git_ref.contains('\0'),
         "git_ref must not be empty or contain NUL"
@@ -249,7 +297,7 @@ fn load_git_ref(git_ref: &str) -> Result<Snapshot> {
         ensure!(blobs.len() < MAX_FILES, "maximum 2000 files per snapshot");
         blobs.push((fields[2].to_vec(), path));
     }
-    read_git_blobs(&blobs)
+    read_git_blobs(&blobs, include_binary)
 }
 
 fn git(args: &[&str]) -> Result<Vec<u8>> {
@@ -273,7 +321,7 @@ fn git(args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
-fn read_git_blobs(blobs: &[(Vec<u8>, String)]) -> Result<Snapshot> {
+fn read_git_blobs(blobs: &[(Vec<u8>, String)], include_binary: bool) -> Result<Snapshot> {
     let mut child = Command::new("git")
         .args([
             "-c",
@@ -306,7 +354,7 @@ fn read_git_blobs(blobs: &[(Vec<u8>, String)]) -> Result<Snapshot> {
             .take()
             .context("git cat-file stdout unavailable")?,
     );
-    let mut files = Files::new();
+    let mut snapshot = Snapshot::new(Files::new())?;
     let mut total_bytes = 0usize;
     for (expected_oid, path) in blobs {
         let mut header = Vec::new();
@@ -334,26 +382,19 @@ fn read_git_blobs(blobs: &[(Vec<u8>, String)]) -> Result<Snapshot> {
         let mut newline = [0];
         output.read_exact(&mut newline)?;
         ensure!(newline == *b"\n", "invalid git blob separator");
-        let Ok(content) = String::from_utf8(bytes) else {
-            continue;
-        };
-        total_bytes = checked_snapshot_size(total_bytes, path, &content)?;
-        ensure!(
-            files.insert(path.clone(), content).is_none(),
-            "duplicate git tree path"
-        );
+        snapshot.insert(path.clone(), bytes, include_binary, &mut total_bytes)?;
     }
     writer
         .join()
         .map_err(|_| anyhow::anyhow!("git cat-file writer stopped"))??;
     let status = child.wait().context("could not wait for git cat-file")?;
     ensure!(status.success(), "git cat-file failed");
-    Snapshot::new(files)
+    snapshot.finish()
 }
 
-fn checked_snapshot_size(total: usize, path: &str, content: &str) -> Result<usize> {
+fn checked_snapshot_size(total: usize, path: &str, size: usize) -> Result<usize> {
     let total = total
-        .checked_add(path.len() + content.len())
+        .checked_add(path.len() + size)
         .context("snapshot size overflow")?;
     ensure!(total <= MAX_FILES_BYTES, "snapshot exceeds 8 MiB limit");
     Ok(total)

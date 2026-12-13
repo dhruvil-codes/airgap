@@ -5,7 +5,7 @@ const HELP: &str = "Usage: airgap <command>
 
   setup      Register airgap with Claude Code, Cursor, VS Code and Droid
   doctor     Check version, backend, keys, honeytokens and clients
-  exec       Run one command in a fresh sandbox
+  exec       Run a command or a warm session in a fresh sandbox
   verify-pr  Verify a GitHub pull request and comment the result card
   honeypot   Show or rotate the honeytoken tripwire
   verify-receipt  Check a receipt file's digest and ed25519 signature

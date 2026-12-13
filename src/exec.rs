@@ -1,5 +1,5 @@
 use std::{
-    io::Write,
+    io::{BufRead, Write},
     path::{Component, Path},
     sync::Arc,
 };
@@ -13,7 +13,7 @@ use crate::{
         http_client,
     },
     honeypot::Honeytokens,
-    tools::{sandbox::resolve, snapshot::Snapshot},
+    tools::snapshot::{self, Snapshot, Source},
 };
 
 pub const HELP: &str =
@@ -31,6 +31,9 @@ command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
       --git-ref REF   upload the committed tree of REF from the repository in the current
                       directory; uncommitted changes are never read. Same exclusions as --dir
                       --file, --dir and --git-ref cannot be combined
+      --session       after COMMAND read one command per line from stdin in the same VM;
+                      stop on failure, EOF, Ctrl-C or 5 minutes idle (one hour maximum)
+      --include-binary include non-UTF-8 files with --dir or --git-ref (same limits)
       --image IMAGE   container image; default picks Node.js, Python or Rust from the files
       --timeout SECS  command timeout, 1..1800 (default 120)
       --no-echo-token leave the matched honeytoken out of tripwire errors
@@ -48,6 +51,8 @@ pub struct ExecArgs {
     pub image: Option<String>,
     pub timeout_secs: u64,
     pub no_echo_token: bool,
+    pub include_binary: bool,
+    pub session: bool,
     pub command: String,
 }
 
@@ -60,6 +65,8 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
         image: None,
         timeout_secs: 120,
         no_echo_token: false,
+        include_binary: false,
+        session: false,
         command: String::new(),
     };
     let mut args = args.iter();
@@ -86,6 +93,8 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
                     .context("--timeout must be a whole number of seconds")?;
                 validate_timeout(parsed.timeout_secs)?;
             }
+            "--session" => parsed.session = true,
+            "--include-binary" => parsed.include_binary = true,
             "--no-echo-token" => parsed.no_echo_token = true,
             "--" => {
                 parsed.command = args.map(String::as_str).collect::<Vec<_>>().join(" ");
@@ -106,6 +115,10 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
             + usize::from(parsed.git_ref.is_some())
             <= 1,
         "use only one of --file, --dir or --git-ref"
+    );
+    ensure!(
+        !parsed.include_binary || parsed.dir.is_some() || parsed.git_ref.is_some(),
+        "--include-binary needs --dir or --git-ref"
     );
     Ok(Some(parsed))
 }
@@ -149,7 +162,12 @@ pub fn load_snapshot(parsed: &ExecArgs) -> Result<Snapshot> {
     if parsed.dir.is_none() && parsed.git_ref.is_none() {
         return Snapshot::new(load_files(&std::env::current_dir()?, &parsed.files)?);
     }
-    resolve(None, parsed.dir.as_deref(), parsed.git_ref.as_deref())
+    let source = match (&parsed.dir, &parsed.git_ref) {
+        (Some(dir), None) => Source::Directory(dir),
+        (None, Some(reference)) => Source::GitRef(reference),
+        _ => bail!("choose one snapshot source"),
+    };
+    snapshot::discover(source, parsed.include_binary)
 }
 
 pub fn run(args: &[String]) -> Result<i32> {
@@ -158,7 +176,13 @@ pub fn run(args: &[String]) -> Result<i32> {
         return Ok(0);
     };
     let snapshot = load_snapshot(&parsed)?;
-    let files = snapshot.files;
+    if snapshot.skipped_binary_count > 0 {
+        eprintln!(
+            "airgap: warning: {} non-UTF-8 file(s) skipped: {:?}",
+            snapshot.skipped_binary_count, snapshot.skipped_binary_files
+        );
+    }
+    let files = &snapshot.files;
     let config = Config::discover()?;
     config
         .compute_ready()
@@ -166,13 +190,13 @@ pub fn run(args: &[String]) -> Result<i32> {
     let image = parsed
         .image
         .clone()
-        .unwrap_or_else(|| detect_image(&files).into());
+        .unwrap_or_else(|| detect_image(files).into());
     let mut honeytokens = Honeytokens::load();
     if parsed.no_echo_token {
         honeytokens = honeytokens.without_echo();
     }
     honeytokens.check_outgoing("the sandbox command", &parsed.command)?;
-    honeytokens.check_files(&files)?;
+    honeytokens.check_files(files)?;
     eprintln!(
         "airgap: running in {}; {} file(s) uploaded",
         config.describe_sandbox(&image),
@@ -182,18 +206,70 @@ pub fn run(args: &[String]) -> Result<i32> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let outcome = runtime.block_on(async {
+    runtime.block_on(async {
         let agentbox =
             AgentBox::new(http_client()?, Arc::new(config)).with_honeytokens(Arc::new(honeytokens));
+        let execute = async {
+            if !parsed.session {
+                return agentbox.run_snapshot(parsed.command, snapshot, Some(image), parsed.timeout_secs).await.map(report);
+            }
+            let (tx,rx) = tokio::sync::mpsc::channel(1);
+            // A blocking stdin read must not hold up runtime shutdown on Ctrl-C.
+            std::thread::spawn(move || {
+                for line in std::io::stdin().lock().lines() {
+                    if tx.blocking_send(line).is_err() { break; }
+                }
+            });
+            run_session(&agentbox,snapshot,parsed.command,image,parsed.timeout_secs,rx).await
+        };
         let outcome = tokio::select! {
-            result = agentbox.run(parsed.command, files, Some(image), parsed.timeout_secs) => result,
+            result = execute => result,
             _ = tokio::signal::ctrl_c() => Err(anyhow::anyhow!("interrupted; the sandbox was deleted")),
         };
         // Waits for the remote VM to be deleted, including after Ctrl-C.
         agentbox.shutdown().await;
         outcome
-    });
-    let execution = outcome?;
+    })
+}
+
+pub async fn run_session(
+    agentbox: &AgentBox,
+    snapshot: Snapshot,
+    command: String,
+    image: String,
+    timeout: u64,
+    mut lines: tokio::sync::mpsc::Receiver<std::io::Result<String>>,
+) -> Result<i32> {
+    const IDLE: u64 = 300;
+    let (first, kept) = agentbox
+        .start_snapshot(command, snapshot, Some(image), timeout, IDLE)
+        .await?;
+    let result = async {
+        let mut code = report(first);
+        while code == 0 {
+            eprintln!("airgap: session ready, enter a command or EOF to close");
+            let Ok(Some(line)) =
+                tokio::time::timeout(std::time::Duration::from_secs(IDLE), lines.recv()).await
+            else {
+                break;
+            };
+            let command = line?;
+            if command.trim().is_empty() {
+                continue;
+            }
+            let (next, _) = agentbox
+                .reuse_kept(&kept.sandbox_id, command, Files::new(), None, timeout, None)
+                .await?;
+            code = report(next);
+        }
+        Ok(code)
+    }
+    .await;
+    agentbox.close_kept(&kept.sandbox_id).await?;
+    result
+}
+
+fn report(execution: crate::gmi::agentbox::ExecutionResult) -> i32 {
     print!("{}", execution.stdout);
     let _ = std::io::stdout().flush();
     eprint!("{}", execution.stderr);
@@ -211,16 +287,24 @@ pub fn run(args: &[String]) -> Result<i32> {
         execution.exit_code,
         execution.duration_ms as f64 / 1000.0
     );
-    Ok(match execution.exit_code {
+    match execution.exit_code {
         0 if execution.passed => 0,
         code @ 1..=255 => code,
         _ => 1,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_flag_is_opt_in() {
+        assert!(parse(&args(&["--session", "--", "cargo", "fetch"]))
+            .unwrap()
+            .is_some());
+        assert!(parse(&args(&["--session"])).is_err());
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| (*arg).to_owned()).collect()

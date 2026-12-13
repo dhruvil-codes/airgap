@@ -67,7 +67,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
 
 pub const STAR_LINE: &str = "⭐ Star airgap: github.com/dhruvil-codes/airgap";
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--factory|--droid] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all four if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid user configuration.\nClaude Code is registered in ~/.claude.json only. A keyless project .mcp.json would take precedence\nover those user-scope keys, so setup creates one only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all five if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid/Antigravity user configuration.\nClaude Code is registered in ~/.claude.json only. A keyless project .mcp.json would take precedence\nover those user-scope keys, so setup creates one only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -75,6 +75,7 @@ pub enum Editor {
     Claude,
     VsCode,
     Factory,
+    Antigravity,
 }
 
 #[derive(Debug)]
@@ -131,6 +132,9 @@ impl Options {
                 "--vscode" => {
                     options.editors.insert(Editor::VsCode);
                 }
+                "--antigravity" => {
+                    options.editors.insert(Editor::Antigravity);
+                }
                 "--factory" | "--droid" => {
                     options.editors.insert(Editor::Factory);
                 }
@@ -162,6 +166,7 @@ pub fn config_paths(
     editor: Editor,
 ) -> Vec<(PathBuf, &'static str, bool)> {
     let mut paths = match editor {
+        Editor::Antigravity => Vec::new(),
         Editor::Cursor => vec![(
             workspace.join(".cursor").join("mcp.json"),
             "mcpServers",
@@ -181,6 +186,16 @@ pub fn config_paths(
     };
     if let Some(home) = home {
         match editor {
+            Editor::Antigravity => {
+                let current = home.join(".gemini/config/mcp_config.json");
+                let legacy = home.join(".gemini/antigravity/mcp_config.json");
+                let path = if !current.exists() && legacy.is_file() {
+                    legacy
+                } else {
+                    current
+                };
+                paths.push((path, "mcpServers", true));
+            }
             Editor::Cursor => {
                 paths.push((home.join(".cursor").join("mcp.json"), "mcpServers", true))
             }
@@ -201,10 +216,14 @@ pub fn detect(workspace: &Path, home: Option<&Path>) -> BTreeSet<Editor> {
         (Editor::Claude, ".claude", "claude"),
         (Editor::VsCode, ".vscode", "code"),
         (Editor::Factory, ".factory", "droid"),
+        (Editor::Antigravity, ".agents/mcp_config.json", "agy"),
     ] {
         let workspace_marker = workspace.join(marker).exists();
         let home_marker = home.is_some_and(|home| {
             home.join(marker).exists()
+                || (editor == Editor::Antigravity
+                    && (home.join(".gemini/antigravity").is_dir()
+                        || home.join(".gemini/config/mcp_config.json").is_file()))
                 || (editor == Editor::Claude && home.join(".claude.json").exists())
         });
         let on_path = env::var_os("PATH").is_some_and(|path| {
@@ -224,6 +243,7 @@ pub fn detect(workspace: &Path, home: Option<&Path>) -> BTreeSet<Editor> {
             Editor::Claude,
             Editor::VsCode,
             Editor::Factory,
+            Editor::Antigravity,
         ]);
     }
     editors
@@ -797,6 +817,7 @@ pub fn configured_paths(workspace: &Path, home: Option<&Path>) -> Vec<(&'static 
         Editor::Cursor,
         Editor::VsCode,
         Editor::Factory,
+        Editor::Antigravity,
     ] {
         for (path, section, is_user) in config_paths(workspace, home, editor) {
             // The workspace .mcp.json is shared by Claude Code and VS Code; report it once.
@@ -808,6 +829,7 @@ pub fn configured_paths(workspace: &Path, home: Option<&Path>) -> Vec<(&'static 
                 (Editor::Cursor, _, true) => "Cursor (user)",
                 (Editor::Cursor, _, false) => "Cursor (project)",
                 (Editor::VsCode, "servers", _) => "VS Code (project)",
+                (Editor::Antigravity, _, _) => "Antigravity (user)",
                 (Editor::Factory, _, true) => "Factory Droid (user)",
                 (Editor::Factory, _, false) => "Factory Droid (project)",
                 _ => "Claude (project)",

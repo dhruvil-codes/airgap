@@ -29,6 +29,43 @@ fn read(path: impl AsRef<Path>) -> Value {
 }
 
 #[test]
+fn antigravity_detects_and_merges_user_config() {
+    for folder in ["config", "antigravity"] {
+        let workspace = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".gemini").join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mcp_config.json");
+        fs::write(&path, r#"{"mcpServers":{"other":{"command":"keep"}}}"#).unwrap();
+        let opts = Options::parse(&[
+            "--yes".into(),
+            "--antigravity".into(),
+            "--no-honeypot".into(),
+        ])
+        .unwrap();
+        let detected = setup::detect(workspace.path(), Some(home.path()));
+        assert!(opts.editors.is_subset(&detected));
+        for _ in 0..2 {
+            setup::apply(
+                workspace.path(),
+                Some(home.path()),
+                &opts,
+                &config(),
+                "airgap",
+            )
+            .unwrap();
+        }
+        let cfg = read(&path);
+        assert_eq!(cfg["mcpServers"]["other"]["command"], "keep");
+        assert_eq!(cfg["mcpServers"]["airgap"]["command"], "airgap");
+        assert!(setup::configured_paths(workspace.path(), Some(home.path()))
+            .iter()
+            .any(|(name, p)| *name == "Antigravity (user)" && p == &path));
+        assert!(!workspace.path().join(".agents/mcp_config.json").exists());
+    }
+}
+
+#[test]
 fn test_setup_cursor_merge() {
     let temp = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();

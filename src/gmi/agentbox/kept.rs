@@ -137,6 +137,25 @@ impl AgentBox {
         timeout_seconds: u64,
         keep_alive_secs: u64,
     ) -> Result<(ExecutionResult, KeptSandbox)> {
+        self.start_snapshot(
+            command,
+            crate::tools::snapshot::Snapshot::new(files)?,
+            image,
+            timeout_seconds,
+            keep_alive_secs,
+        )
+        .await
+    }
+
+    pub(crate) async fn start_snapshot(
+        &self,
+        command: String,
+        snapshot: crate::tools::snapshot::Snapshot,
+        image: Option<String>,
+        timeout_seconds: u64,
+        keep_alive_secs: u64,
+    ) -> Result<(ExecutionResult, KeptSandbox)> {
+        let files = snapshot.files;
         validate_timeout(timeout_seconds)?;
         validate_keep_alive(keep_alive_secs)?;
         validate_command(&command)?;
@@ -169,7 +188,7 @@ impl AgentBox {
             .context("four sandbox jobs already running; retry later")?;
         let image = image.unwrap_or_else(|| detect_image(&files).into());
         validate_image(&image)?;
-        let archive = pack_files(&files)?;
+        let archive = self.pack_snapshot(&files, &snapshot.binary)?;
         self.ensure_reaper();
         let this = self.clone();
         let (sender, receiver) = oneshot::channel();

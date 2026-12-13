@@ -156,6 +156,35 @@ async fn last_script(server: &MockServer) -> String {
 }
 
 #[tokio::test]
+async fn cli_session_reuses_one_vm_and_deletes_it_on_eof_or_error() {
+    for second in ["cargo test", "fail-run"] {
+        let server = MockServer::start().await;
+        provider(&server).await;
+        let agent = agentbox(&server);
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        tx.send(Ok(second.to_string())).await.unwrap();
+        drop(tx);
+        let result = airgap::exec::run_session(
+            &agent,
+            airgap::tools::snapshot::Snapshot::new(Files::new()).unwrap(),
+            "cargo fetch".into(),
+            IMAGE.into(),
+            60,
+            rx,
+        )
+        .await;
+        assert_eq!(result.is_ok(), second == "cargo test", "{result:?}");
+        assert_eq!(
+            count(&server, "POST", "/deployments/test-agent/tasks").await,
+            1
+        );
+        assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
+        assert!(last_script(&server).await.contains(second));
+        agent.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn run_resolves_directory_snapshot_when_starting_kept_sandbox() {
     let server = MockServer::start().await;
     provider(&server).await;

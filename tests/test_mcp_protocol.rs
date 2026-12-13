@@ -78,11 +78,11 @@ impl Client {
         assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(info["websiteUrl"], "https://www.useairgap.dev");
         assert_eq!(
-            info["icons"],
-            json!([
-                {"src": "https://www.useairgap.dev/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"]},
-                {"src": "https://www.useairgap.dev/docs/assets/logo-400.png", "mimeType": "image/png", "sizes": ["400x400"]}
-            ])
+            &info["icons"].as_array().unwrap()[1..],
+            &[
+                json!({"src": "https://www.useairgap.dev/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"]}),
+                json!({"src": "https://www.useairgap.dev/docs/assets/logo-400.png", "mimeType": "image/png", "sizes": ["400x400"]})
+            ]
         );
         let instructions = response["result"]["instructions"].as_str().unwrap();
         assert!(instructions.starts_with("MANDATORY AIRGAP AGENT ORCHESTRATION RULES:"));
@@ -102,12 +102,40 @@ impl Client {
 }
 
 #[tokio::test]
+async fn cargo_sibling_context_respects_build_false() {
+    let mut client = Client::new().await;
+    client.initialize().await;
+    for (id, extra, present, risk) in [
+        (2, "", true, "high"),
+        (3, "build=false", true, "low"),
+        (4, "", false, "low"),
+    ] {
+        let result = client.request(id, "tools/call", json!({"name":"airgap_audit_supply","arguments":{
+            "manifest_type":"cargo","manifest_content":format!("[package]\nname='demo'\n{extra}"),"cargo_build_rs":present
+        }})).await;
+        assert_eq!(
+            result["result"]["structuredContent"]["risk_score"], risk,
+            "{result}"
+        );
+    }
+    client.close().await;
+}
+
+#[tokio::test]
 async fn test_cli_stdio_passthrough() {
     for args in [&[][..], &["--mcp"][..]] {
         let mut client = Client::with_args(args).await;
         client.initialize().await;
         let response = client.request(2, "tools/list", json!({})).await;
         assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 10);
+        for tool in response["result"]["tools"].as_array().unwrap() {
+            use base64::Engine;
+            let uri = tool["icons"][0]["src"].as_str().unwrap();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(uri.strip_prefix("data:image/svg+xml;base64,").unwrap())
+                .unwrap();
+            assert!(String::from_utf8(bytes).unwrap().contains("#ff5714"));
+        }
         client.close().await;
     }
 }

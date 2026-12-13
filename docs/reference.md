@@ -67,7 +67,7 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 | `airgap_verify_patch` | `diff`, `test_command`; exactly one of `files`, `dir`, `git_ref`; optional `image`, `timeout_secs` | Applies a diff to the selected base snapshot using `git apply --check` and `git apply`, then runs tests. Returns execution evidence, the bounded snapshot manifest and a SHA-256 receipt, signed when `AIRGAP_RECEIPT_KEY` is set. |
 | `airgap_scan_injection` | `text_content`; optional `source_label` | MaaS classification into clean, suspicious, or malicious, plus local pattern heuristics reported in `heuristic_findings`. Invalid, truncated or refused output is an error, never a clean verdict, and any heuristic hit upgrades clean to suspicious. Without `GMI_MAAS_API_KEY` only the heuristics run: `model_scanned` is false and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | `raw_text` | Local regex and entropy scrubbing with a merged-match count. |
-| `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content`; optional `osv` | Local review of lifecycle hooks, explicit build scripts, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). With `osv: true`, queries OSV.dev for exact pinned versions and returns `advisories` (ID, severity, summary), `osv_scanned` and `osv_queries`. A failed OSV call is an error, not a partial result. |
+| `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content`; optional `osv`, `cargo_build_rs` (main) | Local review of lifecycle hooks, explicit build scripts and implicit Cargo hooks when the caller reports a sibling `build.rs`, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). With `osv: true`, queries OSV.dev for exact pinned versions and returns `advisories` (ID, severity, summary), `osv_scanned` and `osv_queries`. A failed OSV call is an error, not a partial result. |
 | `airgap_configure` | optional `model`, `timeout_seconds` | Atomically changes defaults for subsequent requests. Does not change provider URLs or credentials. |
 | `airgap_config_check` | none | Returns `version`, `active_backend`, `supported_backends`, `sandbox_ready`, `honeypot_active`, `honeypot_tokens`, `keys_present` (booleans only), `active_model` and `timeout_seconds`. No network calls. |
 | `airgap_audit_repo` | `files`; optional `image` | Fixed remote inventory followed by six defensive static-review phases. Returns report Markdown, source-reviewed findings, rejected hypotheses and a receipt. |
@@ -108,6 +108,17 @@ airgap exec --file package.json --file src/index.js -- "npm ci && npm test"
 ```
 
 Runs one command with `sh -c` from `/workspace` in a fresh microVM and deletes it afterwards. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C deletes the VM before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
+
+### Binary fixtures and warm commands (main only)
+
+By default, both `--dir` and `--git-ref` skip non-UTF-8 files. The CLI warns on stderr. MCP snapshot manifests report `skipped_binary_count` and up to 20 paths in `skipped_binary_files`. To send a ZIP fixture with its original bytes, use `--include-binary` with either source. The same exclusions, file count and byte limits apply. Airgap checks the raw upload for honeytokens, not the contents of compressed archives.
+
+```sh
+airgap exec --git-ref HEAD --include-binary -- "pytest tests"
+printf '%s\n' 'cargo test --locked' 'cargo test --locked --lib' | airgap exec --dir . --session -- "cargo fetch --locked"
+```
+
+`--session` uploads once. After the initial command succeeds, enter one command per line on stdin. Each gets a new shell in the same VM. Installed packages, build output and workspace edits persist. Host edits are not synced. Use one session per trusted revision. The session ends on a failed command, EOF, Ctrl-C, five minutes idle or the one-hour VM limit. Each command has its own `--timeout`. Separate invocations still start fresh.
 
 ## Terminal: `airgap verify-pr`
 
@@ -205,7 +216,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked
 ```
 
-Tests use a real child process for MCP initialize/list/call, local HTTP mocks for lifecycle, failure, cancellation, timeouts and inference parsing, and unit tests for path validation, archives, configuration, receipts and scanners. They need no GMI credentials and create no billable resources. Mock coverage does not prove live provider compatibility. Separate credentialed smoke checks verified live sandbox execution, file upload, redaction, injection classification and the six-phase audit. Live patch verification was rejected with HTTP 403 at the AgentBox execution endpoint; it is not claimed to work end to end on the tested account. See [the validation record](validation.md).
+Tests use a real child process for MCP initialize/list/call, local HTTP mocks for lifecycle, failure, cancellation, timeouts and inference parsing, and unit tests for path validation, archives, configuration, receipts and scanners. They need no GMI credentials and create no billable resources. Mock coverage does not prove live provider compatibility. Separate credentialed smoke checks verified live sandbox execution, file upload, redaction, injection classification and the six-phase audit. The v0.3.2 release reports an AgentBox execution HTTP 403 without retrying. Main retries eligible execution errors through the sandbox runner. See the [validation record](validation.md).
 
 Release builds use LTO, one codegen unit, stripped symbols and abort-on-panic. A Linux static build requires a musl target and its linker:
 
