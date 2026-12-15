@@ -178,6 +178,7 @@
     }
   ],
   "rewrites": [
+    { "source": "/og.png", "destination": "/og-orange.png" },
     { "source": "/.well-known/mcp", "destination": "/.well-known/mcp-manifest.json" },
     { "source": "/.well-known/agent.json", "destination": "/.well-known/agent-card.json" },
     { "source": "/swagger.json", "destination": "/openapi.json" },
