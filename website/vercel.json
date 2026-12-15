@@ -153,6 +153,14 @@
       ]
     },
     {
+      "source": "/.well-known/(.*)\.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" },
+        { "key": "Cache-Control", "value": "public, max-age=300" }
+      ]
+    },
+    {
       "source": "/.well-known/(ard|ai-catalog)\\.json",
       "headers": [{ "key": "Content-Type", "value": "application/ard+json; charset=utf-8" }]
     },
