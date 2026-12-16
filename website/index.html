@@ -10,6 +10,10 @@
     <meta name="jam-challenge" content="jam-096a290261" />
     <meta name="toolradar-verify" content="toolradar-verify-6LHcbxsGTFY9Bl6oRJhl9V" />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%favicon-32x32.png" />
+    <link rel="icon" href="%BASE_URL%favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%apple-touch-icon.png" />
+    <link rel="manifest" href="%BASE_URL%site.webmanifest" />
     <link rel="alternate" type="text/markdown" href="%BASE_URL%index.md" title="airgap (Markdown)" />
     <link rel="alternate" type="text/plain" href="%BASE_URL%llms.txt" title="llms.txt" />
     <link rel="ard" type="application/ard+json" href="%BASE_URL%.well-known/ard.json" />
@@ -38,12 +42,33 @@
         "@context": "https://schema.org",
         "@graph": [
           {
+            "@type": "Organization",
+            "@id": "https://www.useairgap.dev/#organization",
+            "name": "airgap",
+            "url": "https://www.useairgap.dev/",
+            "logo": {
+              "@type": "ImageObject",
+              "@id": "https://www.useairgap.dev/#logo",
+              "url": "https://www.useairgap.dev/logo-512.png",
+              "contentUrl": "https://www.useairgap.dev/logo-512.png",
+              "width": 512,
+              "height": 512,
+              "caption": "airgap MCP server logo"
+            },
+            "image": { "@id": "https://www.useairgap.dev/#logo" },
+            "founder": { "@id": "https://www.useairgap.dev/#author" },
+            "sameAs": [
+              "https://github.com/dhruvil-codes/airgap",
+              "https://www.npmjs.com/package/airgap-mcp"
+            ]
+          },
+          {
             "@type": "WebSite",
             "@id": "https://www.useairgap.dev/#website",
             "name": "airgap",
             "url": "https://www.useairgap.dev/",
             "description": "Docs and machine-readable resources for airgap, the open-source MCP server that runs AI coding agent commands in disposable Linux microVMs.",
-            "publisher": { "@id": "https://www.useairgap.dev/#author" }
+            "publisher": { "@id": "https://www.useairgap.dev/#organization" }
           },
           {
             "@type": "Person",
@@ -65,6 +90,8 @@
             "license": ["https://opensource.org/licenses/MIT", "https://www.apache.org/licenses/LICENSE-2.0"],
             "codeRepository": "https://github.com/dhruvil-codes/airgap",
             "url": "https://www.useairgap.dev/",
+            "logo": { "@id": "https://www.useairgap.dev/#logo" },
+            "image": "https://www.useairgap.dev/logo-512.png",
             "sameAs": [
               "https://github.com/dhruvil-codes/airgap",
               "https://registry.modelcontextprotocol.io/v0/servers?search=dev.useairgap/airgap",

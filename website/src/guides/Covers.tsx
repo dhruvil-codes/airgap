@@ -483,6 +483,10 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "sandbox-cost": Run,
   "firecracker-vs-mcp-servers": DockerVsVm,
   "cursor-claude-mcp-injection-scanner": Trifecta,
+  "best-mcp-servers-code-sandbox-2026": DockerVsVm,
+  "security-mcp-servers-cursor-claude-code-2026": Trifecta,
+  "airgap-vs-daytona-vs-modal-vs-e2b": Run,
+  "cursor-claude-shared-linux-sandbox-windows": Playbook,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

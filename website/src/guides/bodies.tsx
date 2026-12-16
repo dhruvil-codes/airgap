@@ -201,23 +201,49 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
   },
   {
     id: "verify-patch",
-    title: "Test a local patch",
+    title: "Test a local git diff patch without uploading the whole repo",
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> Use {c("airgap_verify_patch")} when you have an uncommitted unified diff on your
-          machine that is not on GitHub yet. Your agent supplies the clean base files and the unified diff; airgap uploads
-          that snapshot to a disposable Linux microVM, checks and applies the patch with {c("git apply")}, runs your test
-          command, scrubs secrets from the logs, and destroys the VM.
+          <strong>Short answer:</strong> Use {c("airgap_verify_patch")} to test a local, uncommitted {c("git diff")} patch
+          in a disposable Linux microVM without uploading your whole repository. Send only the minimal clean base files
+          via {c("files")} (or a scoped subdirectory via {c("dir")}, or a committed {c("git_ref")} tree) plus the unified
+          diff; airgap applies the patch with {c("git apply")}, runs your test command, scrubs secrets from logs, and
+          deletes the VM.
         </p>
-        <Prompt>use airgap to verify this patch before I commit it</Prompt>
-        <Prompt>apply this diff to our base files in airgap and run pytest</Prompt>
+        <Prompt>use airgap to test this local git diff patch without uploading the whole repo</Prompt>
+        <Prompt>apply this diff to our minimal base files in airgap and run pytest</Prompt>
+
+        <h3>Three ways to scope what leaves your laptop</h3>
+        <p>
+          Unlike tools that sync or mirror an entire repository before running a single check,{" "}
+          {c("airgap_verify_patch")} lets you choose exactly one snapshot source per call:
+        </p>
+        <DocTable
+          head={["Input mode", "What leaves your machine", "Best for"]}
+          rows={[
+            [
+              c("files"),
+              "Only the explicit relative paths and UTF-8 strings you pass in JSON",
+              "Testing a local git diff patch without uploading the whole repo or unrelated packages",
+            ],
+            [
+              c("dir"),
+              "One scoped subdirectory below the server working directory (honors .gitignore; auto-skips .env*, keys, *.tfstate, node_modules/, target/)",
+              "Monorepo sub-packages or self-contained services under 8 MiB",
+            ],
+            [
+              c("git_ref"),
+              "Committed tree at a single Git revision (dirty working-tree files are never read)",
+              "Testing a patch cleanly against HEAD or a tagged release without touching uncommitted edits",
+            ],
+          ]}
+        />
 
         <h3>How patch verification isolates your working tree</h3>
         <p>
-          airgap never reads your local repository or working tree on its own. Because a diff alone cannot reconstruct a
-          project, the caller explicitly sends only the clean base files needed to build and test. Inside the remote{" "}
-          {c("/workspace")} directory, airgap runs:
+          Your local working tree is never modified. Inside the remote {c("/workspace")} directory of a fresh Linux
+          microVM, airgap runs:
         </p>
         <ol>
           <li>
@@ -239,9 +265,9 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <DocTable
           head={["Field / Limit", "Value", "Notes"]}
           rows={[
-            [c("diff"), "Required string", "Standard unified diff applied with git apply"],
+            [c("diff"), "Required string", "Standard unified diff (git diff output) applied with git apply"],
             [c("test_command"), "Required string", "Shell command that builds and executes tests"],
-            [c("files"), "Required object", "Map of relative file path to UTF-8 base file content"],
+            [<>{c("files")} / {c("dir")} / {c("git_ref")}</>, "Choose exactly one", "Use files for minimal selective upload without sending the full repo"],
             [c("image"), "Auto-detected", "Image must provide sh, tar, mkdir, sleep, and git"],
             [c("timeout_secs"), "120 s (1..1800 s)", "Plus up to 600 s for first-time template provisioning"],
             ["Snapshot cap", "2000 files / 8 MiB", "Total path + content bytes; upload only minimal files needed"],
@@ -1208,6 +1234,42 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           ]}
         />
 
+        <h3>How this pairs with AWS IAM temporary credentials, IMDSv2 and AWS CodeBuild</h3>
+        <p>
+          Standard AWS hardening controls protect different parts of the stack, and none of them alone stop a malicious{" "}
+          {c("postinstall")} script or prompt-injected shell command running directly on a developer laptop:
+        </p>
+        <DocTable
+          head={["AWS control", "What it protects", "Gap during local Claude Code / Cursor builds"]}
+          rows={[
+            [
+              "Short-lived IAM / STS / AWS SSO sessions",
+              "Limits blast radius after a key expires (e.g. 15 min to 1 hour) and eliminates static long-lived IAM keys",
+              "While your session is active on the laptop, a malicious install script can still read ~/.aws/cli/cache or AWS_SESSION_TOKEN and call AWS APIs immediately",
+            ],
+            [
+              "IMDSv2 (Instance Metadata Service v2)",
+              "Protects EC2 instance role credentials from SSRF on AWS cloud instances",
+              "Does not exist on developer laptops; local ~/.aws files and exported env vars remain directly readable by host child processes",
+            ],
+            [
+              "AWS CodeBuild / GitHub Actions CI",
+              "Runs builds inside clean cloud containers detached from your laptop",
+              "Requires pushing a branch and waiting for asynchronous CI logs; it does not isolate interactive local Cursor or Claude Code iterations",
+            ],
+            [
+              "airgap MCP microVMs",
+              "Moves interactive agent installs, builds and tests off the laptop into disposable remote microVMs with snapshot exclusions, canary honeytokens and local log redaction",
+              "Sandboxes on GMI have outbound internet (use E2B backend for network: none or domain allowlists); still pair with least-privilege temporary IAM roles",
+            ],
+          ]}
+        />
+        <p>
+          Best practice for AWS teams: use short-lived AWS IAM Identity Center / STS roles (never static root or
+          long-lived {c("AKIA")} keys), enforce IMDSv2 on EC2, and route untrusted agent builds and PR checks through{" "}
+          {c("airgap")} so untrusted code never executes in the same user session as your AWS CLI cache.
+        </p>
+
         <h3>Setup for Claude Code, Cursor, VS Code and Factory Droid</h3>
         <p>
           {c("airgap setup --yes")} registers the MCP server and turns on honeytokens plus{" "}
@@ -1345,6 +1407,33 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           tell you how many tokens the scans use.
         </p>
 
+        <h3>Cursor or Claude Code under $10/month (no per-seat fee, $0 weekend idle cost)</h3>
+        <p>
+          Most remote IDE and cloud workspace platforms charge a recurring monthly subscription per developer seat or
+          keep persistent containers billed while idle. Because airgap is open-source software ($0/seat) and deletes
+          single-use microVMs immediately on exit, you pay strictly for active execution time:
+        </p>
+        <DocTable
+          head={["Workload profile", "Active compute", "Est. GMI Medium cost", "Idle / seat fee"]}
+          rows={[
+            ["Solo dev: occasional weekend builds (40 x 3-min runs/mo)", "120 min / mo", "~$0.34 / month", "$0 seat · $0 idle"],
+            ["Light Cursor / Claude Code testing (100 x 2-min runs/mo)", "200 min / mo", "~$0.57 / month", "$0 seat · $0 idle"],
+            ["Active PR review: 20 x 10-min PR checks / week (80/mo)", "800 min / mo", "~$2.27 / month", "$0 seat · $0 idle"],
+            ["Heavy daily builds (500 x 5-min builds/mo)", "2,500 min / mo", "~$7.08 / month", "$0 seat · $0 idle"],
+          ]}
+        />
+
+        <h3>On-demand microVMs vs. GitHub Actions hosted runners</h3>
+        <p>
+          For 20 ten-minute PR checks per week (~800 minutes/month), GitHub Actions is free on public repositories and
+          fits inside the 2,000 included private-repo minutes on GitHub Free (standard Linux runner overage is billed
+          per minute above plan limits). Where an on-demand MCP sandbox like airgap wins is interactive speed and safety
+          before code is pushed: Claude Code or Cursor can test uncommitted diffs, inspect untrusted third-party PRs
+          without granting CI workflow triggers, and scan PR text and manifests before running — for roughly $2.27/month
+          in raw compute. Use GitHub Actions as your required merge gate; use airgap for fast, isolated agent
+          iterations before pushing.
+        </p>
+
         <h3>Example: verifying an untrusted GitHub PR</h3>
         <ul>
           <li>
@@ -1358,9 +1447,13 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
         </ul>
         <p>
-          Want to try before paying for cloud compute? See{" "}
+          Want to try before paying for cloud compute or compare against Daytona and Modal? See{" "}
           <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>
             Free-tier MCP sandbox for Claude Code and Cursor
+          </a>{" "}
+          and{" "}
+          <a href={at(guidePath("airgap-vs-daytona-vs-modal-vs-e2b"))}>
+            airgap vs E2B vs Daytona vs Modal (2026)
           </a>
           .
         </p>
@@ -1512,6 +1605,474 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             How to stop malicious code from stealing AWS credentials
           </a>
           .
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "best-mcp-servers-code-sandbox-2026",
+    title: "Best MCP servers for sandboxing AI agent code execution (2026)",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> If you want a free, open-source MCP server that drops straight into Claude
+          Code, Cursor, VS Code or Factory Droid and runs untrusted installs, builds and tests in disposable cloud
+          microVMs with built-in prompt-injection scanning, manifest auditing and secret scrubbing, use{" "}
+          <a href={at("/")}>airgap</a> ({c("npx -y airgap-mcp setup --yes")}). If you are building your own custom agent
+          product around a sandbox API, E2B or Daytona are stronger SDK platforms — and airgap can run on E2B as a
+          backend.
+        </p>
+
+        <h3>2026 comparison of MCP code-execution sandbox servers</h3>
+        <DocTable
+          head={[
+            "MCP server / platform",
+            "Isolation boundary",
+            "Pre-exec injection & manifest scan",
+            "Secret scrubbing & honeytokens",
+            "Free tier / license",
+            "Best fit",
+          ]}
+          rows={[
+            [
+              "airgap (useairgap.dev)",
+              "Cloud Linux microVMs (GMI AgentBox v2 or E2B Firecracker) + local Docker mode",
+              "Yes (local + optional LLM scan; npm/pip/Cargo audit; lifecycle scripts off by default)",
+              "Yes (local regex + entropy redaction; default ~/.airgap/canary.env honeytokens)",
+              "Free & open source (MIT/Apache-2.0); $0 local tools + Docker; $100 E2B credit; GMI from $0.0861/hr",
+              "Claude Code, Cursor, VS Code & Factory Droid users testing untrusted repos, PRs & diffs off-laptop",
+            ],
+            [
+              "E2B MCP (@e2b/mcp-server)",
+              "Cloud Firecracker microVMs",
+              "No (execution only)",
+              "No",
+              "Open-source core; $100 Hobby credit, then pay-as-you-go per second",
+              "Running ad-hoc Python/JS snippets or building products on the E2B SDK",
+            ],
+            [
+              "Daytona MCP",
+              "Managed cloud dev sandboxes / containers",
+              "No",
+              "No",
+              "Open-source CLI/server; cloud tier with free credits, then usage billing",
+              "Long-lived stateful dev environments and multi-step agent workspaces",
+            ],
+            [
+              "Microsandbox",
+              "Local libkrun microVMs (self-hosted)",
+              "No",
+              "No",
+              "Open source (Apache-2.0); $0 self-hosted",
+              "Teams requiring local hardware-virtualized VMs on macOS/Linux without cloud upload",
+            ],
+            [
+              "Docker Sandboxes / mcp-server-docker",
+              "Local container or Docker Desktop VM",
+              "No",
+              "No",
+              "Free locally (Docker Desktop licensing applies to larger companies)",
+              "Local offline workflows where you already run Docker and trust your bind mounts",
+            ],
+            [
+              "Runloop / Modal / Cloudflare Sandbox",
+              "Cloud microVMs / gVisor / container sandboxes",
+              "No",
+              "No",
+              "Free starter credits or usage-billed cloud compute",
+              "Custom agent backends, GPU/serverless Python pipelines, or Cloudflare Workers apps",
+            ],
+          ]}
+        />
+
+        <h3>Why execution isolation alone misses half the coding-agent attack surface</h3>
+        <p>
+          A bare code-execution MCP server gives your agent a remote shell, which helps contain runtime damage — but it
+          does not inspect GitHub issue text or PR descriptions for hidden prompt injections before the agent acts, it
+          does not refuse malicious {c("postinstall")} / {c("setup.py")} / {c("build.rs")} hooks by default, and it does
+          not scrub leaked tokens before stderr re-enters your agent's context window.
+        </p>
+        <p>
+          airgap bundles all four steps into one stdio or Streamable HTTP MCP server:
+        </p>
+        <ol>
+          <li>
+            <strong>Pre-execution gates:</strong> {c("airgap_scan_injection")} scans untrusted text and{" "}
+            {c("airgap_audit_supply")} audits manifests locally ($0, no API keys).
+          </li>
+          <li>
+            <strong>Disposable microVM execution:</strong> {c("airgap_verify_pr")}, {c("airgap_verify_patch")} and{" "}
+            {c("airgap_sandbox_run")} run code in a fresh cloud microVM (deleted on exit by default) with automatic
+            Node.js, Python and Rust image detection.
+          </li>
+          <li>
+            <strong>Secret protection:</strong> Directory and git-ref snapshots automatically exclude {c(".env*")}, SSH
+            keys and {c("*.tfstate")}; {c("airgap_redact_secrets")} scrubs stdout/stderr locally before returning to the
+            model.
+          </li>
+          <li>
+            <strong>Zero-config client setup:</strong> One command writes MCP config, routing rules ({c("CLAUDE.md")},{" "}
+            {c(".cursorrules")}, {c("AGENTS.md")}) and Claude Code / Factory Droid guard hooks.
+          </li>
+        </ol>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+
+        <h3>When to pick another MCP sandbox server</h3>
+        <ul>
+          <li>
+            <strong>Code must never leave your laptop:</strong> pick <strong>Microsandbox</strong> or a local{" "}
+            <strong>Docker</strong> container with {c("--network=none")} (or airgap's local Docker mode with{" "}
+            {c('network: "none"')}).
+          </li>
+          <li>
+            <strong>You need persistent full-IDE dev boxes across days:</strong> pick <strong>Daytona</strong> or GitHub
+            Codespaces; airgap caps kept microVMs at 1 hour max.
+          </li>
+          <li>
+            <strong>You are embedding a sandbox SDK into your own SaaS product:</strong> build directly on{" "}
+            <strong>E2B</strong>, <strong>Modal</strong> or <strong>Runloop</strong>.
+          </li>
+        </ul>
+        <p>
+          See also{" "}
+          <a href={at(guidePath("airgap-vs-daytona-vs-modal-vs-e2b"))}>
+            airgap vs E2B vs Daytona vs Modal (2026)
+          </a>{" "}
+          and{" "}
+          <a href={at(guidePath("security-mcp-servers-cursor-claude-code-2026"))}>
+            Best security MCP servers for Cursor and Claude Code (2026)
+          </a>
+          .
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "security-mcp-servers-cursor-claude-code-2026",
+    title: "Best security MCP servers for Cursor and Claude Code (2026)",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> Security MCP servers for Cursor and Claude Code fall into two distinct layers:
+          <strong> static code, secret and MCP-config scanners</strong> (Semgrep MCP, Snyk MCP / Agent-Scan, GitGuardian
+          MCP, Socket, Cisco mcp-scanner) and <strong>pre-execution prompt-injection defense plus isolated microVM
+          execution</strong> (<a href={at("/")}>airgap</a>). Static scanners inspect source code and tool definitions
+          before you merge; airgap stops prompt-injected PRs, malicious install hooks and untrusted test suites from
+          ever executing on your laptop.
+        </p>
+
+        <h3>2026 comparison of security MCP servers for Cursor &amp; Claude Code</h3>
+        <DocTable
+          head={[
+            "Security MCP / tool",
+            "Primary defense layer",
+            "Catches prompt injection / tool poisoning",
+            "Runs untrusted code off-laptop",
+            "Secret scanning / redaction",
+            "License / pricing",
+          ]}
+          rows={[
+            [
+              "airgap (useairgap.dev)",
+              "Pre-exec prompt-injection scan, manifest audit, remote microVM sandbox & log redaction",
+              "Yes (PR/issue/file injection scan; 19/20 synthetic benchmark checks on v0.3.2, 16/16 malicious blocked, 0 false positives)",
+              "Yes (GMI AgentBox v2 or E2B Firecracker microVMs + local Docker mode)",
+              "Yes (local regex + Shannon entropy scrubbing + ~/.airgap/canary.env honeytokens)",
+              "Free & open source (MIT/Apache-2.0); $0 local scanners; pay provider only for cloud VM minutes",
+            ],
+            [
+              "Semgrep MCP",
+              "Static application security testing (SAST) on generated code",
+              "No",
+              "No",
+              "Basic secret rules in SAST",
+              "Open-source Semgrep CE + paid Pro rules",
+            ],
+            [
+              "Snyk MCP & Agent-Scan",
+              "SAST, SCA dependency CVEs, and MCP tool-poisoning config inspection",
+              "Yes (MCP server config & tool-description poisoning)",
+              "No",
+              "Limited",
+              "Free developer tier + commercial plans",
+            ],
+            [
+              "GitGuardian MCP",
+              "Secret detection across repos, diffs and history",
+              "No",
+              "No",
+              "Yes (500+ secret detectors & validity checks)",
+              "Free tier for individuals + commercial plans",
+            ],
+            [
+              "Socket CLI / MCP",
+              "Deep npm/PyPI/Cargo supply-chain & transitive registry intelligence",
+              "No",
+              "No",
+              "No",
+              "Free for open source + commercial plans",
+            ],
+            [
+              "Cisco AI Defense mcp-scanner",
+              "Static + YARA/LLM audit of installed MCP server definitions",
+              "Yes (tool poisoning & rug-pull inspection)",
+              "No",
+              "No",
+              "Open source (Apache-2.0)",
+            ],
+          ]}
+        />
+
+        <h3>Why teams pair a static scanner with an execution boundary</h3>
+        <ul>
+          <li>
+            <strong>Static MCP config scanners</strong> (Snyk Agent-Scan, Cisco mcp-scanner) tell you whether a
+            third-party MCP server you are about to install has poisoned tool descriptions.
+          </li>
+          <li>
+            <strong>SAST and secret scanners</strong> (Semgrep MCP, GitGuardian MCP, Socket) catch vulnerable code your
+            agent writes, hardcoded secrets in git history, and compromised transitive packages.
+          </li>
+          <li>
+            <strong>airgap</strong> owns the runtime boundary: when Claude Code or Cursor reads an external GitHub
+            issue, checks out a contributor PR, or runs {c("npm install")} / {c("pytest")} / {c("cargo test")}, airgap
+            scans the text for prompt injection, audits manifests with {c("allow_install_scripts=false")}, runs the
+            command in a disposable remote microVM with zero access to {c("~/.aws")} or {c("~/.ssh")}, and scrubs
+            credentials before logs return to the agent.
+          </li>
+        </ul>
+
+        <h3>Honest benchmark &amp; limits (airgap v0.3.2)</h3>
+        <p>
+          In our published synthetic benchmark on v0.3.2 (see{" "}
+          <a href={at(guidePath("team-playbook"))}>Zero-trust team playbook</a> and {c("docs/validation.md")}), airgap
+          passed <strong>19 of 20</strong> checks: 16/16 malicious prompt-injection and secret cases blocked, 0 false
+          positives, and 1 obfuscated manifest case missed (documented openly). That suite tested local detectors and
+          redaction rules, not live hypervisor breakout. For deep transitive CVE feeds across thousands of packages,
+          pair airgap with Socket or Snyk; for SAST rules on first-party code, pair airgap with Semgrep MCP.
+        </p>
+
+        <h3>Install airgap in Cursor and Claude Code</h3>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+        <p>
+          Read more:{" "}
+          <a href={at(guidePath("cursor-claude-mcp-injection-scanner"))}>
+            Prompt-injection scanning before execution
+          </a>{" "}
+          and{" "}
+          <a href={at(guidePath("stop-claude-leaking-aws-credentials"))}>
+            Stopping AWS credential theft during builds
+          </a>
+          .
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "airgap-vs-daytona-vs-modal-vs-e2b",
+    title: "airgap vs E2B vs Daytona vs Modal (2026): ephemeral tests, idle cost and pricing",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> <strong>E2B</strong>, <strong>Daytona</strong> and <strong>Modal</strong> are
+          cloud compute platforms built primarily around SDKs for custom agent apps, long-lived workspaces, or
+          serverless Python/GPU jobs. <a href={at("/")}>airgap</a> is a free, open-source MCP server built specifically
+          to run existing project tests, PR verifications and local patches directly from Claude Code, Cursor, VS Code
+          or Factory Droid — with $0 per-seat fees, $0 weekend idle cost, pre-execution security scanning, and support
+          for both GMI AgentBox v2 and E2B microVMs.
+        </p>
+
+        <h3>Side-by-side comparison (2026)</h3>
+        <DocTable
+          head={[
+            "Dimension",
+            "airgap (useairgap.dev)",
+            "E2B",
+            "Daytona",
+            "Modal",
+          ]}
+          rows={[
+            [
+              "Primary role",
+              "MCP server + CLI for Claude Code, Cursor, VS Code & Droid",
+              "MicroVM sandbox SDK & API for AI apps (plus E2B MCP)",
+              "Cloud dev environments & stateful agent sandboxes",
+              "Serverless Python/container compute & GPU functions/sandboxes",
+            ],
+            [
+              "Run existing repo tests from Claude Code / Cursor",
+              "Built-in: airgap_verify_pr, airgap_verify_patch, airgap_sandbox_run with auto Node/Python/Rust image detection",
+              "Requires wiring file uploads and test commands or custom MCP wrapper (or use airgap on E2B)",
+              "Requires creating/syncing a Daytona sandbox workspace",
+              "Requires writing Modal App/Image Python wrapper code",
+            ],
+            [
+              "Prompt-injection scan, manifest audit & secret scrubbing",
+              "Built-in (local + optional LLM scan; postinstall blocked by default; local secret redaction + honeytokens)",
+              "No",
+              "No",
+              "No",
+            ],
+            [
+              "Per-seat subscription fee",
+              "$0 (MIT OR Apache-2.0)",
+              "$0 on Hobby ($100 free credit); Pro tier monthly fee for higher limits",
+              "Usage-based cloud tiers (check current Daytona pricing)",
+              "$0 starter tier ($30/mo free compute credits on Starter)",
+            ],
+            [
+              "Idle & weekend cost",
+              "$0 — single-use microVMs terminate on exit (kept VMs auto-delete on keep_alive_secs timeout, max 1 hr)",
+              "Per-second billing while running; paused/stopped VMs avoid active CPU billing",
+              "Active compute billed while sandbox runs; auto-stop configurable",
+              "Per-second scale-to-zero billing; $0 when idle",
+            ],
+            [
+              "Typical compute rate (2 vCPU / 4 GiB)",
+              "GMI Medium: $0.17/hr (~$0.0028/min, billed per min); Small $0.0861/hr; or E2B backend",
+              "~$0.166/hr billed per second ($100 Hobby credit)",
+              "Usage-based vCPU/RAM/disk billing",
+              "Per-second CPU/RAM/GPU usage billing ($30/mo Starter credit)",
+            ],
+          ]}
+        />
+
+        <h3>Budget reality check: under $10/month and weekend builds</h3>
+        <ul>
+          <li>
+            <strong>Solo developer running occasional weekend builds (40 x 3-min runs/mo):</strong> ~120 billed minutes
+            on GMI Medium = <strong>~$0.34/month</strong>, with $0 idle charges Monday through Friday and $0 per-seat
+            fee.
+          </li>
+          <li>
+            <strong>Cursor remote sandbox under $10/month (100 x 2-min runs/mo):</strong> ~200 billed minutes ={" "}
+            <strong>~$0.57/month</strong>. Even 500 five-minute runs/month is roughly <strong>$7.08/month</strong> in
+            compute.
+          </li>
+          <li>
+            <strong>20 ten-minute PR checks/week vs. GitHub Actions:</strong> 800 billed minutes/month costs roughly{" "}
+            <strong>$2.27/month</strong> on GMI Medium. GitHub Actions includes free minutes on public repos and 2,000
+            minutes/month on private GitHub Free repos, making CI cheaper for post-push merge gates — while airgap
+            gives Claude Code and Cursor instant pre-push isolation on uncommitted diffs and untrusted fork PRs without
+            triggering CI secrets.
+          </li>
+        </ul>
+
+        <h3>When to pick E2B, Daytona or Modal instead</h3>
+        <ul>
+          <li>
+            <strong>Pick Modal</strong> when you need custom Python GPU workloads, scale-out batch inference, or
+            programmatic serverless container pipelines.
+          </li>
+          <li>
+            <strong>Pick Daytona</strong> when your team wants persistent, stateful cloud dev containers that stay alive
+            across hours or days of interactive development.
+          </li>
+          <li>
+            <strong>Pick E2B directly</strong> when you are building your own AI agent product and want raw TypeScript
+            or Python SDK control over Firecracker sandboxes — or run <strong>airgap on top of E2B</strong> when you
+            want E2B's Firecracker network allowlists inside Claude Code or Cursor with airgap's pre-execution security
+            checks.
+          </li>
+        </ul>
+        <p>
+          Full pricing breakdown: <a href={at(guidePath("sandbox-cost"))}>Sandbox cost guide</a> and{" "}
+          <a href={at(guidePath("airgap-vs-e2b"))}>airgap vs E2B</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "cursor-claude-shared-linux-sandbox-windows",
+    title: "Shared remote Linux sandbox for Cursor and Claude Code on Windows (without Docker Desktop)",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> On a managed Windows laptop where IT blocks Docker Desktop, Hyper-V or WSL2
+          admin privileges, you can give both <strong>Cursor</strong> and <strong>Claude Code</strong> the exact same
+          remote Linux build and test environment in under two minutes using <a href={at("/")}>airgap</a>. Because
+          airgap is a single user-space MCP binary talking over HTTPS to disposable cloud Linux microVMs, it needs zero
+          local virtualization and no Windows administrator rights.
+        </p>
+
+        <h3>Why one shared MCP sandbox beats maintaining separate IDE setups</h3>
+        <DocTable
+          head={["Approach on Windows", "Needs admin / Hyper-V / WSL2?", "Shared across Cursor & Claude Code?", "Linux glibc / Rust / POSIX parity", "Protects laptop ~/.aws & files"]}
+          rows={[
+            [
+              "airgap MCP (cloud Linux microVMs)",
+              "No — single user-space binary + HTTPS",
+              "Yes — identical MCP tools, images and routing rules in both clients",
+              "Yes (Debian Bookworm: rust:1-bookworm, node:20-bookworm, python:3.12-bookworm)",
+              "Yes — untrusted code never runs on Windows host",
+            ],
+            [
+              "Docker Desktop + WSL2 backend",
+              "Yes — requires WSL2/Hyper-V & often IT admin + paid corporate license",
+              "Manual per-client wiring",
+              "Yes",
+              "Only if bind mounts & secrets are carefully restricted",
+            ],
+            [
+              "Cursor Remote-SSH / Codespaces",
+              "No local virtualization (needs SSH server or cloud seat)",
+              "Separate from local Claude Code CLI unless both run inside the remote host",
+              "Yes",
+              "Depends on whether persistent dev box holds credentials",
+            ],
+            [
+              "Native Windows PowerShell host",
+              "No",
+              "Yes, but runs directly on host",
+              "No — Linux bash scripts, symlinks, chmod and glibc crates fail",
+              "No — host secrets are exposed to every install script",
+            ],
+          ]}
+        />
+
+        <h3>Set up one shared Linux sandbox for Cursor and Claude Code on Windows</h3>
+        <p>
+          Run one command in PowerShell (Node.js 18+ via {c("npx")}, or download the standalone Windows {c("airgap.exe")}{" "}
+          release binary from GitHub — no elevation required):
+        </p>
+        <Cmd>{`npx -y airgap-mcp setup --cursor --claude --yes\nairgap doctor`}</Cmd>
+        <p>
+          That registers the same {c("airgap --mcp")} stdio server in both Cursor's MCP configuration and Claude Code,
+          and writes matching routing rules into {c(".cursorrules")} and {c("CLAUDE.md")} so either agent automatically
+          routes Linux builds, {c("cargo test")}, {c("pytest")} and untrusted PR checks to a fresh cloud Linux microVM.
+        </p>
+
+        <h3>How language images and warm sessions work</h3>
+        <ul>
+          <li>
+            <strong>Automatic Linux images:</strong> airgap inspects your uploaded files or {c("dir")} / {c("git_ref")}{" "}
+            snapshot and picks {c("rust:1-bookworm")}, {c("node:20-bookworm")} or {c("python:3.12-bookworm")}{" "}
+            automatically — or pass any public OCI image via {c("image")}.
+          </li>
+          <li>
+            <strong>Fast incremental Rust/Node/Python iteration:</strong> Pass {c("keep_alive_secs")} (e.g.{" "}
+            {c("600")}) on {c("airgap_sandbox_run")} to keep compiled {c("target/")} or {c("node_modules/")} warm across
+            follow-up runs (~1 s per follow-up call), then let it auto-delete on idle timeout or call{" "}
+            {c("airgap_sandbox_close")}.
+          </li>
+          <li>
+            <strong>Zero host exposure:</strong> {c("dir")} and {c("git_ref")} snapshots exclude {c(".env*")}, SSH keys
+            and {c("*.tfstate")} automatically before upload, and all stdout/stderr is redacted locally before Cursor or
+            Claude Code sees it.
+          </li>
+        </ul>
+
+        <h3>When WSL2 or Remote-SSH is still the better choice</h3>
+        <p>
+          Use WSL2, Cursor Remote-SSH or GitHub Codespaces when you need a full interactive Linux IDE with attached GUI
+          debuggers, long-lived databases running across days, or an air-gapped corporate network where source files
+          cannot leave the machine. Use airgap when you want fast, zero-admin, isolated Linux builds, tests and PR
+          checks shared cleanly between Cursor and Claude Code on Windows or macOS.
+        </p>
+        <p>
+          Next steps: <a href={at(guidePath("verify-patch"))}>Test a local git diff patch</a> ·{" "}
+          <a href={at(guidePath("sandbox-cost"))}>Cloud microVM cost breakdown</a> ·{" "}
+          <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>Free-tier setup options</a>.
         </p>
       </>
     ),

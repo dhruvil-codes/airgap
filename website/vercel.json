@@ -13,7 +13,7 @@
       "headers": [{ "key": "Vary", "value": "Accept, User-Agent" }]
     },
     {
-      "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b)",
+      "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost|firecracker-vs-mcp-servers|cursor-claude-mcp-injection-scanner|best-mcp-servers-code-sandbox-2026|security-mcp-servers-cursor-claude-code-2026|airgap-vs-daytona-vs-modal-vs-e2b|cursor-claude-shared-linux-sandbox-windows)",
       "headers": [{ "key": "Vary", "value": "Accept, User-Agent" }]
     },
     {
@@ -137,6 +137,22 @@
       "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/cursor-claude-mcp-injection-scanner>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
     },
     {
+      "source": "/guides/best-mcp-servers-code-sandbox-2026.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/best-mcp-servers-code-sandbox-2026>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/security-mcp-servers-cursor-claude-code-2026.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/security-mcp-servers-cursor-claude-code-2026>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/airgap-vs-daytona-vs-modal-vs-e2b.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/airgap-vs-daytona-vs-modal-vs-e2b>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/cursor-claude-shared-linux-sandbox-windows.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/cursor-claude-shared-linux-sandbox-windows>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
       "source": "/(llms|llms-full)\\.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
@@ -197,7 +213,7 @@
     { "source": "/api", "destination": "/api/router?route=/api" },
     { "source": "/api/:path*", "destination": "/api/router?route=/api/:path*" },
     { "source": "/:page(docs|guides|about|contact|privacy|terms|conditions)", "destination": "/:page/index.html" },
-    { "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost|firecracker-vs-mcp-servers|cursor-claude-mcp-injection-scanner)", "destination": "/guides/:page/index.html" },
+    { "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost|firecracker-vs-mcp-servers|cursor-claude-mcp-injection-scanner|best-mcp-servers-code-sandbox-2026|security-mcp-servers-cursor-claude-code-2026|airgap-vs-daytona-vs-modal-vs-e2b|cursor-claude-shared-linux-sandbox-windows)", "destination": "/guides/:page/index.html" },
     {
       "source": "/:path*",
       "has": [{ "type": "header", "key": "accept", "value": ".*(text/markdown|application/json).*" }],

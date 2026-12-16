@@ -81,6 +81,36 @@ const SECTIONS: DocSection[] = [
     ),
   },
   {
+    id: "brand",
+    title: "Brand mark and logo",
+    body: (
+      <>
+        <p>
+          The official airgap mark represents two stacked isolation layers separated by a gap. Directories, integrations
+          and articles referencing airgap ({c("useairgap.dev")}) can link directly to the canonical raster or vector
+          files below.
+        </p>
+        <p>
+          <img
+            src={at("/logo-512.png")}
+            alt="airgap MCP server logo"
+            width={96}
+            height={96}
+            style={{ borderRadius: "20px", display: "block" }}
+          />
+        </p>
+        <ul className="doc-links">
+          <li>
+            <a href={at("/logo-512.png")}>Official square logo PNG (512×512)</a>
+          </li>
+          <li>
+            <a href={at("/favicon.svg")}>Official vector mark SVG</a>
+          </li>
+        </ul>
+      </>
+    ),
+  },
+  {
     id: "elsewhere",
     title: "Find airgap elsewhere",
     body: (

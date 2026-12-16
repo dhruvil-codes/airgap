@@ -223,6 +223,7 @@ export function mcpServerJsonCard() {
     websiteUrl: O,
     icons: [
       { src: `${O}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
+      { src: `${O}/logo-512.png`, mimeType: "image/png", sizes: ["512x512"] },
       { src: `${O}/docs/assets/logo-400.png`, mimeType: "image/png", sizes: ["400x400"] },
     ],
     repository: { url: SITE.repo, source: "github" },
@@ -278,7 +279,7 @@ export function agentCard() {
     version: SITE.version,
     provider: { organization: "airgap (Dhruvil Mistry)", url: O },
     documentationUrl: `${O}/llms.txt`,
-    iconUrl: `${O}/favicon.svg`,
+    iconUrl: `${O}/logo-512.png`,
     supportedInterfaces: [{ url: A2A_URL, protocolBinding: "JSONRPC", protocolVersion: "1.0" }],
     // A2A v0.3 fields, kept for clients that predate supportedInterfaces.
     url: A2A_URL,
@@ -375,6 +376,10 @@ export function sandboxServerCard() {
     title: "airgap",
     description: "Free MCP server: your coding agent's installs, builds and tests run in disposable cloud microVMs.",
     websiteUrl: O,
+    icons: [
+      { src: `${O}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
+      { src: `${O}/logo-512.png`, mimeType: "image/png", sizes: ["512x512"] },
+    ],
     repository: { url: SITE.repo, source: "github" },
     version: SITE.version,
     _meta: {

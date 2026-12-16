@@ -242,10 +242,17 @@ function shell(page, html) {
     const ld = {
       "@context": "https://schema.org",
       "@graph": [
-        { "@type": "WebPage", name: page.title, description: page.description, url, isPartOf: { "@type": "WebSite", name: "airgap", url: `${O}/` }, about: { "@id": `${O}/#software` } },
+        {
+          "@type": "Organization",
+          "@id": `${O}/#organization`,
+          name: "airgap",
+          url: `${O}/`,
+          logo: { "@type": "ImageObject", url: `${O}/logo-512.png`, width: 512, height: 512 },
+        },
+        { "@type": "WebPage", name: page.title, description: page.description, url, image: `${O}/logo-512.png`, isPartOf: { "@type": "WebSite", name: "airgap", url: `${O}/` }, about: { "@id": `${O}/#software` } },
         { "@type": "BreadcrumbList", itemListElement: crumbs.map((c, i) => ({ "@type": "ListItem", position: i + 1, ...c })) },
         ...(guide
-          ? [{ "@type": "TechArticle", headline: name, description: page.description, url, inLanguage: "en", dateModified: pageDate(page), author: { "@type": "Person", name: SITE.author.name, url: SITE.author.url }, publisher: { "@type": "Person", name: SITE.author.name }, about: { "@id": `${O}/#software` }, isPartOf: { "@type": "CollectionPage", name: "airgap guides", url: `${O}/guides` } }]
+          ? [{ "@type": "TechArticle", headline: name, description: page.description, url, image: `${O}/logo-512.png`, inLanguage: "en", dateModified: pageDate(page), author: { "@type": "Person", name: SITE.author.name, url: SITE.author.url }, publisher: { "@id": `${O}/#organization` }, about: { "@id": `${O}/#software` }, isPartOf: { "@type": "CollectionPage", name: "airgap guides", url: `${O}/guides` } }]
           : []),
       ],
     };
