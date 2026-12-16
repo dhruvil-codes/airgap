@@ -184,8 +184,8 @@ export const GUIDE_META: GuideMeta[] = [
     slug: "best-mcp-servers-code-sandbox-2026",
     group: "compare",
     title: "Best MCP servers for sandboxing AI agent code execution (2026)",
-    card: "airgap, E2B MCP, Daytona MCP, Microsandbox, Docker Sandboxes and Runloop compared side by side.",
-    summary: "2026 comparison of MCP servers for sandboxed AI coding agent execution across Claude Code and Cursor: airgap, E2B MCP, Daytona MCP, Microsandbox, Docker Sandboxes and Runloop compared on microVM isolation, pre-execution scanning, free tiers and setup.",
+    card: "airgap, E2B MCP, Daytona MCP, Microsandbox, Docker Sandboxes and Modal compared side by side.",
+    summary: "2026 comparison of MCP servers for sandboxed AI coding agent execution across Claude Code and Cursor: airgap, E2B MCP, Daytona MCP, Microsandbox, Docker Sandboxes and Modal/Cloudflare Sandbox compared on microVM isolation, pre-execution scanning, free tiers and setup.",
     updated: "2026-12-16",
   },
   {

@@ -1675,11 +1675,11 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
               "Local offline workflows where you already run Docker and trust your bind mounts",
             ],
             [
-              "Runloop / Modal / Cloudflare Sandbox",
-              "Cloud microVMs / gVisor / container sandboxes",
+              "Modal / Cloudflare Sandbox / Northflank",
+              "Cloud gVisor / container / microVM sandboxes (note: Runloop wound down Nov 2026)",
               "No",
               "No",
-              "Free starter credits or usage-billed cloud compute",
+              "Free starter credits ($30/mo on Modal Starter) or usage-billed cloud compute",
               "Custom agent backends, GPU/serverless Python pipelines, or Cloudflare Workers apps",
             ],
           ]}
@@ -1730,7 +1730,8 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
           <li>
             <strong>You are embedding a sandbox SDK into your own SaaS product:</strong> build directly on{" "}
-            <strong>E2B</strong>, <strong>Modal</strong> or <strong>Runloop</strong>.
+            <strong>E2B</strong>, <strong>Modal</strong> or <strong>Cloudflare Sandbox</strong> (note: Runloop wound
+            down its hosted service in November 2026).
           </li>
         </ul>
         <p>
