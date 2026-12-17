@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { startAnalytics, track } from "../src/analytics.ts";
 
 test("anonymous referral, navigation and intent", async (t) => {
@@ -7,7 +8,9 @@ test("anonymous referral, navigation and intent", async (t) => {
   const requests = [];
   const store = new Map();
   let click;
+  const listeners = {};
   globalThis.window = {
+    addEventListener: (name, fn) => { listeners[name] = fn; },
     location: new URL("https://www.useairgap.dev/docs?private=never#never"),
     sessionStorage: { getItem: k => store.get(k), setItem: (k,v) => store.set(k,v) },
   };
@@ -23,6 +26,11 @@ test("anonymous referral, navigation and intent", async (t) => {
   startAnalytics("phc_test", "https://untrusted.example", "/docs");
   assert.equal(requests.length, 0);
   start();
+  assert.equal(typeof listeners.pagehide, "function");
+  listeners.pagehide();
+  assert.deepEqual(requests.map(r => r.data.event), ["$pageview", "$pageleave"]);
+  listeners.pageshow({ persisted: true });
+  assert.equal(requests.at(-1).data.event, "$pageview");
   assert.equal(requests[0].data.properties.ai_source, "ChatGPT");
   assert.equal(requests[0].data.properties.$session_id, requests[0].data.distinct_id);
   assert.equal(requests[0].data.properties.$host, "www.useairgap.dev");
@@ -57,11 +65,18 @@ test("anonymous referral, navigation and intent", async (t) => {
   start();
   assert.equal(requests.at(-1).data.properties.ai_source, "Perplexity");
   for (const req of requests) {
-    assert.equal(req.url, "https://us.i.posthog.com/i/v0/e/");
+    assert.equal(req.url, "/events/us");
     assert.equal(req.credentials, "omit");
     assert.equal(req.referrerPolicy, "no-referrer");
     assert.ok(!req.body.includes("never"));
     assert.equal(req.data.properties.$process_person_profile, false);
     assert.equal(req.data.properties.$session_id, req.data.distinct_id);
+  }
+  startAnalytics("phc_test", "https://eu.i.posthog.com", "/docs");
+  assert.equal(requests.at(-1).url, "/events/eu");
+  const { rewrites } = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url)));
+  for (const region of ["us", "eu"]) {
+    assert.equal(rewrites.find(r => r.source === "/events/" + region)?.destination,
+      "https://" + region + ".i.posthog.com/i/v0/e/");
   }
 });

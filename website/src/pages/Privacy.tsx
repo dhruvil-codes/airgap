@@ -30,7 +30,8 @@ const SECTIONS: DocSection[] = [
           account.
         </p>
         <p>
-          When enabled, PostHog counts page views, setup clicks, GitHub links and successful install-command copies.
+          When enabled, PostHog counts page views and exits, setup clicks, GitHub links and successful install-command copies.
+          We also send performance scores for loading, responsiveness and visual stability through our site to PostHog.
           The site stores a random visit ID and referral category in tab storage for 30 minutes of inactivity.
           We send those values and the page path, not clipboard contents, query strings or full referrer URLs.
           PostHog receives standard network information such as your IP address. We disable geolocation and person

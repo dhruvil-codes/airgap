@@ -202,6 +202,8 @@
     }
   ],
   "rewrites": [
+    { "source": "/events/us", "destination": "https://us.i.posthog.com/i/v0/e/" },
+    { "source": "/events/eu", "destination": "https://eu.i.posthog.com/i/v0/e/" },
     { "source": "/og.png", "destination": "/og-orange.png" },
     { "source": "/.well-known/mcp", "destination": "/.well-known/mcp-manifest.json" },
     { "source": "/.well-known/agent.json", "destination": "/.well-known/agent-card.json" },
