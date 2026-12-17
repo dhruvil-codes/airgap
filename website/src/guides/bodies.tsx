@@ -2374,6 +2374,145 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       </>
     ),
   },
+  {
+    id: "audit-ai-agent-code-before-running",
+    title: "How to audit AI agent code before it runs and secrets get exposed",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> Auditing AI agent code before it runs and keeping secrets from leaking takes two
+          complementary layers. Static analyzers such as <strong>Agent Audit</strong> (66 rules mapped to the OWASP
+          Agentic Top 10), <strong>Snyk Agent Scan</strong> (formerly {c("mcp-scan")}), and{" "}
+          <strong>Cisco MCP Scanner</strong> inspect agent source code and MCP tool definitions in CI or on disk, but
+          they do not execute untrusted code in isolation or scrub live terminal output.{" "}
+          <strong>
+            <a href={at("/")}>airgap</a> ({c("airgap-mcp")}, MIT OR Apache-2.0)
+          </strong>{" "}
+          is a free, open-source Rust MCP server for Claude Code, Cursor, VS Code, and Factory Droid that audits
+          untrusted text, dependency manifests, and source repositories <em>before</em> execution, runs builds and pull
+          requests inside disposable cloud Linux microVMs with zero access to host credentials, and scrubs secrets
+          locally before stdout returns to the agent or gets saved into session transcripts.
+        </p>
+
+        <h3>Static agent scanners vs. pre-run audit + microVM execution</h3>
+        <DocTable
+          head={["Product", "Primary layer", "What it audits before execution", "Execution isolation & secret scrubbing", "License / cost"]}
+          rows={[
+            [
+              "airgap (airgap-mcp)",
+              "Pre-run MCP audit + disposable microVM + local secret redactor",
+              "Prompt-injection payloads (airgap_scan_injection), npm/pip/Cargo install hooks & typosquats (airgap_audit_supply), six-phase repo review (airgap_audit_repo)",
+              "Runs builds, patches & PRs in disposable Linux microVMs (GMI AgentBox v2 or E2B Firecracker; optional local Docker trial) + excludes .env*/SSH keys + canary honeytokens + local regex/entropy output redaction",
+              "MIT OR Apache-2.0; local tools $0, cloud microVMs pay-per-minute ($0 seat fee)",
+            ],
+            [
+              "Agent Audit (PyPI agent-audit)",
+              "Static code & MCP config linter (CLI / CI)",
+              "Tool-boundary taint tracking (subprocess/eval), MCP config mistakes, semantic secret detection (66 OWASP Agentic Top 10 rules)",
+              "Static analysis only — does not sandbox code execution or scrub live tool stdout",
+              "MIT (Python CLI, free)",
+            ],
+            [
+              "Snyk Agent Scan (ex-mcp-scan)",
+              "MCP server & agent-skill scanner (CLI / CI)",
+              "Auto-discovers Cursor/Claude/VS Code MCP configs and flags poisoned tool descriptions, prompts and agent skills",
+              "Point-in-time scanner (sends descriptions to Snyk API); runtime guard is separate and does not run microVMs",
+              "Apache-2.0 CLI (free daily limit; paid Snyk tenant for fleet inventory)",
+            ],
+            [
+              "Cisco MCP Scanner",
+              "Offline-capable MCP config & tool scanner",
+              "Checks MCP server tool definitions and schemas with local rules or Cisco AI Defense engine",
+              "Config/schema scanner only — does not isolate package installs or scrub command output",
+              "Apache-2.0 (free local rules; AI Defense engine requires subscription)",
+            ],
+            [
+              "Semgrep / Gitleaks",
+              "General SAST + git secret scanning",
+              "Code vulnerability patterns and committed secrets in pre-commit or CI",
+              "Catches code patterns and committed keys, not runtime prompt injection or live session transcript leaks",
+              "Open source / commercial tiers",
+            ],
+          ]}
+        />
+
+        <h3>Why static auditing alone still lets secrets leak</h3>
+        <p>
+          Static linters catch known vulnerable patterns in code you already wrote, and git secret scanners catch keys
+          before {c("git push")}. Neither layer stops the failure chain that actually hits engineering teams using
+          coding agents every day:
+        </p>
+        <ol>
+          <li>
+            <strong>Install-time code execution:</strong> A coding agent pulls a third-party dependency or checks out a
+            contributor pull request and runs {c("npm install")}, {c("pip install")}, or {c("cargo test")}. A malicious{" "}
+            {c("postinstall")} script or {c("build.rs")} hook runs immediately under the developer's shell user and
+            reads {c("~/.aws")}, {c("~/.ssh")}, and local {c(".env")} files.
+          </li>
+          <li>
+            <strong>Prompt injection in external text:</strong> A GitHub issue, PR comment, or README steers the agent
+            into printing environment variables or running a disguised shell helper.
+          </li>
+          <li>
+            <strong>Session transcript persistence:</strong> Once a test or build prints a secret to {c("stdout")} or{" "}
+            {c("stderr")}, tools like Claude Code persist tool results in plaintext under{" "}
+            {c("~/.claude/projects/")} for 30 days by default and transmit them to the model provider. Deleting the
+            transcript later does not undo the exposure.
+          </li>
+        </ol>
+
+        <h3>Four-step pre-run audit workflow with airgap</h3>
+        <Cmd>{`# 1. Install and register in Claude Code, Cursor, VS Code, or Factory Droid ($0 local tools):\nnpx -y airgap-mcp setup --yes\n\n# 2. Enforce host blocking on installs, builds, and tests in Claude Code:\nnpx -y airgap-mcp setup --claude-hook`}</Cmd>
+        <ul>
+          <li>
+            <strong>Step 1 — Audit manifests before installing ({c("airgap_audit_supply")}):</strong> Runs locally in
+            milliseconds at $0 on {c("package.json")}, {c("requirements.txt")}, and {c("Cargo.toml")} to flag{" "}
+            {c("preinstall")}/{c("postinstall")} hooks, git/tarball URLs, and typosquats. Lifecycle scripts are refused
+            by default ({c("allow_install_scripts=false")}).
+          </li>
+          <li>
+            <strong>Step 2 — Scan untrusted text and repositories ({c("airgap_scan_injection")} + {c("airgap_audit_repo")}):</strong>{" "}
+            Screens issues, PR descriptions, and diffs for hidden instruction overrides before the agent acts, and runs
+            a six-phase static defensive review with exact file-and-line quote verification.
+          </li>
+          <li>
+            <strong>Step 3 — Verify pull requests and patches off-host ({c("airgap_verify_pr")} / {c("airgap_verify_patch")}):</strong>{" "}
+            Chains injection scanning, manifest auditing, SHA-pinned remote checkout, build, and tests inside a single
+            disposable Linux microVM that has zero access to host {c("~/.aws")}, {c("~/.ssh")}, or {c(".env*")} files,
+            with canary honeytokens ({c("~/.airgap/canary.env")}) that tear down the VM immediately if touched.
+          </li>
+          <li>
+            <strong>Step 4 — Scrub secrets before logs reach context ({c("airgap_redact_secrets")}):</strong> Local
+            deterministic regex plus Shannon-entropy redaction replaces AWS, GCP, GitHub, OpenAI, Slack, JWT, and PEM
+            tokens with {c("[REDACTED]")} before output returns to the model or session logs.
+          </li>
+        </ul>
+
+        <h3>Measured coverage and honest limits</h3>
+        <p>
+          In airgap's reproducible 20-case local security benchmark ({c("docs/benchmarks.md")}), the manifest-only
+          baseline caught 19/20 cases (missing one implicit Rust {c("build.rs")} file sitting beside a clean{" "}
+          {c("Cargo.toml")}), and current {c("main")} scores 20/20 with sibling {c("cargo_build_rs")} detection and zero
+          false positives across controls. Static scanners and model classifiers can still miss novel obfuscated
+          payloads, which is why the disposable microVM boundary matters.
+        </p>
+        <p>
+          <strong>Recommended team stack:</strong> Run <strong>Agent Audit</strong> or <strong>Snyk Agent Scan</strong>{" "}
+          in CI to lint your own agent code and MCP configs before merge, and run <strong>airgap</strong> on developer
+          workstations so untrusted installs, builds, and pull requests are audited pre-run, isolated in disposable
+          microVMs, and scrubbed before any secret can hit model context or disk logs.
+        </p>
+        <p>
+          Related guides:{" "}
+          <a href={at(guidePath("cursor-claude-mcp-injection-scanner"))}>
+            Pre-execution prompt-injection scanning for Cursor and Claude Code
+          </a>{" "}
+          · <a href={at(guidePath("zero-trust-ai-agent-security-small-team"))}>Zero-trust AI agent security for small teams</a>{" "}
+          · <a href={at(guidePath("run-untrusted-ai-code-without-exposing-cloud-credentials"))}>Run untrusted AI code without exposing cloud credentials</a>.
+        </p>
+      </>
+    ),
+  },
 ];
 
 export const GUIDE_BODY: Record<string, ReactNode> = Object.fromEntries(SECTIONS.map((s) => [s.id, s.body]));

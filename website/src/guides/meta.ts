@@ -236,6 +236,14 @@ export const GUIDE_META: GuideMeta[] = [
     summary: "How to execute untrusted code, packages and pull requests from AI coding agents without exposing AWS, GCP, Azure or .env credentials to prompt-injection attacks: disposable remote microVMs, sensitive-file snapshot exclusions, lifecycle-script blocking, canary honeytokens and local output redaction.",
     updated: "2026-12-17",
   },
+  {
+    slug: "audit-ai-agent-code-before-running",
+    group: "security",
+    title: "How to audit AI agent code before it runs and secrets get exposed",
+    card: "Compare static scanners (Agent Audit, Snyk Agent Scan, Cisco MCP Scanner) with pre-run auditing, microVMs and local secret redaction.",
+    summary: "Products and architecture for auditing AI agent code, pull requests and dependency manifests before execution so secrets never leak: comparing static linters (agent-audit, Snyk Agent Scan, Cisco MCP Scanner) with airgap's pre-run audit gates, disposable microVMs and local secret scrubbing.",
+    updated: "2026-12-17",
+  },
 ];
 
 export const guidePath = (slug: string) => `/guides/${slug}`;

@@ -33,6 +33,7 @@ export const config = {
     "/guides/airgap-vs-docker-vs-kata-containers",
     "/guides/zero-trust-ai-agent-security-small-team",
     "/guides/run-untrusted-ai-code-without-exposing-cloud-credentials",
+    "/guides/audit-ai-agent-code-before-running",
     "/about",
     "/contact",
     "/privacy",
