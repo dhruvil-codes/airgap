@@ -1,3 +1,5 @@
+import { onCLS, onFCP, onINP, onLCP, type Metric } from "web-vitals";
+
 const sources = new Map([
   ["chatgpt.com", "ChatGPT"], ["chat.openai.com", "ChatGPT"], ["claude.ai", "Claude"],
   ["gemini.google.com", "Gemini"], ["perplexity.ai", "Perplexity"],
@@ -5,7 +7,7 @@ const sources = new Map([
 ]);
 
 type Intent = "install_command_copied" | "github_clicked" | "quickstart_started";
-let capture: ((event: Intent | "$pageview") => void) | undefined;
+let capture: ((event: Intent | "$pageview" | "$pageleave" | "$web_vitals", metrics?: Record<string, number>) => void) | undefined;
 
 export function track(event: Intent) {
   capture?.(event);
@@ -54,9 +56,10 @@ export function startAnalytics(token: string | undefined, host: string | undefin
   if (navigator.doNotTrack === "1" || ("globalPrivacyControl" in navigator && navigator.globalPrivacyControl)) return;
   if (!globalThis.crypto?.randomUUID) return;
   const currentVisit = visit();
-  capture = (event) => {
+  const endpoint = host === "https://us.i.posthog.com" ? "/events/us" : "/events/eu";
+  capture = (event, metrics) => {
     const { id, source } = currentVisit();
-    void fetch(`${host}/i/v0/e/`, {
+    void fetch(endpoint, {
       method: "POST",
       credentials: "omit",
       referrerPolicy: "no-referrer",
@@ -67,6 +70,7 @@ export function startAnalytics(token: string | undefined, host: string | undefin
         distinct_id: id,
         event,
         properties: {
+          ...metrics,
           $process_person_profile: false,
           $geoip_disable: true,
           $session_id: id,
@@ -80,6 +84,20 @@ export function startAnalytics(token: string | undefined, host: string | undefin
     }).catch(() => {});
   };
   capture("$pageview");
+  window.addEventListener("pagehide", () => capture?.("$pageleave"));
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) capture?.("$pageview");
+  });
+  if (typeof PerformanceObserver !== "undefined" && typeof self !== "undefined") {
+    // Performance entries can contain URLs and DOM nodes. Send only numeric scores.
+    const report = ({ name, value }: Metric) => capture?.("$web_vitals", {
+      [`$web_vitals_${name}_value`]: value,
+    });
+    onCLS(report);
+    onFCP(report);
+    onINP(report);
+    onLCP(report);
+  }
   document.addEventListener("click", (event) => {
     const link = (event.target as Element | null)?.closest?.("a");
     if (!link) return;

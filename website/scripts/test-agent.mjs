@@ -360,10 +360,14 @@ await test("vercel.json sources have no nested groups (path-to-regexp rejects th
     }
   }
 });
-await test("vercel.json rewrites only target the router or real files", async () => {
+await test("vercel.json rewrites only target the router, regional PostHog capture or real files", async () => {
   const vercel = JSON.parse(await readFile(join(site, "vercel.json"), "utf8"));
   for (const r of vercel.rewrites) {
     if (r.destination.startsWith("/api/router?route=")) continue;
+    if (r.source === "/events/us" || r.source === "/events/eu") {
+      assert.equal(r.destination, `https://${r.source.slice(-2)}.i.posthog.com/i/v0/e/`);
+      continue;
+    }
     const page = r.source.match(/^(?:\/[a-z-]+)*\/:page\(([^)]+)\)$/);
     if (page) {
       for (const name of page[1].split("|")) assert.ok(await exists(join(dist, r.destination.replace(":page", name))), `${r.destination} (${name})`);
