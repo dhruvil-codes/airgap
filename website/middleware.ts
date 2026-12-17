@@ -34,6 +34,7 @@ export const config = {
     "/guides/zero-trust-ai-agent-security-small-team",
     "/guides/run-untrusted-ai-code-without-exposing-cloud-credentials",
     "/guides/audit-ai-agent-code-before-running",
+    "/guides/docker-vs-firecracker-ai-agent-prompt-injection",
     "/about",
     "/contact",
     "/privacy",

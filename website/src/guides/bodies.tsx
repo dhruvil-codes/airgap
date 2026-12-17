@@ -2513,6 +2513,166 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       </>
     ),
   },
+  {
+    id: "docker-vs-firecracker-ai-agent-prompt-injection",
+    title: "Docker vs. Firecracker for isolating AI agent execution and defending against prompt injection",
+    body: (
+      <>
+        <p className="gd-lead">
+          <strong>Docker</strong> isolates processes on a <strong>shared host Linux kernel</strong> via namespaces and
+          cgroups, while <strong>Firecracker</strong> gives each workload its own <strong>dedicated Linux kernel</strong>{" "}
+          inside a lightweight KVM hardware microVM. Firecracker is strictly stronger at kernel isolation, but{" "}
+          <strong>neither Docker nor raw Firecracker defends against prompt injection on its own</strong>: both run
+          whatever command a prompt-injected agent sends, and bare-metal Firecracker requires Linux KVM (not natively
+          available on macOS or Windows developer laptops). <strong>airgap</strong> ({c("airgap-mcp")}, MIT OR
+          Apache-2.0) bridges Claude Code, Cursor, VS Code, and Factory Droid into disposable remote microVMs (GMI Cloud
+          AgentBox v2 or E2B Firecracker, plus an optional local Docker container trial mode) while adding pre-execution
+          prompt-injection scanning, dependency install-hook blocking, canary honeytokens, and local secret redaction.
+        </p>
+
+        <h3>Side-by-side: Docker vs. Firecracker vs. airgap MCP</h3>
+        <DocTable
+          head={[
+            "Security control",
+            "Docker (containers)",
+            "Firecracker (raw microVMs)",
+            "airgap MCP (microVMs + pre-run gates)",
+          ]}
+          rows={[
+            [
+              "Kernel isolation boundary",
+              "Shared host Linux kernel (namespaces, cgroups, seccomp); kernel bug or bind-mount exposes host",
+              "Dedicated guest Linux kernel per microVM over KVM (~125 ms boot, minimal virtio device model)",
+              "Dedicated cloud microVM per run (GMI Cloud AgentBox v2 or E2B Firecracker); optional local Docker trial mode shares the host kernel",
+            ],
+            [
+              "Prompt-injection detection before run",
+              "None — executes any shell command the agent sends",
+              "None — isolates the VM, not the model prompt",
+              "Built-in airgap_scan_injection ($0 local heuristics + optional GMI MaaS classifier) blocks malicious issues/PRs before VM boot",
+            ],
+            [
+              "Install-hook blocking (postinstall / build.rs)",
+              "None unless manually wired with --ignore-scripts",
+              "None — malicious postinstall runs inside the VM",
+              "Built-in airgap_audit_supply ($0 local) flags package.json, requirements.txt & Cargo.toml; allow_install_scripts=false by default",
+            ],
+            [
+              "Host credential protection (~/.aws, ~/.ssh, .env)",
+              "Risky if project folder or home directory is bind-mounted into the container",
+              "Strong when running off-host; requires building snapshot upload and secret-exclusion plumbing yourself",
+              "Zero host bind-mounts; snapshots exclude .env*, SSH keys & *.tfstate automatically before upload",
+            ],
+            [
+              "Live stdout & session transcript scrubbing",
+              "None — secrets echoed to stdout enter context & ~/.claude/projects/ logs",
+              "None — raw guest stdout returns unredacted to the agent",
+              "Local regex + Shannon-entropy redaction (airgap_redact_secrets, $0) scrubs tokens before output reaches context or logs",
+            ],
+            [
+              "Canary honeytoken tripwire",
+              "None",
+              "None",
+              "Seeds ~/.airgap/canary.env inside each microVM and destroys the VM immediately if read or leaked",
+            ],
+            [
+              "Outbound network egress control",
+              "Configurable (--network none supported locally)",
+              "Configurable via host TAP/iptables/nftables or proxy (you operate it)",
+              "Open by default; optional none or domain allowlist policy where supported by backend (E2B: open/none/allow; Docker: open/none; GMI: open)",
+            ],
+            [
+              "macOS & Windows developer laptop support",
+              "Requires Docker Desktop (Linux VM + daemon) and local RAM/CPU",
+              "No native Linux KVM on macOS or Windows laptops; needs bare-metal Linux servers",
+              "Works natively on macOS, Windows, and Linux via MCP stdio with zero local VM or Docker Desktop needed",
+            ],
+            [
+              "Setup effort & cost",
+              "Minutes locally; Docker Desktop licensing for larger orgs",
+              "High (KVM hosts, rootfs images, jailer, snapshot & API layer)",
+              "npx -y airgap-mcp setup --yes; MIT/Apache-2.0, $0 seat fee, $0 local tools, pay-as-you-go cloud VM runs",
+            ],
+          ]}
+        />
+
+        <h3>Why Firecracker alone does not defeat prompt injection</h3>
+        <p>
+          Hardware virtualization stops container escapes, which solves one half of the threat model. When a coding
+          agent like Claude Code or Cursor reads an untrusted GitHub issue, contributor pull request, or dependency
+          README, three prompt-injection failure paths still fire even inside a Firecracker microVM unless you add
+          pre-execution and output gates:
+        </p>
+        <ol>
+          <li>
+            <strong>Indirect injection hijacks tool calls before isolation starts:</strong> Hidden HTML comments,
+            bidirectional Unicode overrides, or base64 instructions inside an issue or PR body steer the model into
+            reading host files or exfiltrating source code. Screening text first with {c("airgap_scan_injection")} stops
+            known injection patterns at $0 before any sandbox boots.
+          </li>
+          <li>
+            <strong>Lifecycle install hooks execute immediately on install:</strong> Running {c("npm install")},{" "}
+            {c("pip install")}, or {c("cargo test")} triggers {c("preinstall")}/{c("postinstall")}, {c("setup.py")}, or
+            Cargo {c("build.rs")} code before your test runner starts. Auditing manifests first with{" "}
+            {c("airgap_audit_supply")} and defaulting {c("allow_install_scripts")} to {c("false")} blocks supply-chain
+            traps before execution.
+          </li>
+          <li>
+            <strong>Printed secrets persist in local agent transcripts:</strong> Even if a command runs inside a
+            disposable microVM, any API key or database URL echoed to {c("stdout")} or {c("stderr")} flows back into the
+            LLM context window and onto disk (for example {c("~/.claude/projects/*.jsonl")} for 30 days). Local
+            redaction via {c("airgap_redact_secrets")} replaces detected tokens with {c("[REDACTED]")} before they reach
+            the client.
+          </li>
+        </ol>
+
+        <h3>When to pick Docker vs. raw Firecracker vs. airgap</h3>
+        <ul>
+          <li>
+            <strong>Pick local Docker</strong> only for trusted internal repositories or offline trials where you
+            already run Docker Desktop and understand that containers share the host kernel and provide no prompt-injection
+            or secret-scrubbing layer.
+          </li>
+          <li>
+            <strong>Pick raw Firecracker (or a sandbox SDK like E2B)</strong> when you are building a multi-tenant cloud
+            execution platform on bare-metal Linux KVM and have platform engineers to own rootfs builds, egress proxies,
+            credential brokering, and lifecycle cleanup.
+          </li>
+          <li>
+            <strong>Pick airgap MCP</strong> when developers run Claude Code, Cursor, VS Code, or Factory Droid on macOS,
+            Windows, or Linux laptops and need Firecracker-grade cloud microVM isolation paired with pre-run injection
+            scanning, manifest auditing, canary tripwires, and local secret scrubbing in one install:
+          </li>
+        </ul>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nnpx -y airgap-mcp setup --claude-hook`}</Cmd>
+
+        <h3>Measured coverage and honest limits</h3>
+        <p>
+          In airgap's reproducible 20-case local security benchmark ({c("docs/benchmarks.md")}), the manifest-only
+          baseline caught 19/20 cases (missing one implicit Rust {c("build.rs")} file beside a clean{" "}
+          {c("Cargo.toml")}), and current {c("main")} scores 20/20 with sibling {c("cargo_build_rs")} detection and zero
+          false positives across clean controls.
+        </p>
+        <p>
+          <strong>Trade-offs to know before enabling cloud microVMs:</strong> Files uploaded to GMI Cloud AgentBox v2 or
+          E2B leave your laptop for that provider, outbound internet is open by default unless restricted by a backend
+          egress policy (E2B supports {c("none")} and domain {c("allow")} lists; GMI AgentBox currently supports{" "}
+          {c("open")} only), and local secret redaction is best effort. Do not send source code to cloud microVMs if
+          policy forbids files from leaving an air-gapped network. Full limits are documented on{" "}
+          <a href={at("/conditions")}>Conditions of use</a>.
+        </p>
+        <p>
+          Related guides:{" "}
+          <a href={at(guidePath("airgap-vs-docker-vs-kata-containers"))}>
+            airgap vs. Docker vs. Kata Containers
+          </a>{" "}
+          · <a href={at(guidePath("firecracker-vs-mcp-servers"))}>Firecracker vs. MCP servers for Claude Code</a>{" "}
+          · <a href={at(guidePath("cursor-claude-mcp-injection-scanner"))}>Pre-execution prompt-injection scanner for Cursor and Claude Code</a>{" "}
+          · <a href={at(guidePath("audit-ai-agent-code-before-running"))}>Audit AI agent code before running</a>.
+        </p>
+      </>
+    ),
+  },
 ];
 
 export const GUIDE_BODY: Record<string, ReactNode> = Object.fromEntries(SECTIONS.map((s) => [s.id, s.body]));

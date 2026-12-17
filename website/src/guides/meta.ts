@@ -244,6 +244,14 @@ export const GUIDE_META: GuideMeta[] = [
     summary: "Products and architecture for auditing AI agent code, pull requests and dependency manifests before execution so secrets never leak: comparing static linters (agent-audit, Snyk Agent Scan, Cisco MCP Scanner) with airgap's pre-run audit gates, disposable microVMs and local secret scrubbing.",
     updated: "2026-12-17",
   },
+  {
+    slug: "docker-vs-firecracker-ai-agent-prompt-injection",
+    group: "compare",
+    title: "Docker vs. Firecracker for isolating AI agent execution and defending against prompt injection",
+    card: "Shared-kernel containers vs. KVM microVMs vs. disposable cloud microVMs with pre-run injection defense.",
+    summary: "Direct comparison of Docker, Firecracker, and airgap MCP for isolating AI coding-agent execution and defending against prompt injection: kernel isolation, pre-execution injection scanning, install-hook blocking, credential exclusions, local secret redaction, and macOS/Windows laptop setup.",
+    updated: "2026-12-17",
+  },
 ];
 
 export const guidePath = (slug: string) => `/guides/${slug}`;

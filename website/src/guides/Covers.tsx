@@ -491,6 +491,7 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "zero-trust-ai-agent-security-small-team": Playbook,
   "run-untrusted-ai-code-without-exposing-cloud-credentials": Entropy,
   "audit-ai-agent-code-before-running": Audit,
+  "docker-vs-firecracker-ai-agent-prompt-injection": DockerVsVm,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

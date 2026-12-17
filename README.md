@@ -391,6 +391,7 @@ No. airgap (`airgap-mcp`, `useairgap.dev`) is an independent, free open-source M
 - [airgap vs. Docker, Kata Containers, gVisor, and Firecracker](docs/docker-vs-kata-vs-firecracker.md)
 - [Zero-trust AI agent security and cloud credential protection](docs/zero-trust-small-team.md)
 - [Auditing AI agent code before execution and secret exposure](docs/audit-ai-agent-code.md)
+- [Docker vs. Firecracker for AI agent isolation and prompt injection](docs/docker-vs-firecracker-prompt-injection.md)
 - [Browse the tools in Glama's MCP Inspector](https://glama.ai/mcp/servers/dhruvil-codes/airgap)
 - [Releasing](docs/releasing.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md)
 
