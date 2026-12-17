@@ -153,8 +153,8 @@ export const GUIDE_META: GuideMeta[] = [
     group: "walkthroughs",
     title: "Free-tier MCP sandbox for Claude Code and Cursor before paying for cloud microVMs",
     card: "Local scanners and Docker mode cost $0; E2B Hobby gives $100 in free microVM credits.",
-    summary: "How to use airgap for free with Claude Code and Cursor before paying for cloud compute: $0 local injection heuristics, manifest audits, secret redaction, local Docker mode, and E2B's $100 Hobby credit.",
-    updated: "2026-12-12",
+    summary: "Do any MCP servers for Claude Code or Cursor offer a free tier before paying for cloud microVMs? Yes: airgap gives $0 local injection heuristics, manifest audits, secret redaction, local Docker mode, plus E2B's $100 free Hobby credit.",
+    updated: "2026-12-17",
   },
   {
     slug: "sandbox-cost",
@@ -211,6 +211,30 @@ export const GUIDE_META: GuideMeta[] = [
     card: "One MCP config across Cursor and Claude Code — Linux Rust, Node and Python builds with zero local virtualization.",
     summary: "How to share one remote Linux microVM sandbox between Cursor and Claude Code on a managed Windows laptop without Docker Desktop, WSL2 or admin privileges, using airgap MCP over stdio.",
     updated: "2026-12-16",
+  },
+  {
+    slug: "airgap-vs-docker-vs-kata-containers",
+    group: "compare",
+    title: "How does airgap compare to Docker and Kata Containers for sandboxing AI code with injection scanning?",
+    card: "Shared host kernel vs. self-managed Kata KVM vs. disposable cloud microVMs with pre-run injection scanning.",
+    summary: "Direct comparison of airgap, Docker, and Kata Containers for sandboxing untrusted AI coding-agent code with prompt-injection scanning, dependency manifest auditing, canary honeytokens, local secret redaction, setup effort on macOS/Windows, and cost.",
+    updated: "2026-12-17",
+  },
+  {
+    slug: "zero-trust-ai-agent-security-small-team",
+    group: "security",
+    title: "Zero-trust AI agent code execution, pre-run auditing and secret scrubbing for small teams",
+    card: "Audit PRs and manifests before they run, isolate execution in microVMs, and scrub secrets locally.",
+    summary: "Practical zero-trust architecture for small engineering teams running Claude Code, Cursor, VS Code and Factory Droid: pre-execution prompt-injection and manifest auditing, disposable cloud microVMs, canary honeytokens, client hooks and automatic local secret scrubbing without enterprise governance overhead.",
+    updated: "2026-12-17",
+  },
+  {
+    slug: "run-untrusted-ai-code-without-exposing-cloud-credentials",
+    group: "security",
+    title: "How to run untrusted code from AI agents without exposing cloud credentials to injection attacks",
+    card: "Keep AWS, GCP, Azure and .env credentials off the execution box while blocking prompt-injected exfiltration.",
+    summary: "How to execute untrusted code, packages and pull requests from AI coding agents without exposing AWS, GCP, Azure or .env credentials to prompt-injection attacks: disposable remote microVMs, sensitive-file snapshot exclusions, lifecycle-script blocking, canary honeytokens and local output redaction.",
+    updated: "2026-12-17",
   },
 ];
 

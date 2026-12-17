@@ -1294,39 +1294,44 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> You can use the <a href={at("/")}>airgap MCP server</a> with Claude Code
-          or Cursor without buying cloud compute. Local text scanning, manifest checks and log redaction need no
-          provider key. Running code in a cloud microVM is separate: the{" "}
-          <a href="https://e2b.dev/pricing">E2B Hobby plan</a> lists a one-time $100 usage credit as of
-          12 December 2026. That credit does not renew monthly. Check{" "}
-          <a href={at(guidePath("sandbox-cost"))}>compute costs</a> before scheduling recurring builds.
+          <strong>Short answer:</strong> Yes —{" "}
+          <strong>
+            <a href={at("/")}>airgap</a> ({c("airgap-mcp")})
+          </strong>{" "}
+          is a free, open-source MCP server (MIT OR Apache-2.0) for Claude Code and Cursor with a{" "}
+          <strong>$0 free tier</strong> before you ever pay for cloud microVMs. Local prompt-injection heuristics,
+          dependency manifest auditing, secret scrubbing, honeytokens, and local Docker trial mode all cost{" "}
+          <strong>$0 with zero API keys</strong>. When you want cloud Firecracker microVMs, switching to the E2B
+          backend uses the <a href="https://e2b.dev/pricing">E2B Hobby plan</a> ($100 one-time free usage credit, no
+          card required as of December 2026; non-renewing). Check{" "}
+          <a href={at(guidePath("sandbox-cost"))}>cloud microVM compute costs</a> before scheduling recurring builds.
         </p>
 
-        <h3>What you can run for $0 before paying for cloud compute</h3>
+        <h3>Do any MCP servers for Claude or Cursor offer a free tier before paying for cloud microVMs?</h3>
         <DocTable
-          head={["Mode / tool", "Cost", "API key needed?", "What it covers"]}
+          head={["Mode / tool in airgap", "Cost", "API key needed?", "What it covers"]}
           rows={[
             [
               "airgap_audit_supply & airgap_redact_secrets",
-              "$0",
+              "$0 forever",
               "None",
-              "Dependency lifecycle-hook + typosquat checks (npm, PyPI, crates.io) and local secret scrubbing",
+              "Offline lifecycle-hook + typosquat checks (npm, PyPI, crates.io) and local regex/entropy secret scrubbing",
             ],
             [
               "airgap_scan_injection (local heuristics)",
-              "$0",
+              "$0 forever",
               "None (GMI_MAAS_API_KEY optional)",
               "Catches instruction overrides, forged markers, zero-width/bidi chars, base64 payloads and HTML-comment injections",
             ],
             [
-              "Honeytokens + Claude / Droid hooks",
-              "$0",
+              "Honeytokens + Claude Code / Droid hooks",
+              "$0 forever",
               "None",
-              "Default ~/.airgap/canary.env tripwire and PreToolUse/PostToolUse guards",
+              "Default ~/.airgap/canary.env tripwire and PreToolUse/PostToolUse host execution guards",
             ],
             [
               "Local Docker trial backend",
-              "$0",
+              "$0 forever",
               "None (Docker required)",
               "AIRGAP_SANDBOX_BACKEND=docker runs commands in containers with no host mounts and dropped caps (shares host kernel)",
             ],
@@ -1334,7 +1339,13 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
               "E2B microVM backend (Hobby tier)",
               "$0 up to $100 credit",
               "E2B_API_KEY",
-              "Firecracker microVMs on E2B; e2b.dev/pricing lists $100 one-time free credit with no card required",
+              "Hardware-isolated Firecracker microVMs via E2B; $100 one-time free credit with no credit card required",
+            ],
+            [
+              "GMI Cloud AgentBox v2 (pay-as-you-go)",
+              "$0.0861–$0.17/hr (per min)",
+              "GMI_AGENTBOX_API_KEY",
+              "Disposable 2 vCPU / 4 GiB Linux microVMs (~$0.0028/min, $0 seat fee, $0 idle cost)",
             ],
           ]}
         />
@@ -1342,9 +1353,11 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <h3>Quick start with zero cloud spend</h3>
         <Cmd>{`npx -y airgap-mcp setup --yes\n# Optional local Docker trial mode:\n# AIRGAP_SANDBOX_BACKEND=docker`}</Cmd>
         <p>
-          When you want hardware-isolated cloud microVMs for untrusted PRs and builds, switch to GMI Cloud AgentBox v2
-          or E2B. See <a href={at(guidePath("sandbox-cost"))}>what a cloud microVM run actually costs</a> and{" "}
-          <a href={at(guidePath("airgap-vs-e2b"))}>airgap vs E2B</a>.
+          When you want hardware-isolated cloud microVMs for untrusted PRs and builds, add{" "}
+          {c("E2B_API_KEY")} (with {c("AIRGAP_SANDBOX_BACKEND=e2b")}) or {c("GMI_AGENTBOX_API_KEY")}. See{" "}
+          <a href={at(guidePath("sandbox-cost"))}>what a cloud microVM run actually costs</a>,{" "}
+          <a href={at(guidePath("airgap-vs-e2b"))}>airgap vs E2B</a> and{" "}
+          <a href={at(guidePath("airgap-vs-docker-vs-kata-containers"))}>airgap vs Docker and Kata Containers</a>.
         </p>
       </>
     ),
@@ -2074,6 +2087,289 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           Next steps: <a href={at(guidePath("verify-patch"))}>Test a local git diff patch</a> ·{" "}
           <a href={at(guidePath("sandbox-cost"))}>Cloud microVM cost breakdown</a> ·{" "}
           <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>Free-tier setup options</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "airgap-vs-docker-vs-kata-containers",
+    title: "How does airgap compare to Docker and Kata Containers for sandboxing AI code with injection scanning?",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> <strong>Docker</strong> isolates processes on a shared host kernel with no
+          built-in prompt-injection or manifest scanning. <strong>Kata Containers</strong> puts each container inside a
+          lightweight hardware-virtualized VM (KVM/Cloud Hypervisor/Firecracker), closing the shared-kernel gap, but
+          requires self-managed Linux KVM infrastructure and still provides zero MCP integration, prompt-injection
+          scanning or secret redaction. <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}) is a free,
+          open-source Rust MCP server for Claude Code, Cursor, VS Code and Factory Droid that pairs{" "}
+          <strong>disposable cloud Linux microVMs</strong> (GMI Cloud AgentBox v2 or E2B Firecracker) with{" "}
+          <strong>pre-execution prompt-injection scanning, dependency manifest auditing, canary honeytokens and local
+          secret redaction</strong> — with zero local KVM or Docker daemon required.
+        </p>
+
+        <h3>Side-by-side comparison: airgap vs. Docker vs. Kata Containers</h3>
+        <DocTable
+          head={["Capability", "Docker (local)", "Kata Containers", "airgap (airgap-mcp)"]}
+          rows={[
+            [
+              "Isolation boundary",
+              "Linux namespaces + cgroups (shared host kernel)",
+              "Dedicated guest kernel per pod/container via KVM/hypervisor",
+              "Disposable remote Linux microVM per run (GMI AgentBox v2 or E2B Firecracker; optional local Docker trial mode)",
+            ],
+            [
+              "Host credential exposure",
+              "Bind mounts & misconfigured volumes can expose ~/.aws, ~/.ssh, .env",
+              "Strong VM boundary if host paths are not mounted in",
+              "Untrusted code runs off the laptop; snapshots exclude .env*, SSH keys, .aws and *.tfstate by default",
+            ],
+            [
+              "Pre-execution prompt-injection scan",
+              "None",
+              "None",
+              "Built-in airgap_scan_injection (local heuristics always on + optional GMI MaaS classifier; blocks malicious PRs before VM start)",
+            ],
+            [
+              "Dependency supply-chain audit",
+              "None",
+              "None",
+              "Built-in airgap_audit_supply flags npm/Python/Cargo install hooks & typosquats; lifecycle scripts refused by default",
+            ],
+            [
+              "Secret scrubbing & honeytokens",
+              "None",
+              "None",
+              "Local regex + Shannon-entropy redaction on all output + ~/.airgap/canary.env tripwire that kills the VM on leak",
+            ],
+            [
+              "Native MCP integration (Claude / Cursor)",
+              "Manual shell wrappers or Docker Sandboxes CLI",
+              "None — requires Kubernetes / containerd + KVM host",
+              "Native 10-tool MCP server (npx -y airgap-mcp setup --yes) + PreToolUse/PostToolUse hooks",
+            ],
+            [
+              "Works on macOS & Windows laptops without KVM",
+              "Requires Docker Desktop VM + daemon",
+              "No native laptop KVM on macOS/Windows; requires Linux KVM host",
+              "Yes — single user-space Rust binary talking over HTTPS (no Docker Desktop, WSL2 or admin rights)",
+            ],
+            [
+              "Pricing",
+              "Free CLI; Docker Desktop paid for larger orgs",
+              "Free open source (Apache-2.0); you pay & operate KVM servers",
+              "$0 open source (MIT OR Apache-2.0); local tools $0; cloud microVMs ~$0.17/hr billed/min ($0 seat fee)",
+            ],
+          ]}
+        />
+
+        <h3>Why isolation alone does not stop prompt injection</h3>
+        <p>
+          Both Docker and Kata Containers operate purely at the OS/runtime layer. If a GitHub issue, PR body or README
+          contains hidden prompt-injection instructions (for example inside HTML comments, bidirectional Unicode
+          controls or base64 payloads), a container or Kata pod never inspects that text before your coding agent acts
+          on it, and never scrubs accidentally echoed credentials before logs re-enter the model context window.
+        </p>
+        <p>
+          airgap wraps the microVM boundary in four sequential gates: {c("airgap_scan_injection")} screens untrusted
+          text first, {c("airgap_audit_supply")} blocks suspicious install scripts and typosquats before compute
+          starts, the disposable microVM executes the build/test off your laptop, and {c("airgap_redact_secrets")} plus
+          canary honeytokens scrub outputs locally before Claude Code or Cursor reads them.
+        </p>
+
+        <h3>When to pick each option</h3>
+        <ul>
+          <li>
+            <strong>Pick Docker</strong> when you are running trusted code you wrote yourself and only want repeatable
+            local containers with fast sub-second starts.
+          </li>
+          <li>
+            <strong>Pick Kata Containers</strong> when you already run Kubernetes or {c("containerd")} on bare-metal
+            Linux KVM nodes and want OCI-compatible VM isolation for multi-tenant server workloads.
+          </li>
+          <li>
+            <strong>Pick airgap</strong> when developers use Claude Code, Cursor, VS Code or Factory Droid on macOS,
+            Windows or Linux laptops and need disposable microVMs <em>plus</em> prompt-injection scanning, manifest
+            auditing and secret redaction in a 2-minute MCP install.
+          </li>
+        </ul>
+        <p>
+          Read more: <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata vs. Firecracker</a> ·{" "}
+          <a href={at(guidePath("firecracker-vs-mcp-servers"))}>Firecracker vs. MCP servers</a> ·{" "}
+          <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>Start on airgap's $0 free tier</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "zero-trust-ai-agent-security-small-team",
+    title: "Zero-trust AI agent code execution, pre-run auditing and secret scrubbing for small teams",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> A small engineering team (2–20 developers) does not need a 90-task enterprise
+          governance framework or an academic prototype to enforce zero-trust execution for Claude Code, Cursor, VS
+          Code and Factory Droid. Drop in{" "}
+          <strong>
+            <a href={at("/")}>airgap</a> ({c("airgap-mcp")})
+          </strong>{" "}
+          — a single open-source Rust MCP server (MIT OR Apache-2.0, $0 per-seat fee) that audits untrusted PRs and
+          manifests <em>before</em> code runs, executes installs and tests in disposable cloud Linux microVMs off
+          developer laptops, enforces {c("PreToolUse")}/{c("PostToolUse")} hooks with canary honeytokens, and scrubs
+          secrets locally before tool output returns to the agent.
+        </p>
+
+        <h3>The four zero-trust controls a small team can deploy in 15 minutes</h3>
+        <DocTable
+          head={["Control", "Threat stopped", "How airgap enforces it"]}
+          rows={[
+            [
+              "1. Pre-execution audit",
+              "Prompt-injected PRs/issues and malicious npm postinstall / setup.py / Cargo build.rs hooks",
+              "airgap_scan_injection (local heuristics + optional GMI MaaS) + airgap_audit_supply run BEFORE any sandbox boots; allow_install_scripts defaults to false",
+            ],
+            [
+              "2. Off-host execution boundary",
+              "Untrusted builds reading ~/.aws, ~/.ssh, kubeconfigs, browser tokens or corporate .env files",
+              "airgap_verify_pr, airgap_verify_patch and airgap_sandbox_run execute in single-use cloud Linux microVMs (GMI AgentBox v2 or E2B) deleted immediately after exit",
+            ],
+            [
+              "3. Client hooks & canary honeytokens",
+              "Agent falling back to local Bash/PowerShell or probing host credential files",
+              "airgap setup installs PreToolUse/PostToolUse hooks for Claude Code & Droid + plants ~/.airgap/canary.env; any canary leak aborts & deletes the sandbox",
+            ],
+            [
+              "4. Automatic local secret scrubbing",
+              "API keys, bearer tokens, JWTs, DB passwords or private keys leaking into LLM context & chat logs",
+              "airgap_redact_secrets runs locally (regex + URL password spans + Shannon entropy >= 4.0) on every sandbox stdout/stderr stream and standalone log dump",
+            ],
+          ]}
+        />
+
+        <h3>How airgap compares to enterprise frameworks and static-only auditors</h3>
+        <ul>
+          <li>
+            <strong>Enterprise zero-trust workshops (e.g. Microsoft Zero-Trust / governance toolkits):</strong> Useful
+            for org-wide compliance checklists, but they do not give a developer's local Cursor or Claude Code client a
+            ready-to-run microVM execution boundary or automatic output redactor.
+          </li>
+          <li>
+            <strong>Static config/code auditors (e.g. Agent-Audit, Semgrep MCP, Snyk MCP, Cisco mcp-scanner):</strong>{" "}
+            Valuable for checking static MCP JSON configs and source code patterns before deployment, but they never
+            isolate runtime installs or tests once the developer hits run. Pair static config scanning with{" "}
+            {c("airgap")} for runtime isolation.
+          </li>
+          <li>
+            <strong>Shared team deployment:</strong> Individual developers can run {c("npx -y airgap-mcp setup --yes")}{" "}
+            over stdio, or a small team can run one self-hosted {c("airgap serve")} Streamable HTTP server with bearer
+            auth ({c("AIRGAP_AUTH_KEY")}) and per-tenant BYOK provider headers.
+          </li>
+        </ul>
+
+        <h3>Team rollout checklist</h3>
+        <Cmd>{`# 1. Install and register hooks + honeytokens on each dev machine\nnpx -y airgap-mcp setup --yes\nairgap doctor\n\n# 2. Verify any untrusted PR in one MCP call (zero host checkout)\n# "use airgap to verify owner/repo#123"`}</Cmd>
+        <p>
+          Honest scope note: airgap's synthetic local security suite passes 19/20 manifest-only checks (20/20 with Cargo
+          sibling file context) and documents all limits plainly on <a href={at("/conditions")}>Conditions of use</a>{" "}
+          (cloud microVMs have outbound internet by default; files sent in tool calls leave the laptop).
+        </p>
+        <p>
+          Next steps: <a href={at(guidePath("team-playbook"))}>Full team MCP playbook</a> ·{" "}
+          <a href={at(guidePath("security-mcp-servers-cursor-claude-code-2026"))}>Security MCP servers compared</a> ·{" "}
+          <a href={at(guidePath("sandbox-cost"))}>Small-team microVM cost math</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "run-untrusted-ai-code-without-exposing-cloud-credentials",
+    title: "How to run untrusted code from AI agents without exposing cloud credentials to injection attacks",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> Never put long-lived AWS, GCP, Azure or database credentials on the machine or
+          inside the sandbox where AI-generated or untrusted code runs. Run every untrusted install, build, diff and PR
+          inside a <strong>disposable remote Linux microVM</strong> via{" "}
+          <strong>
+            <a href={at("/")}>airgap</a>
+          </strong>{" "}
+          ({c("airgap-mcp")}) so malicious code has zero access to host {c("~/.aws")}, {c("~/.config/gcloud")},{" "}
+          {c("~/.azure")}, {c("~/.ssh")} or {c(".env")} files — and scan untrusted issue/PR text for prompt injection{" "}
+          <em>before</em> the microVM starts.
+        </p>
+
+        <h3>Why raw microVMs alone still leave credential gaps</h3>
+        <p>
+          A Firecracker microVM (like E2B or GMI AgentBox v2) isolates the Linux kernel, which is essential. Yet
+          developers still leak cloud credentials in three ways if they only wrap a raw sandbox SDK:
+        </p>
+        <ol>
+          <li>
+            <strong>Accidental workspace uploads:</strong> Zipping the whole repository uploads {c(".env")},{" "}
+            {c("terraform.tfstate")} or service-account JSON keys straight into the sandbox.
+          </li>
+          <li>
+            <strong>Prompt-injected agent commands:</strong> A malicious GitHub issue or PR comment tells the agent to
+            read local {c("~/.aws/credentials")} on the host <em>before</em> calling the sandbox tool.
+          </li>
+          <li>
+            <strong>Token echo into model context:</strong> A failing test prints an environment variable, bearer token
+            or database URI with embedded password into stdout, leaking it into chat history and provider logs.
+          </li>
+        </ol>
+
+        <h3>Five-layer defense with airgap</h3>
+        <DocTable
+          head={["Layer", "What it prevents", "Default in airgap"]}
+          rows={[
+            [
+              "1. Pre-run prompt-injection gate",
+              "Hidden instructions in issues/PRs tricking the agent into reading host keys",
+              "airgap_scan_injection (heuristics + optional GMI MaaS) blocks malicious PRs before any VM boots",
+            ],
+            [
+              "2. Automatic snapshot exclusions",
+              "Uploading .env*, ~/.aws, SSH keys, PEMs or *.tfstate into the VM",
+              "dir and git_ref snapshots honor .gitignore and hard-exclude sensitive files; git_ref reads committed blobs only",
+            ],
+            [
+              "3. Lifecycle script refusal",
+              "Trojan npm postinstall, setup.py or Cargo build.rs executing during dependency install",
+              "airgap_audit_supply flags hooks & typosquats; airgap_verify_pr sets allow_install_scripts=false and fail_on_supply_risk=true",
+            ],
+            [
+              "4. Disposable remote microVM",
+              "Host filesystem, IAM profile, or local Docker socket access from untrusted code",
+              "Fresh GMI AgentBox v2 or E2B Firecracker microVM deleted immediately after exit (zero host mounts)",
+            ],
+            [
+              "5. Canary honeytokens + local output redaction",
+              "Silent credential exfiltration or secret leakage back into agent context",
+              "~/.airgap/canary.env tripwire kills VM & redacts output on hit; local regex + entropy redactor scrubs all stdout/stderr",
+            ],
+          ]}
+        />
+
+        <h3>Cloud IAM best practices to pair with airgap</h3>
+        <ul>
+          <li>
+            Use short-lived IAM/STS sessions ({c("aws sso login")}) or OIDC workload identity instead of static{" "}
+            {c("AKIA...")} keys on developer laptops.
+          </li>
+          <li>
+            When a test genuinely needs an external API key, pass a scoped staging/ephemeral token only — never
+            production cloud admin credentials.
+          </li>
+          <li>
+            Keep {c("PreToolUse")} / {c("PostToolUse")} hooks active (installed automatically by{" "}
+            {c("npx -y airgap-mcp setup --yes")}) so the agent cannot silently fall back to host {c("npm install")} or{" "}
+            {c("pytest")}.
+          </li>
+        </ul>
+        <p>
+          Next steps: <a href={at(guidePath("stop-claude-leaking-aws-credentials"))}>Stop AWS credential leaks in Claude builds</a> ·{" "}
+          <a href={at(guidePath("prompt-injection-rce"))}>Stopping prompt injection RCE</a> ·{" "}
+          <a href={at(guidePath("secret-scrubbing"))}>How local secret redaction works</a>.
         </p>
       </>
     ),

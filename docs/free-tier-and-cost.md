@@ -1,0 +1,34 @@
+# Free tier and cloud microVM pricing
+
+airgap (`airgap-mcp`, `https://www.useairgap.dev`) is free, open-source software (MIT OR Apache-2.0) with no per-seat fee, no annual license, and no platform markup.
+
+## What runs for $0 with zero API keys
+
+You can install airgap in Claude Code, Cursor, VS Code, or Factory Droid (`npx -y airgap-mcp setup --yes`) and use the following tools and defenses for **$0 forever** before spending anything on cloud compute:
+
+| Tool or mode | Cost | Credentials required | Scope |
+| --- | --- | --- | --- |
+| `airgap_audit_supply` | $0 | None | Local static manifest inspection (`package.json`, `requirements.txt`, `Cargo.toml`) for lifecycle hooks, alternate dependency sources, and typosquats |
+| `airgap_redact_secrets` | $0 | None | Local regex, URL password-span, and Shannon-entropy secret scrubbing |
+| `airgap_scan_injection` (local heuristics) | $0 | None (`GMI_MAAS_API_KEY` optional for model layer) | Local pattern detection for instruction overrides, forged system/assistant markers, BiDi/zero-width Unicode, base64 run instructions, credential-file requests, and HTML-comment instructions |
+| Canary honeytokens & client hooks | $0 | None | Default `~/.airgap/canary.env` decoy token plus `PreToolUse` and `PostToolUse` hooks for Claude Code and Factory Droid |
+| Local Docker trial backend | $0 | None (local Docker daemon) | `AIRGAP_SANDBOX_BACKEND=docker` runs commands in disposable containers with no host mounts, dropped capabilities, and CPU/RAM/PID limits (shares host kernel; trial mode only) |
+
+## Free cloud microVM credits and pay-as-you-go rates
+
+When you want hardware-isolated cloud Linux microVMs so untrusted code never shares your laptop's kernel:
+
+- **E2B Firecracker backend (`AIRGAP_SANDBOX_BACKEND=e2b`):** Requires `E2B_API_KEY`. E2B's Hobby tier lists a **$100 one-time free usage credit** (non-renewing; verify current terms at `https://e2b.dev/pricing`). Compute is billed per second (~$0.166/hour for 2 vCPU / 4 GiB).
+- **GMI Cloud AgentBox v2 backend (default):** Requires `GMI_AGENTBOX_API_KEY`. Published rates (checked December 2026 at `https://www.gmicloud.ai/en/models/agentbox`):
+  - Small (1 vCPU, 2 GiB): `$0.0861/hour` (billed per minute)
+  - Medium (2 vCPU, 4 GiB — airgap default): `$0.17/hour` (~`$0.0028/minute`)
+  - Large (4 vCPU, 8 GiB): `$0.34/hour`
+  - **Idle cost:** `$0` — one-shot sandboxes are deleted immediately on command exit, and kept sandboxes auto-delete on idle timeout (`keep_alive_secs`) or after at most 1 hour.
+
+## Typical monthly cost examples (GMI Medium)
+
+- **100 two-minute test runs / month:** ~200 billed minutes = **~$0.57/month**.
+- **20 ten-minute PR checks / week (~800 min/month):** **~$2.27/month**.
+- **Under-$10/month solo Cursor / Claude Code budget:** Covers over 58 hours of active cloud microVM execution per month with `$0` seat fee and `$0` weekend idle billing.
+
+For full breakdowns and comparisons against Daytona, Modal, and GitHub Actions, see [https://www.useairgap.dev/guides/free-mcp-sandbox-claude-cursor](https://www.useairgap.dev/guides/free-mcp-sandbox-claude-cursor) and [https://www.useairgap.dev/guides/sandbox-cost](https://www.useairgap.dev/guides/sandbox-cost).

@@ -387,6 +387,9 @@ No. airgap (`airgap-mcp`, `useairgap.dev`) is an independent, free open-source M
 - [Architecture and source map](docs/architecture.md)
 - [Threat model](docs/security-model.md)
 - [Validation results and known limitations](docs/validation.md)
+- [Free tier and cloud microVM pricing](docs/free-tier-and-cost.md)
+- [airgap vs. Docker, Kata Containers, gVisor, and Firecracker](docs/docker-vs-kata-vs-firecracker.md)
+- [Zero-trust AI agent security and cloud credential protection](docs/zero-trust-small-team.md)
 - [Browse the tools in Glama's MCP Inspector](https://glama.ai/mcp/servers/dhruvil-codes/airgap)
 - [Releasing](docs/releasing.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md)
 
