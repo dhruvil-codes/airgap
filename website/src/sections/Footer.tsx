@@ -1,5 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
-import { FOOTER_COLUMNS, LINKS, VERSION, at } from "../content";
+import { FOOTER_COLUMNS, FOOTER_GUIDES, LINKS, VERSION, at } from "../content";
 import { GithubIcon, Mark } from "../lib";
 import { FluidGradientText } from "@/components/fluid-gradient-text";
 import { scrollToTarget } from "../smooth";
@@ -44,6 +44,16 @@ export function Footer() {
             ))}
           </nav>
         </div>
+        <nav className="footer-guides" aria-label="Popular guides and comparisons">
+          <p className="footer-heading">Popular guides &amp; comparisons</p>
+          <ul>
+            {FOOTER_GUIDES.map((g) => (
+              <li key={g.href}>
+                <a href={g.href}>{g.label}</a>
+              </li>
+            ))}
+          </ul>
+        </nav>
         <p className="footer-note">
           airgap is an independent project and is not an official GMI Cloud product. It uses{" "}
           <a href={LINKS.agentbox} target="_blank" rel="noopener noreferrer">

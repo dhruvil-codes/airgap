@@ -214,6 +214,25 @@ const SECTIONS: DocSection[] = [
     ),
   },
   {
+    id: "badge",
+    title: "README badge",
+    body: (
+      <>
+        <p>
+          Add a badge to repositories that verify PRs or run untrusted installs inside airgap. The badge loads from{" "}
+          {c("useairgap.dev")} and links back to the project home.
+        </p>
+        <p className="doc-badge-preview">
+          <a href="https://www.useairgap.dev">
+            <img src="/badge.svg" alt="sandboxed with airgap" width={168} height={22} />
+          </a>
+        </p>
+        <Cmd>{`[![sandboxed with airgap](https://www.useairgap.dev/badge.svg)](https://www.useairgap.dev)`}</Cmd>
+        <Cmd>{`<a href="https://www.useairgap.dev"><img src="https://www.useairgap.dev/badge.svg" alt="sandboxed with airgap" width="168" height="22" /></a>`}</Cmd>
+      </>
+    ),
+  },
+  {
     id: "reference",
     title: "Further reading",
     body: (

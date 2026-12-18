@@ -3209,8 +3209,31 @@ a:hover > .star-ic {
 .footer-col a svg {
   opacity: 0.5;
 }
+.footer-guides {
+  margin-top: 40px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+.footer-guides ul {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 24px;
+}
+.footer-guides a {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  transition: color 0.2s;
+}
+.footer-guides a:hover {
+  color: var(--accent);
+}
+.doc-badge-preview {
+  display: inline-flex;
+  align-items: center;
+  margin: 4px 0 12px;
+}
 .footer-note {
-  margin-top: 48px;
+  margin-top: 32px;
   padding: 16px 0;
   border-top: 1px solid var(--line);
   font-size: 13px;
@@ -4132,6 +4155,9 @@ a:hover > .star-ic {
   .footer-top {
     grid-template-columns: minmax(0, 1fr);
   }
+  .footer-guides ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .og {
     aspect-ratio: auto;
     grid-template-columns: minmax(0, 1fr);
@@ -4247,6 +4273,9 @@ a:hover > .star-ic {
   }
   .footer-cols {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .footer-guides ul {
+    grid-template-columns: minmax(0, 1fr);
   }
   .cta-row > .frame {
     padding: 40px 16px;

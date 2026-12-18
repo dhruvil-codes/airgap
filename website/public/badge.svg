@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="168" height="22" viewBox="0 0 168 22" role="img" aria-label="sandboxed with airgap">
+  <title>sandboxed with airgap</title>
+  <clipPath id="r">
+    <rect width="168" height="22" rx="3" fill="#fff"/>
+  </clipPath>
+  <g clip-path="url(#r)">
+    <rect width="108" height="22" fill="#111110"/>
+    <rect x="108" width="60" height="22" fill="#ff5a1f"/>
+  </g>
+  <g fill="#f6f4ee" text-anchor="middle" font-family="ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace" font-size="10.5" font-weight="600">
+    <text x="54" y="14.5">sandboxed with</text>
+    <text x="138" y="14.5" fill="#111110">airgap</text>
+  </g>
+</svg>
