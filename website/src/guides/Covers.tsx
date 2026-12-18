@@ -492,6 +492,11 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "run-untrusted-ai-code-without-exposing-cloud-credentials": Entropy,
   "audit-ai-agent-code-before-running": Audit,
   "docker-vs-firecracker-ai-agent-prompt-injection": DockerVsVm,
+  "alternatives-to-e2b-daytona-claude-code-sandbox": DockerVsVm,
+  "run-claude-code-dangerously-skip-permissions-safely": Entropy,
+  "test-ai-generated-pull-requests-safely-open-source": VerifyPr,
+  "stop-npm-postinstall-supply-chain-attacks-coding-agents": SupplyChain,
+  "isolate-client-secrets-freelance-agencies-coding-agents": Playbook,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

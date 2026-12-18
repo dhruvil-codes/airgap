@@ -1,9 +1,24 @@
 import { onCLS, onFCP, onINP, onLCP, type Metric } from "web-vitals";
 
 const sources = new Map([
-  ["chatgpt.com", "ChatGPT"], ["chat.openai.com", "ChatGPT"], ["claude.ai", "Claude"],
-  ["gemini.google.com", "Gemini"], ["perplexity.ai", "Perplexity"],
-  ["copilot.microsoft.com", "Copilot"], ["grok.com", "Grok"],
+  ["chatgpt.com", "ChatGPT"],
+  ["chat.openai.com", "ChatGPT"],
+  ["chatgpt", "ChatGPT"],
+  ["openai", "ChatGPT"],
+  ["claude.ai", "Claude"],
+  ["claude", "Claude"],
+  ["gemini.google.com", "Gemini"],
+  ["gemini", "Gemini"],
+  ["perplexity.ai", "Perplexity"],
+  ["perplexity", "Perplexity"],
+  ["copilot.microsoft.com", "Copilot"],
+  ["copilot", "Copilot"],
+  ["grok.com", "Grok"],
+  ["grok", "Grok"],
+  ["x.ai", "Grok"],
+  ["search.brave.com", "Brave"],
+  ["you.com", "You"],
+  ["phind.com", "Phind"],
 ]);
 
 type Intent = "install_command_copied" | "github_clicked" | "quickstart_started";
@@ -13,19 +28,32 @@ export function track(event: Intent) {
   capture?.(event);
 }
 
+function sourceFromQuery(): string | undefined {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const raw = (params.get("utm_source") || params.get("ref") || "").trim().toLowerCase().replace(/^www\./, "");
+    if (!raw) return undefined;
+    return sources.get(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 function visit() {
   const key = "airgap:referral";
   const now = Date.now();
   const ref = document.referrer ? new URL(document.referrer) : null;
   const internal = ref?.origin === window.location.origin;
-  const host = ref?.hostname.replace(/^www\./, "");
-  const ai = host && sources.get(host);
+  const host = ref?.hostname.replace(/^www\./, "").toLowerCase();
+  const aiFromRef = host && sources.get(host);
+  const aiFromQuery = sourceFromQuery();
+  const ai = aiFromRef || aiFromQuery;
   let source = ai || (ref && !internal ? "Other" : "Direct");
   let id = crypto.randomUUID();
   const idleLimit = 30 * 60_000;
   try {
     const previous = JSON.parse(window.sessionStorage.getItem(key) || "null");
-    if ((!ref || internal) && previous?.expires > now &&
+    if ((!ref || internal) && !aiFromQuery && previous?.expires > now &&
         /^[0-9a-f-]{36}$/.test(previous.id) &&
         [...sources.values(), "Other", "Direct"].includes(previous.source)) {
       id = previous.id;
@@ -78,7 +106,7 @@ export function startAnalytics(token: string | undefined, host: string | undefin
           $current_url: window.location.origin + path,
           $pathname: path,
           ai_source: source,
-          page_type: path === "/docs" ? "docs" : path.startsWith("/guides/") ? "guide" : "site",
+          page_type: path === "/docs" ? "docs" : path === "/pricing" ? "pricing" : path.startsWith("/guides/") ? "guide" : "site",
         },
       }),
     }).catch(() => {});

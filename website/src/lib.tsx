@@ -82,10 +82,12 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setState("idle"), 1600);
     }
-    const installs = value.split("\n").some((line) =>
-      INSTALL.some(({ command }) => line.trim() === command) ||
-      /^npx -y airgap-mcp (?:--version$|setup(?: |$))/.test(line.trim()),
-    );
+    const installs = value.split("\n").some((line) => {
+      const t = line.trim();
+      return INSTALL.some(({ command }) => t === command) ||
+        /^npx -y airgap-mcp(?:$|s+(?:--version$|setup(?: |$)))/.test(t) ||
+        /^airgap setup(?: |$)/.test(t);
+    });
     if (installs) track("install_command_copied");
   }
 

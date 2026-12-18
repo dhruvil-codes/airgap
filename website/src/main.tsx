@@ -22,6 +22,10 @@ async function loadRoute(path: string, og: boolean): Promise<ResolvedRoute> {
     const { DocsPage } = await import("./pages/Docs");
     return { Page: DocsPage, title: "Docs" };
   }
+  if (path === "/pricing") {
+    const { PricingPage } = await import("./pages/Pricing");
+    return { Page: PricingPage, title: "Pricing" };
+  }
   if (path === "/guides") {
     const { GuidesPage } = await import("./pages/Guides");
     return { Page: GuidesPage, title: "Guides" };

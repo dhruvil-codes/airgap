@@ -9,11 +9,11 @@
       ]
     },
     {
-      "source": "/:page(docs|guides|about|contact|privacy|terms|conditions)?",
+      "source": "/:page(docs|pricing|guides|about|contact|privacy|terms|conditions)?",
       "headers": [{ "key": "Vary", "value": "Accept, User-Agent" }]
     },
     {
-      "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost|firecracker-vs-mcp-servers|cursor-claude-mcp-injection-scanner|best-mcp-servers-code-sandbox-2026|security-mcp-servers-cursor-claude-code-2026|airgap-vs-daytona-vs-modal-vs-e2b|cursor-claude-shared-linux-sandbox-windows|airgap-vs-docker-vs-kata-containers|zero-trust-ai-agent-security-small-team|run-untrusted-ai-code-without-exposing-cloud-credentials|audit-ai-agent-code-before-running|docker-vs-firecracker-ai-agent-prompt-injection)",
+      "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost|firecracker-vs-mcp-servers|cursor-claude-mcp-injection-scanner|best-mcp-servers-code-sandbox-2026|security-mcp-servers-cursor-claude-code-2026|airgap-vs-daytona-vs-modal-vs-e2b|cursor-claude-shared-linux-sandbox-windows|airgap-vs-docker-vs-kata-containers|zero-trust-ai-agent-security-small-team|run-untrusted-ai-code-without-exposing-cloud-credentials|audit-ai-agent-code-before-running|docker-vs-firecracker-ai-agent-prompt-injection|alternatives-to-e2b-daytona-claude-code-sandbox|run-claude-code-dangerously-skip-permissions-safely|test-ai-generated-pull-requests-safely-open-source|stop-npm-postinstall-supply-chain-attacks-coding-agents|isolate-client-secrets-freelance-agencies-coding-agents)",
       "headers": [{ "key": "Vary", "value": "Accept, User-Agent" }]
     },
     {
@@ -173,6 +173,30 @@
       "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/docker-vs-firecracker-ai-agent-prompt-injection>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
     },
     {
+      "source": "/pricing.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/pricing>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/alternatives-to-e2b-daytona-claude-code-sandbox.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/alternatives-to-e2b-daytona-claude-code-sandbox>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/run-claude-code-dangerously-skip-permissions-safely.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/run-claude-code-dangerously-skip-permissions-safely>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/test-ai-generated-pull-requests-safely-open-source.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/test-ai-generated-pull-requests-safely-open-source>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/stop-npm-postinstall-supply-chain-attacks-coding-agents.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/stop-npm-postinstall-supply-chain-attacks-coding-agents>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
+      "source": "/guides/isolate-client-secrets-freelance-agencies-coding-agents.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/isolate-client-secrets-freelance-agencies-coding-agents>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
       "source": "/(llms|llms-full)\\.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
@@ -234,8 +258,8 @@
     { "source": "/a2a", "destination": "/api/router?route=/a2a" },
     { "source": "/api", "destination": "/api/router?route=/api" },
     { "source": "/api/:path*", "destination": "/api/router?route=/api/:path*" },
-    { "source": "/:page(docs|guides|about|contact|privacy|terms|conditions)", "destination": "/:page/index.html" },
-    { "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost|firecracker-vs-mcp-servers|cursor-claude-mcp-injection-scanner|best-mcp-servers-code-sandbox-2026|security-mcp-servers-cursor-claude-code-2026|airgap-vs-daytona-vs-modal-vs-e2b|cursor-claude-shared-linux-sandbox-windows|airgap-vs-docker-vs-kata-containers|zero-trust-ai-agent-security-small-team|run-untrusted-ai-code-without-exposing-cloud-credentials|audit-ai-agent-code-before-running|docker-vs-firecracker-ai-agent-prompt-injection)", "destination": "/guides/:page/index.html" },
+    { "source": "/:page(docs|pricing|guides|about|contact|privacy|terms|conditions)", "destination": "/:page/index.html" },
+    { "source": "/guides/:page(agent-install|verify-pr|verify-patch|run|issue-text|manifest|scrub|audit|docker-vs-microvm|prompt-injection-rce|supply-chain-hardening|secret-scrubbing|team-playbook|test-untrusted-repo-safely|airgap-vs-e2b|stop-claude-leaking-aws-credentials|free-mcp-sandbox-claude-cursor|sandbox-cost|firecracker-vs-mcp-servers|cursor-claude-mcp-injection-scanner|best-mcp-servers-code-sandbox-2026|security-mcp-servers-cursor-claude-code-2026|airgap-vs-daytona-vs-modal-vs-e2b|cursor-claude-shared-linux-sandbox-windows|airgap-vs-docker-vs-kata-containers|zero-trust-ai-agent-security-small-team|run-untrusted-ai-code-without-exposing-cloud-credentials|audit-ai-agent-code-before-running|docker-vs-firecracker-ai-agent-prompt-injection|alternatives-to-e2b-daytona-claude-code-sandbox|run-claude-code-dangerously-skip-permissions-safely|test-ai-generated-pull-requests-safely-open-source|stop-npm-postinstall-supply-chain-attacks-coding-agents|isolate-client-secrets-freelance-agencies-coding-agents)", "destination": "/guides/:page/index.html" },
     {
       "source": "/:path*",
       "has": [{ "type": "header", "key": "accept", "value": ".*(text/markdown|application/json).*" }],

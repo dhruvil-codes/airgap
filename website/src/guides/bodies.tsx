@@ -2673,6 +2673,437 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       </>
     ),
   },
-];
+  {
+    id: "alternatives-to-e2b-daytona-claude-code-sandbox",
+    title: "Alternatives to E2B, Daytona, Docker Sandboxes and Claude Code's built-in sandbox (2026)",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> If you are building a custom SaaS app that executes user code via an SDK,{" "}
+          <strong>E2B</strong> and <strong>Daytona</strong> remain strong compute primitives. If you are a developer or
+          team using <strong>Claude Code, Cursor, VS Code, or Factory Droid</strong> and want a drop-in alternative to
+          raw E2B, Daytona, local Docker, or Claude Code's built-in sandbox,{" "}
+          <a href={at("/")}>airgap</a> ({c("airgap-mcp")}) gives you disposable cloud Linux microVMs plus four security
+          gates (prompt-injection scanning, dependency manifest auditing, canary honeytokens, and local secret
+          redaction) in one free MIT/Apache-2.0 MCP server.
+        </p>
+
+        <h3>Why developers look for alternatives in 2026</h3>
+        <ul>
+          <li>
+            <strong>Replacing raw E2B or Daytona for daily coding-agent work:</strong> E2B and Daytona focus on compute
+            SDKs and stateful workspaces. Wiring safe PR verification, snapshot secret exclusions, install-hook
+            blocking, and stdout scrubbing yourself takes custom glue code. Note that {c("airgap")} can actually use{" "}
+            <strong>E2B as its microVM backend</strong> ({c("AIRGAP_SANDBOX_BACKEND=e2b")}) while adding those security
+            gates automatically.
+          </li>
+          <li>
+            <strong>Replacing Claude Code's built-in sandbox:</strong> Claude Code's native OS sandbox (Seatbelt on
+            macOS, bubblewrap on Linux) runs on your laptop kernel, does not work natively across Windows without WSL,
+            and only protects Claude Code (not Cursor, VS Code Copilot, or Factory Droid).
+          </li>
+          <li>
+            <strong>Replacing local Docker / Docker Sandboxes:</strong> Running Docker locally requires Docker Desktop
+            licensing and RAM/CPU overhead, shares a kernel inside the local Linux VM, and risks exposing bind-mounted
+            project secrets ({c(".env")}, git configs) or leaking printed tokens straight into model transcripts.
+          </li>
+        </ul>
+
+        <h3>Side-by-side comparison of sandbox alternatives</h3>
+        <DocTable
+          head={["Alternative", "Isolation boundary", "Works across editors", "Pre-run security & secret scrubbing", "Pricing model"]}
+          rows={[
+            [
+              "airgap (useairgap.dev)",
+              "Disposable remote Linux microVM (GMI AgentBox v2 or E2B; optional local Docker trial)",
+              "Claude Code, Cursor, VS Code, Factory Droid, any stdio/HTTP MCP client",
+              "Built-in: injection scan, manifest audit, postinstall block, canary honeytokens, local secret redaction",
+              "$0 software (MIT/Apache-2.0), $0 seat fee, $0 idle; pay-as-you-go cloud VM seconds",
+            ],
+            [
+              "E2B",
+              "Firecracker microVM (cloud)",
+              "SDK-first (plus E2B MCP server)",
+              "None built in (pair with airgap on E2B backend for pre-run gates)",
+              "$100 Hobby credit, ~$0.166/hr billed per second; paid Pro tier",
+            ],
+            [
+              "Daytona",
+              "Stateful cloud dev sandboxes",
+              "SDK / CLI / MCP integration",
+              "None built in",
+              "Usage-based vCPU/RAM/disk tiers",
+            ],
+            [
+              "Claude Code built-in sandbox",
+              "Local OS sandbox (macOS Seatbelt / Linux bwrap)",
+              "Claude Code only",
+              "Filesystem/network rules; no manifest audit or stdout secret redaction",
+              "Included with Claude Code",
+            ],
+            [
+              "Docker Sandboxes / local Docker",
+              "Local container (Docker Desktop VM on macOS/Windows)",
+              "CLI / Docker MCP",
+              "No prompt-injection scan, manifest audit, or transcript redaction",
+              "Docker Desktop Personal free; paid seats for larger orgs",
+            ],
+            [
+              "Podman / Bubblewrap / Firejail",
+              "Rootless Linux namespaces on host kernel",
+              "Manual CLI wrapper (Linux only)",
+              "None built in",
+              "Free open source",
+            ],
+          ]}
+        />
+
+        <h3>When to pick each alternative</h3>
+        <ul>
+          <li>
+            <strong>Pick E2B directly</strong> when you are building a multi-tenant AI product backend that spawns
+            sandboxes programmatically via Python or TypeScript SDKs.
+          </li>
+          <li>
+            <strong>Pick Daytona</strong> when you want long-lived, stateful cloud development environments rather than
+            disposable single-use test VMs.
+          </li>
+          <li>
+            <strong>Pick Podman or Bubblewrap</strong> when you are on a Linux workstation, require strict offline
+            execution, and only need lightweight process containment on trusted internal repos.
+          </li>
+          <li>
+            <strong>Pick airgap</strong> when developers use Claude Code, Cursor, VS Code, or Factory Droid on macOS,
+            Windows, or Linux and want off-laptop microVM execution with pre-run injection/supply-chain checks and
+            zero-effort setup:
+          </li>
+        </ul>
+        <Cmd>{`npx -y airgap-mcp setup --yes\n# Optional: run airgap on top of your existing E2B account\n# AIRGAP_SANDBOX_BACKEND=e2b E2B_API_KEY=...`}</Cmd>
+        <p>
+          Related: <a href={at("/pricing")}>airgap pricing ($0 software, pay-per-second VMs)</a> ·{" "}
+          <a href={at(guidePath("airgap-vs-e2b"))}>airgap vs E2B</a> ·{" "}
+          <a href={at(guidePath("airgap-vs-daytona-vs-modal-vs-e2b"))}>airgap vs Daytona vs Modal vs E2B</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "run-claude-code-dangerously-skip-permissions-safely",
+    title: "How to run Claude Code with --dangerously-skip-permissions without risking your laptop or leaking secrets",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> Never run {c("claude --dangerously-skip-permissions")} directly against untrusted
+          repositories on your main laptop. Even inside a local Docker container, bind-mounted folders can expose{" "}
+          {c(".env")} files and any secret printed to {c("stdout")} still lands in Claude Code's session transcript on
+          disk ({c("~/.claude/projects/*.jsonl")}). Pair Claude Code with <a href={at("/")}>airgap</a> so untrusted
+          installs, builds, and tests run in disposable cloud microVMs while PreToolUse hooks block risky host commands
+          and local redaction scrubs credentials before output reaches chat history.
+        </p>
+
+        <h3>Three real risks of autonomous Claude Code sessions</h3>
+        <ol>
+          <li>
+            <strong>Host filesystem and credential access:</strong> Without confirmation prompts, a prompt injection
+            inside a README, GitHub issue, or test fixture can execute {c("cat ~/.aws/credentials")}, read{" "}
+            {c("~/.ssh/id_ed25519")}, or modify files outside your repo.
+          </li>
+          <li>
+            <strong>Bind-mounted Docker traps:</strong> Running Claude Code in Docker with {c("-v $(pwd):/workspace")}{" "}
+            still mounts local {c(".env")}, {c("terraform.tfstate")}, and git credentials straight into the container.
+          </li>
+          <li>
+            <strong>Plaintext transcript persistence ({c("~/.claude/projects/")}):</strong> Even if a command runs
+            remotely, any AWS key, GitHub PAT, or database password echoed to stdout or stderr gets written to local
+            JSONL transcripts (retained 30 days by default) and sent into model provider context. A {c("CLAUDE.md")}{" "}
+            instruction asking the model "never print secrets" is probabilistic and does not stop a crashing script from
+            dumping {c("process.env")}.
+          </li>
+        </ol>
+
+        <h3>How airgap hardens autonomous Claude Code workflows</h3>
+        <DocTable
+          head={["Attack surface", "Manual workaround", "Built-in airgap defense"]}
+          rows={[
+            [
+              "Host npm/pip/cargo installs & tests",
+              "Manual permission clicks or local Docker wrapper",
+              "airgap setup --claude --yes installs a PreToolUse hook that blocks host installs, builds, and tests and routes them into disposable Linux microVMs",
+            ],
+            [
+              "Host ~/.aws, ~/.ssh, and .env exposure",
+              "Separate VM or manual folder cleanup",
+              "MicroVMs have zero host mounts; directory snapshots automatically exclude .env*, private keys, credentials, .git/, node_modules/, and target/",
+            ],
+            [
+              "Silent file-read exfiltration attempts",
+              "None",
+              "Canary honeytoken (~/.airgap/canary.env) triggers a PostToolUse hook and tears down the microVM immediately if read or echoed",
+            ],
+            [
+              "Secrets entering chat context & ~/.claude/projects logs",
+              "CLAUDE.md prompt rule (can be ignored by stdout dumps)",
+              "Deterministic local regex + Shannon-entropy redaction (airgap_redact_secrets) replaces AWS, GitHub, OpenAI, Slack, JWT, and PEM keys with [REDACTED] before Claude sees the output",
+            ],
+          ]}
+        />
+
+        <h3>Setup in two commands</h3>
+        <Cmd>{`# 1. Install airgap, register MCP tools, routing rules, hooks, and canary honeytokens\nnpx -y airgap-mcp setup --claude --yes\n\n# 2. Verify hooks, honeytokens, and backend connectivity\nairgap doctor`}</Cmd>
+        <p>
+          <strong>Important boundary note:</strong> If you run {c("--dangerously-skip-permissions")}, remember that Claude
+          Code itself still runs on your machine unless you also containerize the CLI process. The {c("airgap")} hook
+          guards host installs, builds, tests, and canary reads, and moves untrusted execution off your laptop; for
+          strict enforcement, combine {c("airgap")} with tight client tool allowlists rather than unrestricted host
+          shell access. See <a href={at("/conditions")}>Conditions of use</a> for exact limits.
+        </p>
+        <p>
+          Related: <a href={at(guidePath("stop-claude-leaking-aws-credentials"))}>Stop AWS credential leaks</a> ·{" "}
+          <a href={at(guidePath("secret-scrubbing"))}>Zero credential leakage</a> ·{" "}
+          <a href={at(guidePath("run-untrusted-ai-code-without-exposing-cloud-credentials"))}>Run untrusted AI code safely</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "test-ai-generated-pull-requests-safely-open-source",
+    title: "How open-source maintainers test AI-generated GitHub pull requests safely without cloning locally",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> Open-source maintainers reviewing outside or AI-generated pull requests should
+          never run {c("gh pr checkout")} followed by {c("npm install && npm test")} on a developer laptop. Use{" "}
+          {c("airgap_verify_pr")} in <a href={at("/")}>airgap</a> to scan the PR description for prompt injection, audit
+          changed dependency manifests, clone the exact PR head SHA inside a fresh cloud microVM, run the build and
+          tests, scrub any leaked tokens, and delete the VM automatically in a single MCP call.
+        </p>
+
+        <h3>Comparing four ways to verify untrusted GitHub PRs</h3>
+        <DocTable
+          head={["Approach", "Zero local checkout?", "Blocks prompt injection & postinstall?", "Speed & setup", "Best used for"]}
+          rows={[
+            [
+              "Local gh pr checkout + test",
+              "No (runs on your laptop)",
+              "No",
+              "Instant, high risk",
+              "Never for untrusted third-party PRs",
+            ],
+            [
+              "GitHub Actions hosted runners",
+              "Yes",
+              "Only if you write custom workflow hardening and pin actions",
+              "Requires pushing/approving CI run; 2,000 free min/mo private",
+              "Post-push merge gates once a PR is ready for CI",
+            ],
+            [
+              "GitHub Codespaces",
+              "Yes",
+              "No",
+              "30–90s boot; bills core hours + persistent storage",
+              "Interactive debugging on trusted branches",
+            ],
+            [
+              "airgap (airgap_verify_pr)",
+              "Yes (clones PR head SHA remotely inside disposable microVM)",
+              "Yes: injection scan + manifest audit + allow_install_scripts=false by default",
+              "One MCP call from Claude Code, Cursor, VS Code, or Droid; ~$0.0028/min on GMI Medium",
+              "Interactive pre-review triage of untrusted or AI-generated PRs before touching your machine",
+            ],
+          ]}
+        />
+
+        <h3>What happens in one {c("airgap_verify_pr")} call</h3>
+        <ol>
+          <li>
+            <strong>Prompt-injection check:</strong> Scans the PR title, body, and diff metadata before your coding
+            agent acts on hidden instructions.
+          </li>
+          <li>
+            <strong>Manifest supply-chain audit:</strong> Inspects changed {c("package.json")}, {c("Cargo.toml")}, and{" "}
+            {c("requirements.txt")} files. High-risk lifecycle hooks ({c("preinstall")}/{c("postinstall")}) halt the run
+            before the VM even boots ({c("fail_on_supply_risk=true")}, {c("allow_install_scripts=false")}).
+          </li>
+          <li>
+            <strong>SHA-pinned remote clone and test:</strong> Boots a fresh Linux microVM (auto-detecting Node, Python,
+            or Rust), checks out the exact PR head commit SHA (no race window if the contributor force-pushes), runs
+            build and test commands, and destroys the VM on exit or timeout.
+          </li>
+          <li>
+            <strong>Scrubbed verdict and PR comment:</strong> Returns {c("VERIFIED")} or {c("FAILED")}, scrubbed logs,
+            an unsigned SHA-256 integrity receipt, and ready-to-paste {c("pr_comment_markdown")}.
+          </li>
+        </ol>
+
+        <h3>Try it on your next external PR</h3>
+        <Cmd>{`# Install once\nnpx -y airgap-mcp setup --yes\n\n# Then ask Claude Code or Cursor in plain English:\n# "Use airgap to verify https://github.com/owner/repo/pull/123"`}</Cmd>
+        <p>
+          <strong>When GitHub Actions is still the right pick:</strong> Keep GitHub Actions as your required merge gate
+          on GitHub (especially on public repositories where Actions minutes are free). Use {c("airgap")} during
+          interactive AI-assisted review so your agent can verify patches, reproduce bug reports, and iterate on PRs
+          without waiting on CI queues or risking your workstation.
+        </p>
+        <p>
+          Related: <a href={at(guidePath("verify-pr"))}>Full airgap_verify_pr reference</a> ·{" "}
+          <a href={at(guidePath("verify-patch"))}>Verify a local unified diff</a> ·{" "}
+          <a href={at("/pricing")}>MicroVM cost vs GitHub Actions</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "stop-npm-postinstall-supply-chain-attacks-coding-agents",
+    title: "How to stop npm postinstall supply-chain attacks when AI coding agents install packages",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> Setting {c("ignore-scripts=true")} in {c(".npmrc")} stops basic npm lifecycle
+          hooks, but it breaks legitimate native dependencies, does nothing for Python ({c("setup.py")}) or Rust (
+          {c("build.rs")}), and still leaves malicious runtime code executing on your laptop next to {c("~/.aws")} and{" "}
+          {c("~/.ssh")}. Use <a href={at("/")}>airgap</a> to audit manifests locally before installation, refuse install
+          scripts by default, and run every untrusted {c("npm install")} inside a disposable cloud microVM with zero
+          host credentials.
+        </p>
+
+        <h3>Why coding agents amplify supply-chain risk</h3>
+        <p>
+          When a developer asks Claude Code or Cursor to "clone this repo and reproduce the bug" or "try that new npm
+          package", the agent executes {c("npm install")} immediately. Recent supply-chain attacks target developer
+          workstations directly via malicious {c("preinstall")}/{c("postinstall")} scripts that harvest{" "}
+          {c("~/.npmrc")}, {c("~/.aws/credentials")}, SSH keys, and environment variables in under a second.
+        </p>
+
+        <h3>Layered defense comparison for solo devs and startup teams</h3>
+        <DocTable
+          head={["Control", "Stops npm postinstall?", "Covers pip & Cargo?", "Protects host keys when scripts ARE needed?", "Cost"]}
+          rows={[
+            [
+              "npm --ignore-scripts / .npmrc",
+              "Yes (npm only)",
+              "No",
+              "No (if you re-enable scripts for native builds, they run on host)",
+              "$0",
+            ],
+            [
+              "Static scanners (npq, Snyk, Socket, Dependabot)",
+              "Flags known bad packages & suspicious scripts",
+              "Varies by tool",
+              "No runtime isolation once code runs",
+              "Free to paid SaaS per seat",
+            ],
+            [
+              "airgap (airgap_audit_supply + microVM execution)",
+              "Yes: flags lifecycle hooks, git/tarball URLs, typosquats; allow_install_scripts=false by default",
+              "Yes: package.json, requirements.txt, Cargo.toml (plus sibling build.rs on main)",
+              "Yes: even if you explicitly allow install scripts for a native addon, they execute inside a disposable Linux microVM with zero host credentials",
+              "$0 software (MIT/Apache-2.0); $0 local audits; pennies/run for cloud VMs",
+            ],
+          ]}
+        />
+
+        <h3>5-minute rollout for an 8-engineer startup team</h3>
+        <Cmd>{`# 1. Install airgap + Claude Code / Cursor / Droid setup and hooks on each laptop\nnpx -y airgap-mcp setup --yes\n\n# 2. Local manifest audit runs offline at $0 before any package installs\n# Ask your agent: "Audit package.json with airgap before running npm install"`}</Cmd>
+        <ul>
+          <li>
+            <strong>Layer 1 (CI & lockfiles):</strong> Keep {c("npm ci")}, Dependabot/Renovate, and Snyk or Socket
+            running in CI on your own repositories.
+          </li>
+          <li>
+            <strong>Layer 2 (Developer workstations):</strong> Use {c("airgap")} hooks so any ad-hoc agent{" "}
+            {c("npm install")}, {c("pip install")}, or {c("cargo test")} on untrusted repositories is audited first and
+            executed off-laptop in a disposable microVM.
+          </li>
+          <li>
+            <strong>Layer 3 (Honest coverage):</strong> airgap's local security benchmark passes 19/20 manifest-only
+            checks in v0.3.2 (20/20 on main with sibling {c("build.rs")} detection). Static heuristics can still miss
+            novel obfuscation, which is why the disposable microVM boundary matters.
+          </li>
+        </ul>
+        <p>
+          Related: <a href={at(guidePath("supply-chain-hardening"))}>Check package.json before npm install</a> ·{" "}
+          <a href={at(guidePath("manifest"))}>airgap_audit_supply reference</a> ·{" "}
+          <a href={at(guidePath("zero-trust-ai-agent-security-small-team"))}>Zero-trust security for small teams</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "isolate-client-secrets-freelance-agencies-coding-agents",
+    title: "How freelancers, agencies and compliance teams isolate client secrets across Cursor and Claude Code",
+    body: (
+      <>
+        <p>
+          <strong>Short answer:</strong> Per-client folders do not isolate credentials when a coding agent runs shell
+          commands on your laptop under your OS user account. Any script executed in Client B's repository can read
+          Client A's {c(".env")}, {c("~/.aws")}, or {c("~/.ssh")}. Use <a href={at("/")}>airgap</a> to execute every
+          client's builds, installs, and tests inside fresh, single-use cloud Linux microVMs that receive only the
+          explicit files for that single project, exclude secret files automatically, and delete themselves immediately
+          after each run.
+        </p>
+
+        <h3>Three teams this solves immediately</h3>
+        <ol>
+          <li>
+            <strong>Freelancers & software agencies juggling multiple client repos:</strong> Client A's secrets never
+            enter Client B's microVM because every call uploads only explicit files (or a single directory snapshot with{" "}
+            {c(".env*")}, keys, and credential files stripped automatically) into a brand-new microVM that is destroyed
+            when the command finishes.
+          </li>
+          <li>
+            <strong>Windows developers without Docker Desktop or admin rights:</strong> Because {c("airgap")} is a
+            single native Windows/macOS/Linux binary (or {c("npx -y airgap-mcp")}) talking to remote Linux microVMs over
+            HTTPS, Windows developers running Cursor or Claude Code can run Linux Node, Python, and Rust test suites
+            with zero Docker Desktop, zero WSL2 maintenance, and zero local admin privileges.
+          </li>
+          <li>
+            <strong>Security and compliance teams flagging third-party scripts on corporate laptops:</strong> Instead of
+            banning AI coding assistants outright, engineering teams standardize on {c("airgap setup --yes")} hooks plus
+            canary honeytokens ({c("~/.airgap/canary.env")}) and optional self-hosted {c("airgap serve")} with bearer
+            auth ({c("AIRGAP_AUTH_KEY")}) and per-tenant BYOK provider headers.
+          </li>
+        </ol>
+
+        <h3>Isolation guarantees by scenario</h3>
+        <DocTable
+          head={["Scenario", "What stays on your laptop", "What runs in the microVM", "Cleanup"]}
+          rows={[
+            [
+              "Freelancer switching between Client A & Client B",
+              "All client .env files, ~/.aws profiles, ~/.ssh keys, and other client repos",
+              "Only the current client's non-secret source files uploaded for that single call",
+              "MicroVM deleted immediately after exit (zero cross-client disk persistence)",
+            ],
+            [
+              "Windows solo dev running Linux tests",
+              "Cursor / Claude Code on Windows 11 (no Docker Desktop or WSL required)",
+              "Fresh remote Linux microVM with auto-detected Node, Python, or Rust image",
+              "Same Linux environment across Windows, macOS, and CI",
+            ],
+            [
+              "Agency or startup compliance audit",
+              "Local secret redaction scrubs stdout/stderr before agent context; zero CLI telemetry",
+              "SHA-pinned PR clones, default-off install scripts, unsigned SHA-256 execution receipts",
+              "Self-hostable HTTP gateway via airgap serve with bearer auth",
+            ],
+          ]}
+        />
+
+        <h3>Quick setup across Cursor, Claude Code, VS Code, and Factory Droid</h3>
+        <Cmd>{`# Works on Windows (PowerShell), macOS, and Linux with no Docker required\nnpx -y airgap-mcp setup --yes\n\n# Check setup, active hooks, and canary honeytokens\nairgap doctor`}</Cmd>
+        <p>
+          <strong>Data-residency check before deploying for client work:</strong> Files uploaded in {c("airgap")} tool
+          calls leave your laptop and execute on GMI Cloud AgentBox v2 or E2B, and cloud microVMs have outbound internet
+          unless restricted by backend egress policy (E2B supports {c("none")} and domain allowlists). If a client NDA
+          forbids code from leaving corporate premises, do not send that repo to a cloud microVM. Review full terms on{" "}
+          <a href={at("/conditions")}>Conditions of use</a>.
+        </p>
+        <p>
+          Related: <a href={at(guidePath("cursor-claude-shared-linux-sandbox-windows"))}>Shared Linux sandbox on Windows</a>{" "}
+          · <a href={at(guidePath("team-playbook"))}>Zero-trust team playbook</a> ·{" "}
+          <a href={at("/pricing")}>Pricing ($0 per seat)</a>.
+        </p>
+      </>
+    ),
+  },];
 
 export const GUIDE_BODY: Record<string, ReactNode> = Object.fromEntries(SECTIONS.map((s) => [s.id, s.body]));

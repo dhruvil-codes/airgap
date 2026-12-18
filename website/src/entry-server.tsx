@@ -3,6 +3,7 @@ import { renderToString } from "react-dom/server";
 import App from "./App";
 import { HomePage } from "./pages/Home";
 import { DocsPage } from "./pages/Docs";
+import { PricingPage } from "./pages/Pricing";
 import { GuideDetailPage, GuidesPage } from "./pages/Guides";
 import { GUIDE_META, guidePath } from "./guides/meta";
 import { TermsPage } from "./pages/Terms";
@@ -18,6 +19,7 @@ export { PAGES, SITE } from "./agent/knowledge";
 const SSR_PAGES: Record<string, { title?: string; Page: ComponentType }> = {
   "/": { Page: HomePage },
   "/docs": { title: "Docs", Page: DocsPage },
+  "/pricing": { title: "Pricing", Page: PricingPage },
   "/guides": { title: "Guides", Page: GuidesPage },
   "/about": { title: "About", Page: AboutPage },
   "/contact": { title: "Contact", Page: ContactPage },

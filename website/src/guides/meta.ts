@@ -252,6 +252,45 @@ export const GUIDE_META: GuideMeta[] = [
     summary: "Direct comparison of Docker, Firecracker, and airgap MCP for isolating AI coding-agent execution and defending against prompt injection: kernel isolation, pre-execution injection scanning, install-hook blocking, credential exclusions, local secret redaction, and macOS/Windows laptop setup.",
     updated: "2026-12-17",
   },
-];
+  {
+    slug: "alternatives-to-e2b-daytona-claude-code-sandbox",
+    group: "compare",
+    title: "Alternatives to E2B, Daytona, Docker Sandboxes and Claude Code's built-in sandbox (2026)",
+    card: "Compare airgap, E2B, Daytona, Docker Sandboxes, Podman/bwrap and Claude Code's sandbox runtime side by side.",
+    summary: "2026 guide to alternatives to E2B, Daytona, Docker Sandboxes and Claude Code's built-in sandbox for AI coding agents: isolation boundary, cross-editor MCP support, prompt-injection scanning, pricing and when each tool is the right pick.",
+    updated: "2026-12-18",
+  },
+  {
+    slug: "run-claude-code-dangerously-skip-permissions-safely",
+    group: "security",
+    title: "How to run Claude Code with --dangerously-skip-permissions without risking your laptop or leaking secrets",
+    card: "Keep host files untouchable, block canary reads, and stop AWS or .env keys from landing in ~/.claude/projects transcripts.",
+    summary: "How to safely use Claude Code's autonomous mode and --dangerously-skip-permissions without risking your laptop or leaking .env, SSH or AWS keys into chat history and ~/.claude/projects session logs, using airgap microVMs, hooks and local secret scrubbing.",
+    updated: "2026-12-18",
+  },
+  {
+    slug: "test-ai-generated-pull-requests-safely-open-source",
+    group: "walkthroughs",
+    title: "How open-source maintainers test AI-generated GitHub pull requests safely without cloning locally",
+    card: "Verify untrusted contributor PRs in one MCP call, and see when ephemeral cloud microVMs beat GitHub Actions or Codespaces.",
+    summary: "How open-source maintainers and engineering teams safely verify untrusted or AI-generated GitHub pull requests from Claude Code or Cursor without cloning locally: comparing git checkout, GitHub Actions, Codespaces and airgap_verify_pr.",
+    updated: "2026-12-18",
+  },
+  {
+    slug: "stop-npm-postinstall-supply-chain-attacks-coding-agents",
+    group: "security",
+    title: "How to stop npm postinstall supply-chain attacks when AI coding agents install packages",
+    card: "Why --ignore-scripts alone is not enough, and how solo devs and startup teams block malicious install hooks across npm, pip and Cargo.",
+    summary: "How solo developers and startup engineering teams stop malicious npm postinstall, Python setup.py and Rust build.rs supply-chain attacks when Claude Code or Cursor installs packages from untrusted repos: comparing --ignore-scripts, Snyk/Socket and airgap.",
+    updated: "2026-12-18",
+  },
+  {
+    slug: "isolate-client-secrets-freelance-agencies-coding-agents",
+    group: "security",
+    title: "How freelancers, agencies and compliance teams isolate client secrets across Cursor and Claude Code",
+    card: "Keep Client A's .env and cloud keys separate from Client B's repos, run Linux tests from Windows without Docker, and satisfy security audits.",
+    summary: "How freelance developers, software agencies, Windows-only teams without Docker Desktop, and compliance-conscious security teams isolate client secrets and untrusted third-party scripts across Cursor and Claude Code using airgap.",
+    updated: "2026-12-18",
+  },];
 
 export const guidePath = (slug: string) => `/guides/${slug}`;

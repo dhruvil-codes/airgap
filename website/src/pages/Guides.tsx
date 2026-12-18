@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
-import { at } from "../content";
-import { Badge, Reveal, Ticks } from "../lib";
+import { INSTALL, LINKS, at } from "../content";
+import { Badge, CopyButton, GithubIcon, Reveal, Ticks } from "../lib";
 import { GuideCover } from "../guides/Covers";
 import { GUIDE_BODY } from "../guides/bodies";
 import { GUIDE_GROUPS, GUIDE_META, guidePath, type GuideMeta } from "../guides/meta";
@@ -126,12 +126,45 @@ export function GuideDetailPage({ slug }: { slug: string }) {
             </span>
             <GuideCover slug={slug} idp={`${slug}-hero`} />
           </div>
+          <div className="gd-install" aria-label="Quick install">
+            <span className="gd-install-cmd">
+              <span aria-hidden="true">$</span>
+              <code>{INSTALL[0].command}</code>
+              <CopyButton value={INSTALL[0].command} label="Copy install command" />
+            </span>
+            <span className="gd-install-actions">
+              <a className="btn btn--ghost btn--sm" href={at("/pricing")}>
+                Pricing ($0)
+              </a>
+              <a className="btn btn--ink btn--sm" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
+                <GithubIcon size={14} /> GitHub
+              </a>
+            </span>
+          </div>
           <article className="prose gd-prose">
             <section className="prose-sec" id={slug}>
               <h2 className="sr-only">{guide.title}</h2>
               {GUIDE_BODY[slug]}
             </section>
           </article>
+          <aside className="gd-cta" aria-label="Install airgap">
+            <div>
+              <h3>Run untrusted code off your laptop in 60 seconds</h3>
+              <p>
+                MIT/Apache-2.0 open source, $0 per seat, $0 idle cost. Local injection scanning, manifest auditing and
+                secret redaction work immediately with zero API keys.
+              </p>
+            </div>
+            <div className="gd-cta-actions">
+              <span className="gd-install-cmd">
+                <code>{INSTALL[0].command}</code>
+                <CopyButton value={INSTALL[0].command} label="Copy install command" />
+              </span>
+              <a className="btn btn--ink btn--sm" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
+                <GithubIcon size={14} /> Star on GitHub
+              </a>
+            </div>
+          </aside>
           <section className="gd-more" aria-labelledby="more-title">
             <div className="gd-group-head">
               <h2 id="more-title">Keep reading</h2>

@@ -45,6 +45,7 @@ export const PRODUCT_NAV: NavLink[] = [
 export const RESOURCE_NAV: NavLink[] = [
   { href: at("/docs"), title: "Docs", desc: "Install, setup, credentials, all 10 tools and config", icon: BookOpen },
   { href: at("/guides"), title: "Guides", desc: "Step-by-step: verify a PR, test a patch, scrub logs", icon: Compass },
+  { href: at("/pricing"), title: "Pricing", desc: "$0 open-source server, $0 seat fee, pay-per-second microVMs", icon: Scale },
   { href: LINKS.changelog, title: "Changelog", desc: "Everything that shipped in v0.3.2", icon: FileText, external: true },
   { href: LINKS.npm, title: "npm package", desc: "Run airgap with npx, no global install needed", icon: Package, external: true },
   { href: LINKS.mcpservers, title: "mcpservers.org directory", desc: "Browse the approved community directory listing", icon: Server, external: true },
@@ -154,6 +155,7 @@ export const FOOTER_COLUMNS: { heading: string; links: { label: string; href: st
     links: [
       { label: "How it works", href: at("/#boundary") },
       { label: "Security gates", href: at("/#gates") },
+      { label: "Pricing", href: at("/pricing") },
       { label: "Setup", href: at("/#setup") },
       { label: "FAQ", href: at("/#faq") },
     ],

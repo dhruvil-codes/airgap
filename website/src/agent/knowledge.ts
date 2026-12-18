@@ -264,6 +264,7 @@ export type SitePage = { path: string; title: string; description: string; markd
 export const PAGES: SitePage[] = [
   { path: "/", title: "airgap: Run your coding agent in disposable microVMs", description: "Open-source MCP server that runs coding agent installs, builds and tests in disposable Linux microVMs, with injection scans and secret scrubbing.", markdown: "/index.md" },
   { path: "/docs", title: "Docs · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, set GMI credentials, and look up all 10 MCP tools and configuration.", markdown: "/docs.md" },
+  { path: "/pricing", title: "Pricing · airgap", description: "airgap is MIT/Apache-2.0 open source ($0 software, $0 per-seat fee, $0 idle cost). Local scanners and Docker trial mode are free; cloud microVMs bill pass-through to GMI Cloud AgentBox v2 or E2B.", markdown: "/pricing.md" },
   { path: "/guides", title: "Guides · airgap", description: "airgap guides: verify a GitHub PR, test a local patch, run tests in a sandbox, scan issue text, audit manifests, scrub logs, and security deep dives on microVMs, prompt injection and supply-chain attacks.", markdown: "/guides.md" },
   ...GUIDE_META.map((g) => ({ path: guidePath(g.slug), title: `${g.title} · airgap`, description: g.summary, markdown: `${guidePath(g.slug)}.md`, updated: g.updated })),
   { path: "/about", title: "About · airgap", description: "Who builds airgap, what it is for, the project facts, and every machine-readable endpoint this site offers to AI agents.", markdown: "/about.md" },

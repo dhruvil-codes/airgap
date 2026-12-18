@@ -23,6 +23,7 @@ const today = new Date().toISOString().slice(0, 10);
 const PAGE_SOURCES = {
   "/": ["website/index.html", "website/public/index.md", "website/src/sections", "website/src/content.ts"],
   "/docs": ["website/src/pages/Docs.tsx", "website/src/content.ts"],
+  "/pricing": ["website/src/pages/Pricing.tsx", "website/src/content.ts"],
   "/guides": ["website/src/pages/Guides.tsx", "website/src/guides/meta.ts"],
   "/about": ["website/src/pages/About.tsx"],
   "/contact": ["website/src/pages/Contact.tsx"],
@@ -211,6 +212,7 @@ const chunkByPrefix = (prefix) => assetFiles.find((f) => f.startsWith(`${prefix}
 const routeChunk = (path) => {
   if (path === "/") return chunkByPrefix("Home");
   if (path === "/docs") return chunkByPrefix("Docs");
+  if (path === "/pricing") return chunkByPrefix("Pricing");
   if (path === "/guides" || path.startsWith("/guides/")) return chunkByPrefix("Guides");
   if (path === "/about") return chunkByPrefix("About");
   if (path === "/contact") return chunkByPrefix("Contact");
@@ -332,10 +334,7 @@ const docUrls = docs.map((d) => ({ loc: `${O}${d.path}`, lastmod: docDate(d), pr
 const llmsDate = sourceDate(["website/public/llms.txt"]);
 const urls = [
   ...pageUrls,
-  ...PAGES.map((p) => ({ loc: `${O}${p.markdown}`, lastmod: pageDate(p), priority: "0.5" })),
-  ...docUrls,
   { loc: `${O}/llms.txt`, lastmod: llmsDate, priority: "0.7" },
-  { loc: `${O}/llms-full.txt`, lastmod: latest([llmsDate, ...pageUrls.map((u) => u.lastmod), ...docUrls.map((u) => u.lastmod)]), priority: "0.5" },
 ];
 await write(
   "sitemap.xml",

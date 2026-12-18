@@ -109,6 +109,11 @@ export function Header() {
               </NavigationMenu.Link>
             </NavigationMenu.Item>
             <NavigationMenu.Item>
+              <NavigationMenu.Link className="nav-trigger" href={at(at("/pricing"))}>
+                Pricing
+              </NavigationMenu.Link>
+            </NavigationMenu.Item>
+            <NavigationMenu.Item>
               <NavigationMenu.Trigger className="nav-trigger">
                 Resources
               </NavigationMenu.Trigger>

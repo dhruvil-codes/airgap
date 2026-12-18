@@ -64,6 +64,12 @@ test("anonymous referral, navigation and intent", async (t) => {
   document.referrer = "https://www.perplexity.ai/search/never";
   start();
   assert.equal(requests.at(-1).data.properties.ai_source, "Perplexity");
+  document.referrer = "";
+  window.location = new URL("https://www.useairgap.dev/pricing?utm_source=chatgpt.com&private=never");
+  startAnalytics("phc_test", "https://us.i.posthog.com", "/pricing");
+  assert.equal(requests.at(-1).data.properties.ai_source, "ChatGPT");
+  assert.equal(requests.at(-1).data.properties.page_type, "pricing");
+  window.location = new URL("https://www.useairgap.dev/docs?private=never#never");
   for (const req of requests) {
     assert.equal(req.url, "/events/us");
     assert.equal(req.credentials, "omit");
