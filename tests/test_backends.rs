@@ -178,7 +178,12 @@ async fn e2b_run_uploads_executes_as_root_and_deletes() {
     let body: Value = created[0].body_json().unwrap();
     assert_eq!(body["templateID"], "base");
     assert_eq!(body["timeout"], 210);
-    assert!(body.get("network").is_none() && body.get("allow_internet_access").is_none());
+    assert!(body.get("allow_internet_access").is_none());
+    assert!(body["network"].get("allowOut").is_none());
+    let denied = body["network"]["denyOut"].as_array().unwrap();
+    for range in ["169.254.0.0/16", "100.100.100.200/32", "10.0.0.0/8"] {
+        assert!(denied.contains(&json!(range)), "{range}");
+    }
 
     let uploads = requests(&server, "POST", "/files").await;
     assert_eq!(uploads.len(), 2, "archive, then the command script");
