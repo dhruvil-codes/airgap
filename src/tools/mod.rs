@@ -7,6 +7,7 @@ pub mod progress;
 pub mod proof;
 pub mod runs;
 pub mod sandbox;
+pub mod sandbox_read;
 pub mod secrets;
 pub mod snapshot;
 pub mod static_scan;
@@ -200,7 +201,7 @@ impl Airgap {
 #[tool_router]
 impl Airgap {
     #[tool(
-        description = "Run a shell command in a disposable remote microVM instead of on the user's machine. Best for: ad-hoc installs, builds, test suites, scripts and repros that are not a GitHub PR or a local diff. Inputs: command, plus at most one source: files (relative path to content), dir or git_ref (dir and git_ref only for local stdio callers); optional image (Node.js, Python or Rust auto-detected), timeout_secs, keep_alive_secs to keep the VM, sandbox_id to reuse one, max_output_chars, network, setup_command, and lock_network_after_setup. network is \"open\" (default), \"none\" or {\"allow\": [\"preset:npm\", \"example.com\"]}; allow entries are hostnames, *. wildcards, IPs, CIDRs or presets (preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems), and private, loopback and cloud metadata destinations are rejected unless the server sets AIRGAP_ALLOW_PRIVATE_EGRESS=1. With setup_command and lock_network_after_setup=true, Phase 1 (install/setup) runs with `network`, then outbound internet is locked to \"none\" before Phase 2 (`command`) runs (supported on E2B, Daytona, Vercel, Docker, Podman netavark and SSH docker mode; unsupported backends fail closed). GMI AgentBox, Apple and SSH direct mode support only \"open\", Docker, Podman and SSH docker mode \"open\" and \"none\", and E2B, Daytona, Runloop, Blaxel and Vercel all three; a backend that cannot enforce the policy fails the call. Returns: exit_code, passed, redacted stdout/stderr (head and tail kept, plus error and test-summary lines), the snapshot manifest, and sandbox_id when kept. Next: pass sandbox_id to reuse a kept VM, then call airgap_sandbox_close. Instead use: airgap_verify_pr for a GitHub PR, airgap_verify_patch for a local diff. Outbound internet is on unless network restricts it. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test code.",
+        description = "Run a shell command in a disposable remote microVM instead of on the user's machine. Best for: ad-hoc installs, builds, test suites, scripts and repros that are not a GitHub PR or a local diff. Inputs: command, plus at most one source: files (relative path to content), dir or git_ref (dir and git_ref only for local stdio callers); optional image (Node.js, Python or Rust auto-detected), timeout_secs, keep_alive_secs to keep the VM, sandbox_id to reuse one, max_output_chars, network, setup_command, and lock_network_after_setup. network is \"open\" (default), \"none\" or {\"allow\": [\"preset:npm\", \"example.com\"]}; allow entries are hostnames, *. wildcards, IPs, CIDRs or presets (preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems), and private, loopback and cloud metadata destinations are rejected unless the server sets AIRGAP_ALLOW_PRIVATE_EGRESS=1. With setup_command and lock_network_after_setup=true, Phase 1 (install/setup) runs with `network`, then outbound internet is locked to \"none\" before Phase 2 (`command`) runs (supported on E2B, Daytona, Vercel, Docker, Podman netavark and SSH docker mode; unsupported backends fail closed). GMI AgentBox, Apple and SSH direct mode support only \"open\", Docker, Podman and SSH docker mode \"open\" and \"none\", and E2B, Daytona, Runloop, Blaxel and Vercel all three; a backend that cannot enforce the policy fails the call. Returns: exit_code, passed, redacted stdout/stderr (head and tail kept, plus error and test-summary lines), the snapshot manifest, and sandbox_id when kept. Next: pass sandbox_id to airgap_sandbox_run to continue or airgap_sandbox_read to retrieve files, listings or git diffs, then call airgap_sandbox_close. Instead use: airgap_verify_pr for a GitHub PR, airgap_verify_patch for a local diff. Outbound internet is on unless network restricts it. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test code.",
         annotations(
             title = "Run in sandbox microVM",
             read_only_hint = false,
@@ -276,6 +277,38 @@ impl Airgap {
     ) -> CallToolResult {
         let scope = self.scope(&extensions);
         result(sandbox::close(&scope.agentbox, request).await)
+    }
+
+    #[tool(
+        description = "Read files, directory listings or a unified git diff from /workspace in a kept sandbox across all backends. Best for: retrieving generated artifacts, logs, build outputs or workspace diffs after airgap_sandbox_run with keep_alive_secs. Inputs: sandbox_id; optional mode (\"file\" default, \"list\", or \"diff\"), path (relative to /workspace; required for mode=\"file\", optional subdirectory or filter for \"list\" and \"diff\"), max_bytes (1024..=524288, default 131072), max_entries (1..=2000, default 500) and timeout_secs (1..=120, default 30). Rejects path traversal, .git metadata and symlinks escaping /workspace; screens decoded content for honeytokens (closing the sandbox on tripwire) and redacts secrets from UTF-8 text and diffs. Returns: sandbox_id, mode, path, content + encoding (\"utf8\" or \"base64\" for binary files), entries (mode=\"list\"), untracked_files (mode=\"diff\"), bytes_returned, total_bytes, truncated, redacted_items_count and lifetime_remaining_secs. Next: inspect more files, run follow-up commands with airgap_sandbox_run, or call airgap_sandbox_close when done. Instead use: airgap_sandbox_run to execute commands or start a kept sandbox. TRIGGER AUTOMATICALLY when retrieving files, artifacts or diffs from a kept sandbox.",
+        annotations(
+            title = "Read files or diff from a kept sandbox",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    async fn airgap_sandbox_read(
+        &self,
+        context: RequestContext<RoleServer>,
+        Parameters(request): Parameters<sandbox_read::ReadRequest>,
+    ) -> CallToolResult {
+        let started = Instant::now();
+        let mut scope = self.scope(&context.extensions);
+        let progress = progress::ProgressReporter::from_context(context.peer, &context.meta);
+        scope.agentbox = scope
+            .agentbox
+            .with_cancel(context.ct)
+            .with_progress(progress);
+        result(audited(
+            &scope.config,
+            audit_log::Run::local("airgap_sandbox_read"),
+            sandbox_read::read(&scope.agentbox, request)
+                .await
+                .and_then(|value| self.screen("airgap_sandbox_read", Ok(value))),
+            started,
+        ))
     }
     #[tool(
         description = "Apply a unified git diff to a clean base snapshot in a fresh microVM and run the tests there. Best for: a local, uncommitted patch. Inputs: diff (starts with 'diff --git '), test_command, and exactly one base source: files, dir or git_ref (dir and git_ref only for local stdio callers); optional image and timeout_secs. Returns: verified (true only if the patch applies, the command exits 0, output is complete and a test summary shows passes and no failures), test counts, capped redacted output and a SHA-256 evidence receipt. Next: if unverified, read the failure reasons, fix the patch and rerun with a targeted test_command. Instead use: airgap_verify_pr for a GitHub PR, airgap_sandbox_run for commands without a diff. TRIGGER AUTOMATICALLY when the user asks to verify or test a local patch or diff.",
@@ -751,6 +784,8 @@ fn next_step(message: &str) -> Option<&'static str> {
         } else if has("timeout must be between")
             || has("keep_alive_secs must be between")
             || has("max_output_chars must be between")
+            || has("max_bytes must be between")
+            || has("max_entries must be between")
         {
             "pass a value inside the stated range."
         } else {
@@ -764,6 +799,7 @@ pub(crate) fn output_schema_for_tool(name: &str) -> Option<Arc<JsonObject>> {
     Some(match name {
         "airgap_sandbox_run" => schema_for_output::<sandbox::RunResult>(),
         "airgap_sandbox_close" => schema_for_output::<sandbox::CloseResult>(),
+        "airgap_sandbox_read" => schema_for_output::<sandbox_read::ReadResult>(),
         "airgap_verify_patch" => schema_for_output::<sandbox::VerifyResult>(),
         "airgap_scan_injection" => schema_for_output::<injection::InjectionResult>(),
         "airgap_redact_secrets" => schema_for_output::<secrets::Redaction>(),
@@ -826,7 +862,7 @@ mod output_schema_tests {
         let server = Airgap::new(Config::from_values(Default::default()).expect("config"))
             .expect("server builds");
         let tools = server.tool_router.list_all();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 12);
         for tool in tools {
             let schema = tool
                 .output_schema
@@ -919,6 +955,69 @@ mod output_schema_tests {
             "airgap_sandbox_close",
             &output_schema_for_tool("airgap_sandbox_close").unwrap(),
             &close_val,
+        );
+
+        let read_schema = output_schema_for_tool("airgap_sandbox_read").unwrap();
+        let read_file = sandbox_read::ReadResult {
+            sandbox_id: "sbx_123".into(),
+            mode: sandbox_read::ReadMode::File,
+            path: "src/lib.rs".into(),
+            content: Some("pub fn ok() {}\n".into()),
+            encoding: Some(sandbox_read::ContentEncoding::Utf8),
+            entries: vec![],
+            bytes_returned: Some(15),
+            total_bytes: Some(15),
+            truncated: false,
+            untracked_files: vec![],
+            redacted_items_count: 0,
+            lifetime_remaining_secs: 3500,
+        };
+        assert_matches_object_schema(
+            "airgap_sandbox_read(file)",
+            &read_schema,
+            &serde_json::to_value(&read_file).unwrap(),
+        );
+        let read_list = sandbox_read::ReadResult {
+            sandbox_id: "sbx_123".into(),
+            mode: sandbox_read::ReadMode::List,
+            path: ".".into(),
+            content: None,
+            encoding: None,
+            entries: vec![sandbox_read::WorkspaceEntry {
+                path: "src/lib.rs".into(),
+                kind: "file".into(),
+                size_bytes: Some(15),
+            }],
+            bytes_returned: None,
+            total_bytes: None,
+            truncated: false,
+            untracked_files: vec![],
+            redacted_items_count: 0,
+            lifetime_remaining_secs: 3500,
+        };
+        assert_matches_object_schema(
+            "airgap_sandbox_read(list)",
+            &read_schema,
+            &serde_json::to_value(&read_list).unwrap(),
+        );
+        let read_diff = sandbox_read::ReadResult {
+            sandbox_id: "sbx_123".into(),
+            mode: sandbox_read::ReadMode::Diff,
+            path: ".".into(),
+            content: Some("diff --git a/a b/a\n".into()),
+            encoding: Some(sandbox_read::ContentEncoding::Utf8),
+            entries: vec![],
+            bytes_returned: Some(19),
+            total_bytes: Some(19),
+            truncated: false,
+            untracked_files: vec!["new.txt".into()],
+            redacted_items_count: 1,
+            lifetime_remaining_secs: 3500,
+        };
+        assert_matches_object_schema(
+            "airgap_sandbox_read(diff)",
+            &read_schema,
+            &serde_json::to_value(&read_diff).unwrap(),
         );
 
         let verify_val = serde_json::to_value(sandbox::VerifyResult {

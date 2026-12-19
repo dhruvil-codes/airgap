@@ -121,7 +121,7 @@ fn sandbox_summary(
     card.cleanup_warning(value);
     card.divider();
     if let Some(id) = kept {
-        card.text(&format!("♻️  Kept open as sandbox_id {id}: files and installed packages carry over. Reuse it with airgap_sandbox_run sandbox_id=\"{id}\"; close it with airgap_sandbox_close when done."));
+        card.text(&format!("♻️  Kept open as sandbox_id {id}: files and installed packages carry over. Reuse it with airgap_sandbox_run sandbox_id=\"{id}\", inspect artifacts with airgap_sandbox_read, and close it with airgap_sandbox_close when done."));
     }
     if value["output_compacted"].as_bool() == Some(true) {
         card.text("✂️  Output was shortened to max_output_chars (head, tail, errors and test summaries kept).");

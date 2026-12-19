@@ -16,7 +16,11 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{backend::SandboxHandle, config::Config, honeypot::is_tripwire};
+use crate::{
+    backend::{RawOutput, SandboxHandle},
+    config::Config,
+    honeypot::is_tripwire,
+};
 
 use super::{
     detached::is_unstopped,
@@ -438,6 +442,100 @@ impl AgentBox {
             let _ = sender.send(result);
         });
         let result = receiver.await.context("sandbox worker stopped")?;
+        guard.disarm();
+        result
+    }
+
+    /// Runs an internal helper script inside a kept sandbox and returns its raw, unredacted
+    /// output bytes. Used by `airgap_sandbox_read` so base64 framing is not corrupted by
+    /// high-entropy redaction before decoding; callers must screen decoded payloads for
+    /// honeytokens and redact secrets before returning anything.
+    pub(crate) async fn exec_raw_kept(
+        &self,
+        sandbox_id: &str,
+        script: String,
+        timeout_seconds: u64,
+    ) -> Result<(RawOutput, KeptSandbox)> {
+        self.check_timeout(timeout_seconds)?;
+        ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
+        let (task_id, config, busy, created) = {
+            let mut state = self.kept.lock();
+            let kept = state
+                .sandboxes
+                .get_mut(sandbox_id)
+                .filter(|kept| kept.owner == self.owner)
+                .context(
+                    "unknown or expired sandbox_id; start a new sandbox with keep_alive_secs",
+                )?;
+            kept.last_used = Instant::now();
+            (
+                kept.sandbox.clone(),
+                kept.config.clone(),
+                kept.busy.clone(),
+                kept.created,
+            )
+        };
+        let busy = busy.try_lock_owned().map_err(|_| {
+            anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
+        })?;
+        let remaining = KEPT_LIFETIME_SECS.saturating_sub(created.elapsed().as_secs());
+        ensure!(
+            timeout_seconds + 15 <= remaining,
+            "sandbox {sandbox_id} reaches its {KEPT_LIFETIME_SECS}s lifetime in {remaining}s, too soon for a {timeout_seconds}s read; close it and start a new one"
+        );
+        let this = self.with_config(config);
+        let id = sandbox_id.to_owned();
+        let (sender, receiver) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        let worker_cancel = cancel.clone();
+        let guard = cancel.drop_guard();
+        self.jobs.spawn(async move {
+            let _busy = busy;
+            let job = async {
+                let label = format!("Reading workspace from kept sandbox {id}");
+                this.report_progress(label.clone()).await;
+                let _heartbeat = this
+                    .progress
+                    .spawn_heartbeat(label, super::HEARTBEAT_INTERVAL);
+                this.run_archived_raw(&task_id, "airgap-read", script, timeout_seconds)
+                    .await
+            };
+            let req_cancel = this.request_cancel.clone();
+            let req_cancelled = async move {
+                match req_cancel {
+                    Some(token) => token.cancelled().await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            let result = tokio::select! {
+                _ = this.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox read cancelled")),
+                _ = worker_cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox read")),
+                _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox read")),
+                result = tokio::time::timeout(Duration::from_secs(timeout_seconds + 30), job) => {
+                    result.context("sandbox read deadline exceeded").and_then(|r| r)
+                }
+            };
+            let info = {
+                let mut state = this.kept.lock();
+                state.sandboxes.get_mut(&id).map(|kept| {
+                    kept.last_used = Instant::now();
+                    kept.info(&id)
+                })
+            };
+            let result = match (result, info) {
+                (Ok(raw), Some(info)) => Ok((raw, info)),
+                (Ok(_), None) => Err(anyhow::anyhow!(
+                    "sandbox {id} was closed while the read ran"
+                )),
+                (Err(error), Some(_)) => Err(anyhow::anyhow!(
+                    "{error}; sandbox {id} is still open, so retry or close it with airgap_sandbox_close"
+                )),
+                (Err(error), None) => Err(error),
+            };
+            let _ = sender.send(result);
+        });
+        let result = receiver.await.context("sandbox read worker stopped")?;
         guard.disarm();
         result
     }

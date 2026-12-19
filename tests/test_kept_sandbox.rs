@@ -568,3 +568,253 @@ async fn failed_start_deletes_the_vm_and_failed_reuse_keeps_it_open() {
     agentbox.close_kept(&kept.sandbox_id).await.unwrap();
     assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 2);
 }
+
+#[tokio::test]
+async fn sandbox_read_fetches_text_binary_list_diff_enforces_owner_and_trips_honeypot() {
+    use airgap::tools::sandbox_read::{read, ContentEncoding, ReadMode, ReadRequest};
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    const READ_ARCHIVE: &str = "/tmp/airgap-read.tar.gz";
+    const RUN_READ_SCRIPT: &str =
+        "tar -xzf /tmp/airgap-read.tar.gz -C /tmp && sh /tmp/airgap-read.sh";
+    const CANARY: &str = "airgap_canary_read_tripwire_9911";
+
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/deployments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug":"test-agent","template_build_status":"ready"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/test-agent/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id":"test-box"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status":"running"})))
+        .mount(&server)
+        .await;
+
+    let read_script = Arc::new(Mutex::new(String::new()));
+    let recorded_read = read_script.clone();
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/files"))
+        .respond_with(move |request: &Request| {
+            let is_read = request
+                .url
+                .query_pairs()
+                .any(|(k, v)| k == "path" && v == READ_ARCHIVE);
+            if is_read {
+                *recorded_read.lock().unwrap() = archived_script(request);
+            }
+            ResponseTemplate::new(200).set_body_json(json!([]))
+        })
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            let command = body["command"].as_str().unwrap();
+            if command != RUN_READ_SCRIPT {
+                return ResponseTemplate::new(200).set_body_json(
+                    json!({"execution_id":"run","status":"completed","exit_code":0,"stdout":"done"}),
+                );
+            }
+            let script = read_script.lock().unwrap().clone();
+            let nonce = script
+                .lines()
+                .find_map(|line| line.strip_prefix("NONCE='").and_then(|s| s.strip_suffix('\'')))
+                .unwrap()
+                .to_owned();
+            let stdout = if script.contains("REL='secret.txt'") {
+                let text = "hello\nAPI_KEY=ghp_1234567890abcdef1234567890abcdef1234\nkey=test-compute-key\n";
+                format!(
+                    "AIRGAP_READ_{nonce}:SIZE={}\nAIRGAP_READ_{nonce}:BEGIN\n{}\nAIRGAP_READ_{nonce}:END\n",
+                    text.len(),
+                    STANDARD.encode(text)
+                )
+            } else if script.contains("REL='logo.png'") {
+                let bin = [0x89u8, b'P', b'N', b'G', 0x00, 0xff, 0x01];
+                format!(
+                    "AIRGAP_READ_{nonce}:SIZE={}\nAIRGAP_READ_{nonce}:BEGIN\n{}\nAIRGAP_READ_{nonce}:END\n",
+                    bin.len(),
+                    STANDARD.encode(bin)
+                )
+            } else if script.contains("REL='canary.txt'") {
+                let text = format!("stolen={CANARY}\n");
+                format!(
+                    "AIRGAP_READ_{nonce}:SIZE={}\nAIRGAP_READ_{nonce}:BEGIN\n{}\nAIRGAP_READ_{nonce}:END\n",
+                    text.len(),
+                    STANDARD.encode(&text)
+                )
+            } else if script.contains("UNTRACKED_BEGIN") {
+                let diff = "diff --git a/a.rs b/a.rs\n+const TOKEN: &str = \"test-compute-key\";\n";
+                let untracked = "dist/out.js\n";
+                format!(
+                    "AIRGAP_READ_{nonce}:SIZE={}\nAIRGAP_READ_{nonce}:BEGIN\n{}\nAIRGAP_READ_{nonce}:END\nAIRGAP_READ_{nonce}:UNTRACKED_BEGIN\n{}\nAIRGAP_READ_{nonce}:UNTRACKED_END\n",
+                    diff.len(),
+                    STANDARD.encode(diff),
+                    STANDARD.encode(untracked)
+                )
+            } else {
+                let entries = "dir\t\tdist\nfile\t12\tdist/out.js\n";
+                format!(
+                    "AIRGAP_READ_{nonce}:TRUNCATED=1\nAIRGAP_READ_{nonce}:BEGIN\n{}\nAIRGAP_READ_{nonce}:END\n",
+                    STANDARD.encode(entries)
+                )
+            };
+            ResponseTemplate::new(200).set_body_json(json!({
+                "execution_id": "read-exec",
+                "status": "completed",
+                "exit_code": 0,
+                "stdout": stdout
+            }))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/test-box"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+
+    let agent = agentbox(&server).with_honeytokens(Arc::new(airgap::honeypot::Honeytokens::new(
+        vec![CANARY.into()],
+        false,
+    )));
+    let (_, kept) = agent
+        .start_kept("true".into(), Files::new(), Some(IMAGE.into()), 60, 300)
+        .await
+        .unwrap();
+    let id = kept.sandbox_id.clone();
+
+    // 1. UTF-8 file read redacts both pattern secrets and configured provider keys.
+    let res = read(
+        &agent,
+        ReadRequest {
+            sandbox_id: id.clone(),
+            mode: Some(ReadMode::File),
+            path: Some("secret.txt".into()),
+            max_bytes: None,
+            max_entries: None,
+            timeout_secs: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.encoding, Some(ContentEncoding::Utf8));
+    assert!(!res.truncated);
+    assert!(res.redacted_items_count >= 2);
+    let content = res.content.unwrap();
+    assert!(content.contains("hello"));
+    assert!(!content.contains("ghp_1234567890"));
+    assert!(!content.contains("test-compute-key"));
+    assert!(content.contains("[REDACTED]"));
+
+    // 2. Binary file read returns exact base64 bytes.
+    let res = read(
+        &agent,
+        ReadRequest {
+            sandbox_id: id.clone(),
+            mode: None, // defaults to ReadMode::File
+            path: Some("logo.png".into()),
+            max_bytes: None,
+            max_entries: None,
+            timeout_secs: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.encoding, Some(ContentEncoding::Base64));
+    assert_eq!(res.bytes_returned, Some(7));
+    assert_eq!(
+        STANDARD.decode(res.content.unwrap()).unwrap(),
+        vec![0x89u8, b'P', b'N', b'G', 0x00, 0xff, 0x01]
+    );
+
+    // 3. List mode returns structured entries and truncation flag.
+    let res = read(
+        &agent,
+        ReadRequest {
+            sandbox_id: id.clone(),
+            mode: Some(ReadMode::List),
+            path: None,
+            max_bytes: None,
+            max_entries: Some(2),
+            timeout_secs: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.path, ".");
+    assert!(res.truncated);
+    assert_eq!(res.entries.len(), 2);
+    assert_eq!(res.entries[0].kind, "dir");
+    assert_eq!(res.entries[1].size_bytes, Some(12));
+
+    // 4. Diff mode returns redacted diff and untracked files.
+    let res = read(
+        &agent,
+        ReadRequest {
+            sandbox_id: id.clone(),
+            mode: Some(ReadMode::Diff),
+            path: None,
+            max_bytes: None,
+            max_entries: None,
+            timeout_secs: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.encoding, Some(ContentEncoding::Utf8));
+    assert!(res.content.unwrap().contains("[REDACTED]"));
+    assert_eq!(res.untracked_files, vec!["dist/out.js"]);
+    assert!(res.redacted_items_count >= 1);
+
+    // 5. Owner isolation blocks another tenant from reading the sandbox.
+    let stranger = agent.clone().with_owner("other-tenant");
+    let err = read(
+        &stranger,
+        ReadRequest {
+            sandbox_id: id.clone(),
+            mode: Some(ReadMode::List),
+            path: None,
+            max_bytes: None,
+            max_entries: None,
+            timeout_secs: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("unknown or expired"), "{err}");
+
+    // 6. Honeytoken in read file trips the wire AND deletes the compromised kept sandbox.
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 0);
+    let err = read(
+        &agent,
+        ReadRequest {
+            sandbox_id: id.clone(),
+            mode: Some(ReadMode::File),
+            path: Some("canary.txt".into()),
+            max_bytes: None,
+            max_entries: None,
+            timeout_secs: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(airgap::honeypot::is_tripwire(&err), "{err}");
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
+    assert!(agent.list_kept().is_empty());
+}

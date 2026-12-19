@@ -353,7 +353,7 @@ async fn streamable_http_health_auth_and_mcp_roundtrip() {
             json!({}),
         )
         .await;
-    assert_eq!(list_resp["result"]["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(list_resp["result"]["tools"].as_array().unwrap().len(), 12);
 
     let call_resp = srv
         .rpc(

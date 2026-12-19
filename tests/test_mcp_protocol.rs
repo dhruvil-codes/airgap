@@ -138,7 +138,7 @@ async fn test_cli_stdio_passthrough() {
         let mut client = Client::with_args(args).await;
         client.initialize().await;
         let response = client.request(2, "tools/list", json!({})).await;
-        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 12);
         for tool in response["result"]["tools"].as_array().unwrap() {
             use base64::Engine;
             let icons = tool["icons"].as_array().unwrap();
@@ -171,10 +171,11 @@ async fn initialize_discover_and_call_over_real_stdio() {
     client.initialize().await;
     let response = client.request(2, "tools/list", json!({})).await;
     let tools = response["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 12);
     for name in [
         "airgap_config_check",
         "airgap_sandbox_run",
+        "airgap_sandbox_read",
         "airgap_sandbox_close",
         "airgap_verify_patch",
         "airgap_verify_pr",
@@ -316,8 +317,16 @@ async fn invalid_tools_and_inputs_return_protocol_errors_without_crashing() {
         let response = client.request(id, "tools/call", params).await;
         assert!(response.get("error").is_some() || response["result"]["isError"] == true);
     }
-    let response = client.request(6, "tools/list", json!({})).await;
-    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 11);
+    let read_err = client
+        .request(
+            6,
+            "tools/call",
+            json!({"name": "airgap_sandbox_read", "arguments": {"sandbox_id": "sbx_missing", "path": "a.txt"}}),
+        )
+        .await;
+    assert_eq!(read_err["result"]["isError"], true);
+    let response = client.request(7, "tools/list", json!({})).await;
+    assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 12);
     client.close().await;
 }
 

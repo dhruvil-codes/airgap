@@ -853,6 +853,24 @@ impl AgentBox {
         Ok(self.finish(raw, start))
     }
 
+    /// Runs `command` and returns raw, unredacted output bytes. Callers that decode structured
+    /// payloads (such as base64 in `airgap_sandbox_read`) must run honeytoken screening and
+    /// secret redaction on the decoded data before returning anything to the agent.
+    async fn execute_raw(
+        &self,
+        sandbox: &SandboxHandle,
+        command: String,
+        seconds: u64,
+    ) -> Result<RawOutput> {
+        match self.config.backend {
+            Backend::AgentBox => self
+                .gmi_execute_raw(&sandbox.id, command, seconds)
+                .await
+                .map(|(raw, _)| raw),
+            _ => backend::execute(&self.client, &self.config, sandbox, command, seconds).await,
+        }
+    }
+
     async fn execute_in_workspace(
         &self,
         sandbox: &SandboxHandle,
@@ -897,6 +915,31 @@ impl AgentBox {
         self.gmi_detached(&sandbox.id, name, seconds).await
     }
 
+    /// Uploads `script` as `/tmp/<name>.sh` and runs it without pre-redacting stdout/stderr.
+    async fn run_archived_raw(
+        &self,
+        sandbox: &SandboxHandle,
+        name: &str,
+        script: String,
+        seconds: u64,
+    ) -> Result<RawOutput> {
+        let files = Files::from([(format!("{name}.sh"), script)]);
+        self.upload_bytes(
+            sandbox,
+            &format!("/tmp/{name}.tar.gz"),
+            &format!("{name}.tar.gz"),
+            "application/gzip",
+            pack_files(&files)?,
+        )
+        .await?;
+        self.execute_raw(
+            sandbox,
+            format!("tar -xzf /tmp/{name}.tar.gz -C /tmp && sh /tmp/{name}.sh"),
+            seconds,
+        )
+        .await
+    }
+
     fn finish(&self, raw: RawOutput, start: Instant) -> ExecutionResult {
         let stdout = self.sanitize(&String::from_utf8_lossy(&raw.stdout));
         let stderr = self.sanitize(&String::from_utf8_lossy(&raw.stderr));
@@ -924,6 +967,39 @@ impl AgentBox {
         seconds: u64,
     ) -> Result<ExecutionResult> {
         let start = Instant::now();
+        let (raw, status) = self.gmi_execute_raw(id, command, seconds).await?;
+        let raw_stdout = String::from_utf8_lossy(&raw.stdout);
+        let raw_stderr = String::from_utf8_lossy(&raw.stderr);
+        self.scan_output(&raw_stdout, &raw_stderr)?;
+        let stdout = self.sanitize(&raw_stdout);
+        let stderr = self.sanitize(&raw_stderr);
+        let passed = !matches!(
+            status.as_str(),
+            "failed" | "error" | "cancelled" | "canceled" | "timed_out"
+        ) && !raw.stdout_truncated
+            && !raw.stderr_truncated
+            && crate::tools::sandbox::output_passed(raw.exit_code.into(), &stdout, &stderr);
+        Ok(ExecutionResult {
+            exit_code: raw.exit_code,
+            stdout,
+            stderr,
+            duration_ms: start.elapsed().as_millis() as u64,
+            passed,
+            stdout_truncated: raw.stdout_truncated,
+            stderr_truncated: raw.stderr_truncated,
+            cleanup_warning: None,
+            sandbox_note: None,
+            est_cost_usd: None,
+        })
+    }
+
+    async fn gmi_execute_raw(
+        &self,
+        id: &str,
+        command: String,
+        seconds: u64,
+    ) -> Result<(RawOutput, String)> {
+        let start = Instant::now();
         let mut execution = self
             .request(
                 Method::POST,
@@ -950,16 +1026,6 @@ impl AgentBox {
                         | "canceled"
                         | "timed_out"
                 ) {
-                    self.scan_output(
-                        execution
-                            .get("stdout")
-                            .and_then(Value::as_str)
-                            .unwrap_or(""),
-                        execution
-                            .get("stderr")
-                            .and_then(Value::as_str)
-                            .unwrap_or(""),
-                    )?;
                     // Timed-out, cancelled and errored runs report a null exit code.
                     let exit_code = match execution.get("exit_code").and_then(Value::as_i64) {
                         Some(code) => i32::try_from(code).unwrap_or(-1),
@@ -969,18 +1035,18 @@ impl AgentBox {
                             _ => -1,
                         },
                     };
-                    let stdout = self.sanitize(
-                        execution
-                            .get("stdout")
-                            .and_then(Value::as_str)
-                            .unwrap_or(""),
-                    );
-                    let stderr = self.sanitize(
-                        execution
-                            .get("stderr")
-                            .and_then(Value::as_str)
-                            .unwrap_or(""),
-                    );
+                    let stdout = execution
+                        .get("stdout")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .as_bytes()
+                        .to_vec();
+                    let stderr = execution
+                        .get("stderr")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .as_bytes()
+                        .to_vec();
                     let stdout_truncated = execution
                         .get("stdout_truncated")
                         .and_then(Value::as_bool)
@@ -989,24 +1055,16 @@ impl AgentBox {
                         .get("stderr_truncated")
                         .and_then(Value::as_bool)
                         .unwrap_or(false);
-                    let passed = !matches!(
-                        status,
-                        "failed" | "error" | "cancelled" | "canceled" | "timed_out"
-                    ) && !stdout_truncated
-                        && !stderr_truncated
-                        && crate::tools::sandbox::output_passed(exit_code.into(), &stdout, &stderr);
-                    return Ok(ExecutionResult {
-                        exit_code,
-                        stdout,
-                        stderr,
-                        duration_ms: start.elapsed().as_millis() as u64,
-                        passed,
-                        stdout_truncated,
-                        stderr_truncated,
-                        cleanup_warning: None,
-                        sandbox_note: None,
-                        est_cost_usd: None,
-                    });
+                    return Ok((
+                        RawOutput {
+                            exit_code,
+                            stdout,
+                            stderr,
+                            stdout_truncated,
+                            stderr_truncated,
+                        },
+                        status.to_owned(),
+                    ));
                 }
                 tokio::time::sleep(poll_delay(start.elapsed())).await;
                 execution = self
@@ -1034,21 +1092,38 @@ impl AgentBox {
     }
 
     fn sanitize(&self, text: &str) -> String {
+        self.sanitize_with_count(text).0
+    }
+
+    /// Redacts configured provider keys and pattern-matched secrets, returning the sanitized
+    /// text and total number of redactions applied.
+    pub(crate) fn sanitize_with_count(&self, text: &str) -> (String, usize) {
         let mut output = text.to_owned();
+        let mut key_hits = 0usize;
         for key in [
             &self.config.agentbox_key,
             &self.config.e2b_key,
+            &self.config.daytona_key,
+            &self.config.runloop_key,
+            &self.config.blaxel_key,
+            &self.config.vercel_token,
             &self.config.maas_key,
             &self.config.github_token,
         ]
         .into_iter()
         .flatten()
         {
-            if !key.is_empty() {
-                output = output.replace(key, "[REDACTED]");
+            if !key.is_empty() && output.contains(key.as_str()) {
+                let count = output.matches(key.as_str()).count();
+                key_hits = key_hits.saturating_add(count);
+                output = output.replace(key.as_str(), "[REDACTED]");
             }
         }
-        redact(&output).sanitized_text
+        let redacted = redact(&output);
+        (
+            redacted.sanitized_text,
+            key_hits.saturating_add(redacted.redacted_items_count),
+        )
     }
 
     /// Deletes only the ephemeral task; the deployment template stays warm for reuse.
