@@ -36,6 +36,8 @@ jobs:
         run: |
           node scripts/bump-version.mjs --check
           node --test npm/test/launcher.test.js scripts/bump-version.test.mjs
+      - name: Test the action installer
+        run: bash scripts/action-install.test.sh
       - name: Check release packaging
         shell: pwsh
         run: ./scripts/test-package-release.ps1

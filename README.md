@@ -315,25 +315,25 @@ Inputs, limits, configuration variables and cleanup behavior are in the [tool re
 
 ## GitHub Action
 
-The bundled action verifies the triggering pull request in a microVM and posts one comment, updating it on new pushes. It never checks out or runs PR code on the runner.
+The bundled action verifies the triggering pull request in a sandbox and posts one comment, updating it on new pushes. It never checks out or runs PR code directly on the runner. With no API key it runs the PR in a Docker container on the GitHub-hosted runner; pass `agentbox-api-key` or `e2b-api-key` for a microVM.
 
 ```yaml
 name: Airgap verify
-on: pull_request_target
+on: pull_request
 permissions:
   contents: read
   pull-requests: write
+  security-events: write # only for sarif: true
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: dhruvil-codes/airgap@main
+      - uses: dhruvil-codes/airgap@v1
         with:
-          agentbox-api-key: ${{ secrets.GMI_AGENTBOX_API_KEY }}
-          maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}
+          sarif: true
 ```
 
-`pull_request_target` runs in the base repository's context so fork pull requests can use the secrets; the action must never check out the PR, and all execution happens in the microVM. The runner needs Rust (cargo), and the action builds the pinned checkout with `cargo install --locked`. Inputs: `agentbox-api-key`, `maas-api-key`, `github-token` (defaults to `github.token`), `test-command`, `build-command` and `fail-on-error` (default `true`). Pin the action to a commit SHA in production. The same verification runs locally with `airgap verify-pr --repo OWNER/REPO --pr NUMBER`.
+The action downloads the matching prebuilt release and verifies its SHA-256 checksum; it builds with `cargo install` only when no release can be downloaded. Use `pull_request_target` only together with a cloud key, because that event gives the job a write token. Inputs: `agentbox-api-key`, `e2b-api-key`, `maas-api-key`, `github-token` (defaults to `github.token`), `comment`, `test-command`, `build-command`, `fail-on-error` (default `true`) and `sarif` (default `false`). The `v1` tag is created at the v0.4.0 release; pin a full commit SHA in production. See [docs/github-action.md](docs/github-action.md). The same verification runs locally with `airgap verify-pr --repo OWNER/REPO --pr NUMBER`.
 
 ## Security boundary
 
