@@ -36,12 +36,15 @@
 Read https://www.useairgap.dev/guides/agent-install.md and follow the steps to install airgap, register it with this client, keep any API keys out of chat and git, and verify with airgap doctor.
 ```
 
-Or run it in your terminal with Node.js 18+:
+Or run it in your terminal with Node.js 18+. No account or API key is needed to start:
 
 ```sh
-npx -y airgap-mcp setup --yes
-airgap doctor
+npx -y airgap-mcp selftest              # watch the local detectors fire; no key, no network
+npx -y airgap-mcp scan .                # check this repo's agent rules, manifests and secrets
+npx -y airgap-mcp setup --local --yes   # register airgap with local Docker sandboxes
 ```
+
+`setup --local` checks that Docker answers and configures the Docker backend. Those containers share your machine's kernel; add a GMI AgentBox or E2B key and run `npx -y airgap-mcp setup --yes` for microVM isolation, then `airgap doctor`.
 
 Prefer `curl`, Windows PowerShell, the Claude Code plugin, or Cargo from source? Jump to [Quickstart](#quickstart).
 
@@ -130,6 +133,14 @@ Every sandbox run and PR verification passes four gates in order. If one fails, 
 
 ## Quickstart
 
+**0. Try it without a key.** These run locally, with no account and no network:
+
+```sh
+npx -y airgap-mcp selftest   # injection, supply-chain, secret and honeytoken detectors on bundled samples
+npx -y airgap-mcp scan .     # agent rule files, manifests, committed secrets and configured clients
+airgap setup --local         # register airgap with Docker sandboxes (after installing below)
+```
+
 **1. Install.** The installers download a published release, verify its SHA-256 checksum and run `airgap setup --yes`.
 
 ```sh
@@ -171,6 +182,7 @@ cargo install --git https://github.com/dhruvil-codes/airgap --locked
 ```sh
 airgap setup            # detected editors; Cursor, Claude Code and VS Code if none detected
 airgap setup --cursor   # one editor only
+airgap setup --local    # no cloud key: Docker sandboxes, which share your kernel
 airgap setup --rules-only --yes   # agent routing rules only
 ```
 
