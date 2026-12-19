@@ -684,3 +684,49 @@ async fn multi_tenant_runtime_config_byok_and_slot_isolation() {
 
     srv.stop().await;
 }
+
+#[tokio::test]
+async fn server_card_is_unauthenticated_and_lists_themed_icons() {
+    let options = ServeOptions {
+        auth_keys: vec!["secret-token".into()],
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(test_config(), options).await;
+
+    for endpoint in ["/mcp/server-card", "/.well-known/mcp/server-card.json"] {
+        let resp = srv.client.get(srv.url(endpoint)).send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "GET {endpoint}");
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "application/mcp-server-card+json"
+        );
+        assert_eq!(
+            resp.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "*"
+        );
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["name"], "dev.useairgap/airgap");
+        assert_eq!(body["title"], "airgap");
+        assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+        let icons = body["icons"].as_array().unwrap();
+        assert!(icons
+            .iter()
+            .any(|i| i["theme"] == "dark" && i["mimeType"] == "image/svg+xml"));
+        assert!(icons
+            .iter()
+            .any(|i| i["theme"] == "dark" && i["mimeType"] == "image/png"));
+        assert!(icons
+            .iter()
+            .any(|i| i["theme"] == "light" && i["mimeType"] == "image/png"));
+    }
+
+    srv.stop().await;
+}

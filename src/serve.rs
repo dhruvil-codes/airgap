@@ -336,6 +336,14 @@ pub fn build_router(server: Airgap, options: &ServeOptions, cancel: Cancellation
 
     Router::new()
         .route("/healthz", get(healthz))
+        .route(
+            "/mcp/server-card",
+            get(server_card).options(server_card_options),
+        )
+        .route(
+            "/.well-known/mcp/server-card.json",
+            get(server_card).options(server_card_options),
+        )
         .merge(mcp_router)
 }
 
@@ -345,6 +353,58 @@ async fn healthz() -> impl IntoResponse {
         "service": "airgap",
         "version": env!("CARGO_PKG_VERSION"),
     }))
+}
+
+async fn server_card() -> Response {
+    let info = crate::tools::server_info();
+    let body = json!({
+        "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+        "name": "dev.useairgap/airgap",
+        "title": info.title,
+        "version": info.version,
+        "description": info.description,
+        "websiteUrl": info.website_url,
+        "icons": info.icons,
+        "remotes": [
+            {
+                "type": "streamable-http",
+                "url": "/mcp"
+            }
+        ]
+    });
+    let mut response = Json(body).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/mcp-server-card+json"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    response
+}
+
+async fn server_card_options() -> Response {
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        HeaderValue::from_static("GET, HEAD, OPTIONS"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_HEADERS,
+        HeaderValue::from_static("Content-Type"),
+    );
+    response
 }
 
 async fn auth_and_tenant_middleware(

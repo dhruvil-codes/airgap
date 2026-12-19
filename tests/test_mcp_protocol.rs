@@ -77,11 +77,22 @@ impl Client {
         assert_eq!(info["title"], "airgap");
         assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(info["websiteUrl"], "https://www.useairgap.dev");
+        let icons = info["icons"].as_array().unwrap();
+        assert_eq!(icons.len(), 6);
+        assert_eq!(icons[0]["mimeType"], "image/svg+xml");
+        assert_eq!(icons[0]["theme"], "dark");
+        assert_eq!(icons[1]["mimeType"], "image/png");
+        assert_eq!(icons[1]["sizes"], json!(["64x64"]));
+        assert_eq!(icons[1]["theme"], "dark");
+        assert_eq!(icons[2]["mimeType"], "image/svg+xml");
+        assert_eq!(icons[2]["theme"], "light");
+        assert_eq!(icons[3]["mimeType"], "image/png");
+        assert_eq!(icons[3]["theme"], "light");
         assert_eq!(
-            &info["icons"].as_array().unwrap()[1..],
+            &icons[4..],
             &[
-                json!({"src": "https://www.useairgap.dev/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"]}),
-                json!({"src": "https://www.useairgap.dev/docs/assets/logo-400.png", "mimeType": "image/png", "sizes": ["400x400"]})
+                json!({"src": "https://www.useairgap.dev/favicon.svg", "mimeType": "image/svg+xml", "sizes": ["any"], "theme": "light"}),
+                json!({"src": "https://www.useairgap.dev/docs/assets/logo-400.png", "mimeType": "image/png", "sizes": ["400x400"], "theme": "light"})
             ]
         );
         let instructions = response["result"]["instructions"].as_str().unwrap();
@@ -130,11 +141,25 @@ async fn test_cli_stdio_passthrough() {
         assert_eq!(response["result"]["tools"].as_array().unwrap().len(), 11);
         for tool in response["result"]["tools"].as_array().unwrap() {
             use base64::Engine;
-            let uri = tool["icons"][0]["src"].as_str().unwrap();
-            let bytes = base64::engine::general_purpose::STANDARD
-                .decode(uri.strip_prefix("data:image/svg+xml;base64,").unwrap())
+            let icons = tool["icons"].as_array().unwrap();
+            assert_eq!(icons.len(), 4);
+            assert_eq!(icons[0]["theme"], "dark");
+            let svg_uri = icons[0]["src"].as_str().unwrap();
+            let svg_bytes = base64::engine::general_purpose::STANDARD
+                .decode(svg_uri.strip_prefix("data:image/svg+xml;base64,").unwrap())
                 .unwrap();
-            assert!(String::from_utf8(bytes).unwrap().contains("#ff5714"));
+            assert!(String::from_utf8(svg_bytes).unwrap().contains("#ff5714"));
+            assert_eq!(icons[1]["theme"], "dark");
+            assert_eq!(icons[1]["mimeType"], "image/png");
+            let png_uri = icons[1]["src"].as_str().unwrap();
+            let png_bytes = base64::engine::general_purpose::STANDARD
+                .decode(png_uri.strip_prefix("data:image/png;base64,").unwrap())
+                .unwrap();
+            assert!(png_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+            assert_eq!(icons[2]["theme"], "light");
+            assert_eq!(icons[3]["theme"], "light");
+            assert!(tool["title"].is_string());
+            assert_eq!(tool["title"], tool["annotations"]["title"]);
         }
         client.close().await;
     }
