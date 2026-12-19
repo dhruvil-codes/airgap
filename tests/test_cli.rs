@@ -183,6 +183,7 @@ fn verify_receipt_checks_the_digest_and_reports_unsigned() {
         provider_token_usage: None,
         failure_id: None,
         flaky: None,
+        verdict: None,
         sha256: String::new(),
         signer: None,
         signature: None,

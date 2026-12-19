@@ -188,6 +188,7 @@ fn verify_summary(
     card.fields(("STATUS", &status), ("COMPUTE", instance_type));
     card.fields(("IMAGE", environment), ("SANDBOX", HOST_GUARDED));
     runs_lines(&mut card, value);
+    proof_lines(&mut card, value);
     card.divider();
     card.text("TEST SUITE METRICS");
     card.text(&match counts {
@@ -419,6 +420,26 @@ fn runs_lines(card: &mut Card, value: &serde_json::Value) {
     }
     if value["incomplete"].as_bool() == Some(true) {
         card.text("⚠️  The output ended before every run reported, so the result is not trusted.");
+    }
+}
+
+fn proof_lines(card: &mut Card, value: &serde_json::Value) {
+    let Some(verdict) = value["verdict"].as_str() else {
+        return;
+    };
+    let meaning = match verdict {
+        "PROVEN_FIX" => "the tests failed before the code changes and passed after them",
+        "VACUOUS_PASS" => "the tests already passed before the code changes, so they prove nothing",
+        "STILL_FAILING" => "the tests failed before and after the code changes",
+        "REGRESSION" => "the tests passed before the code changes and failed after them",
+        "PATCH_NOT_APPLIED" => "the patch did not apply",
+        _ => "the runs were cut off, flaky or had no recognized test summary",
+    };
+    card.text(&format!("FIX PROOF {verdict}: {meaning}"));
+    if value["before_with_patch_tests"].as_bool() == Some(false) {
+        card.text(
+            "The before run used the base tests only: no test files could be split from the patch.",
+        );
     }
 }
 
@@ -853,6 +874,27 @@ mod tests {
         assert!(
             !flat(&sandbox(&json!({"exit_code":0,"stdout":"","passed":true}))).contains("RUNS")
         );
+    }
+
+    #[test]
+    fn fix_proof_verdicts_appear_on_verify_cards() {
+        let proven = json!({"verified":true,"command_passed":true,"tests_passed":2,"tests_failed":0,"verdict":"PROVEN_FIX","before_with_patch_tests":true,"execution":{"exit_code":0,"stdout":"","stderr":"","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        let out = verify(&proven);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(
+            text.contains("FIX PROOF PROVEN_FIX: the tests failed before the code changes"),
+            "{text}"
+        );
+        assert!(!text.contains("base tests only"), "{text}");
+        let vacuous = json!({"verified":true,"command_passed":true,"tests_passed":2,"tests_failed":0,"verdict":"VACUOUS_PASS","before_with_patch_tests":false,"execution":{"exit_code":0,"stdout":"","stderr":"","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        let out = verify(&vacuous);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(text.contains("FIX PROOF VACUOUS_PASS"), "{text}");
+        assert!(text.contains("base tests only"), "{text}");
+        let plain = json!({"verified":true,"command_passed":true,"tests_passed":2,"tests_failed":0,"execution":{"exit_code":0,"stdout":"","stderr":"","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        assert!(!flat(&verify(&plain)).contains("FIX PROOF"));
     }
 
     #[test]

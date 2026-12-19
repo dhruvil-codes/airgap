@@ -18,7 +18,11 @@ use crate::{
 pub const MAX_REPEAT: u8 = 5;
 /// Setup step that applies the patch; a failure ends the wrapper.
 pub const APPLY: &str = "apply";
-const SETUP_LABELS: [&str; 1] = [APPLY];
+/// Setup step that applies only the patch's test files before the `BEFORE` run.
+pub const TESTS_APPLY: &str = "tests-apply";
+/// Test step that runs before the patch's code changes; it is not one of the `run<N>` steps.
+pub const BEFORE: &str = "before";
+const SETUP_LABELS: [&str; 2] = [APPLY, TESTS_APPLY];
 /// Keeps the combined step output below the 1 MiB provider stream cap, so every marker
 /// survives and no step is silently cut off.
 const OUTPUT_BUDGET: usize = 900_000;
@@ -218,6 +222,20 @@ impl RunOutcome {
     pub fn verified(&self) -> bool {
         self.passed && self.tests_passed.is_some_and(|n| n > 0) && self.tests_failed == Some(0)
     }
+}
+
+/// `git apply` of one patch file that checks the whole patch before changing anything.
+pub fn apply_command(patch: &str) -> String {
+    format!("git apply --check {patch} && git apply {patch}")
+}
+
+/// Outcome of the step with this label.
+pub fn step_outcome(parsed: &Parsed, label: &str) -> Option<RunOutcome> {
+    parsed
+        .steps
+        .iter()
+        .find(|step| step.label == label)
+        .map(RunOutcome::from_step)
 }
 
 /// Outcomes of the `run<N>` steps, in order.

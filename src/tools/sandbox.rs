@@ -10,6 +10,7 @@ use crate::{
     network::NetworkPolicy,
     receipt::{Outcome, Receipt},
     tools::{
+        proof::{self, Verdict},
         runs::{self, RunOutcome, Wrapper},
         snapshot::{self, Snapshot},
     },
@@ -105,6 +106,16 @@ pub struct RunChecks {
     /// True when the sandbox output ended before every run reported, e.g. after a timeout.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub incomplete: bool,
+    /// With `prove_fix`: the verdict from the test runs before and after the code changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    /// With `prove_fix`: the test run before the patch's code changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<RunOutcome>,
+    /// With `prove_fix`: true when the before run included the patch's own test files, false
+    /// when none could be split from the code changes and the base tests ran alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_with_patch_tests: Option<bool>,
 }
 
 /// Judges a wrapper run: rewrites stdout into labelled sections, fails the execution unless
@@ -135,6 +146,7 @@ fn judge_runs(
         runs: outcomes,
         seed,
         incomplete: !parsed.complete,
+        ..Default::default()
     };
     (parsed, checks)
 }
@@ -346,6 +358,11 @@ pub struct VerifyRequest {
     /// Exported as AIRGAP_SEED and PYTHONHASHSEED for every test run; the command is not changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
+    /// Also run the tests before the patch's code changes, with the patch's test files applied
+    /// when they can be split out, and report `verdict`: PROVEN_FIX, VACUOUS_PASS,
+    /// STILL_FAILING, REGRESSION, PATCH_NOT_APPLIED or INCONCLUSIVE.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prove_fix: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -423,14 +440,30 @@ pub async fn verify(
     let file_count = snapshot.file_count;
     let mut files = snapshot.files;
 
+    let prove_fix = request.prove_fix == Some(true);
+    let split = prove_fix
+        .then(|| proof::split_tests(&request.diff))
+        .flatten();
+    let mut patch = ".airgap/patch.diff";
+    if let Some((tests, code)) = &split {
+        files.insert(".airgap/tests.diff".into(), tests.clone());
+        files.insert(".airgap/code.diff".into(), code.clone());
+        patch = ".airgap/code.diff";
+    }
     files.insert(".airgap/patch.diff".into(), request.diff);
-    let wrapper = (repeat > 1 || request.seed.is_some()).then(|| {
+    let wrapper = (repeat > 1 || request.seed.is_some() || prove_fix).then(|| {
         let mut wrapper = Wrapper::new(&request.test_command);
         wrapper.raw("git init -q || exit 1");
-        wrapper.setup(
-            runs::APPLY,
-            "git apply --check .airgap/patch.diff && git apply .airgap/patch.diff",
-        );
+        if prove_fix {
+            if split.is_some() {
+                wrapper.setup(
+                    runs::TESTS_APPLY,
+                    &runs::apply_command(".airgap/tests.diff"),
+                );
+            }
+            wrapper.test(runs::BEFORE);
+        }
+        wrapper.setup(runs::APPLY, &runs::apply_command(patch));
         for index in 1..=repeat {
             wrapper.test(&runs::run_label(index));
         }
@@ -505,7 +538,19 @@ pub async fn verify(
     let mut execution = execution;
     let (passed, failed, verified, checks) = match nonce {
         Some(nonce) => {
-            let (_, checks) = judge_runs(&mut execution, &nonce, repeat, request.seed);
+            let (parsed, mut checks) = judge_runs(&mut execution, &nonce, repeat, request.seed);
+            if prove_fix {
+                let before = runs::step_outcome(&parsed, runs::BEFORE);
+                let complete = !checks.incomplete && checks.runs.len() == usize::from(repeat);
+                checks.verdict = Some(Verdict::judge(
+                    before.as_ref(),
+                    &checks.runs,
+                    runs::failed_setup(&parsed).is_none(),
+                    complete,
+                ));
+                checks.before = before;
+                checks.before_with_patch_tests = Some(split.is_some());
+            }
             let last = checks.runs.last();
             let verified = execution.passed
                 && checks.flaky != Some(true)
@@ -536,6 +581,7 @@ pub async fn verify(
         .with_outcome(Outcome {
             failure_id: checks.failure_id.clone(),
             flaky: checks.flaky,
+            verdict: checks.verdict.map(|verdict| verdict.as_str().to_owned()),
         })?;
     let output_compacted = pre_compacted || compact_execution(&mut execution, limit);
     Ok(VerifyResult {

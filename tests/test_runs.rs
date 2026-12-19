@@ -166,6 +166,7 @@ fn verify_request(repeat: Option<u8>) -> VerifyRequest {
         max_output_chars: None,
         repeat,
         seed: None,
+        prove_fix: None,
     }
 }
 
@@ -327,5 +328,150 @@ async fn verify_repeat_reports_a_patch_that_does_not_apply() {
         .execution
         .stdout
         .contains("=== airgap apply: exit 1 ==="));
+    agent.shutdown().await;
+}
+
+const CODE_AND_TEST_DIFF: &str = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\ndiff --git a/tests/t.rs b/tests/t.rs\nnew file mode 100644\n--- /dev/null\n+++ b/tests/t.rs\n@@ -0,0 +1 @@\n+#[test] fn t() {}\n";
+
+fn prove_request(diff: &str) -> VerifyRequest {
+    VerifyRequest {
+        diff: diff.into(),
+        prove_fix: Some(true),
+        ..verify_request(None)
+    }
+}
+
+#[tokio::test]
+async fn prove_fix_compares_the_tests_before_and_after_the_code_changes() {
+    let cases = [
+        (FAIL, PASS, "PROVEN_FIX", true),
+        (PASS, PASS, "VACUOUS_PASS", true),
+        (FAIL, FAIL, "STILL_FAILING", false),
+        (PASS, FAIL, "REGRESSION", false),
+    ];
+    for (before, after, verdict, verified) in cases {
+        let server = MockServer::start().await;
+        let code = |text: &str| if text == PASS { 0 } else { 101 };
+        let script = wrapper_sandbox(
+            &server,
+            plan(&[
+                ("before", Some((code(before), before))),
+                ("run1", Some((code(after), after))),
+            ]),
+        )
+        .await;
+        let agent = AgentBox::new(http_client().unwrap(), config(&server));
+        let result = verify(&agent, prove_request(CODE_AND_TEST_DIFF), 10)
+            .await
+            .unwrap();
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["verdict"], verdict, "{value}");
+        assert_eq!(result.verified, verified, "{verdict}");
+        assert_eq!(value["before"]["passed"], before == PASS);
+        assert_eq!(value["before_with_patch_tests"], true);
+        assert_eq!(result.evidence_receipt.verdict.as_deref(), Some(verdict));
+        assert!(result.evidence_receipt.verify().unwrap());
+        assert_eq!(result.checks.runs.len(), 1);
+        if !verified {
+            assert_eq!(result.checks.failure_id, result.checks.runs[0].failure_id);
+        }
+        let uploaded = script.get();
+        let order: Vec<usize> = [
+            "git apply --check .airgap/tests.diff && git apply .airgap/tests.diff",
+            "\"$o/before\"",
+            "git apply --check .airgap/code.diff && git apply .airgap/code.diff",
+            "\"$o/run1\"",
+        ]
+        .iter()
+        .map(|needle| {
+            uploaded
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle}: {uploaded}"))
+        })
+        .collect();
+        assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{uploaded}");
+        assert!(!uploaded.contains(".airgap/patch.diff"), "{uploaded}");
+        agent.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn prove_fix_without_test_files_runs_the_base_tests_first() {
+    let server = MockServer::start().await;
+    let script = wrapper_sandbox(
+        &server,
+        plan(&[("before", Some((101, FAIL))), ("run1", Some((0, PASS)))]),
+    )
+    .await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let result = verify(&agent, prove_request(DIFF), 10).await.unwrap();
+    let value = serde_json::to_value(&result).unwrap();
+    assert_eq!(value["verdict"], "PROVEN_FIX", "{value}");
+    assert_eq!(value["before_with_patch_tests"], false);
+    let uploaded = script.get();
+    assert!(!uploaded.contains("tests.diff"), "{uploaded}");
+    assert!(
+        uploaded.find("\"$o/before\"").unwrap()
+            < uploaded
+                .find("git apply --check .airgap/patch.diff")
+                .unwrap(),
+        "{uploaded}"
+    );
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn prove_fix_fails_closed_on_setup_errors_and_cut_off_runs() {
+    let cases: [(Plan, &str); 3] = [
+        (
+            plan(&[(
+                "tests-apply",
+                Some((1, "error: tests/t.rs: already exists\n")),
+            )]),
+            "PATCH_NOT_APPLIED",
+        ),
+        (
+            plan(&[
+                ("before", Some((101, FAIL))),
+                ("apply", Some((1, "error: patch failed\n"))),
+            ]),
+            "PATCH_NOT_APPLIED",
+        ),
+        (
+            plan(&[("before", Some((101, FAIL))), ("run1", None)]),
+            "INCONCLUSIVE",
+        ),
+    ];
+    for (steps, verdict) in cases {
+        let server = MockServer::start().await;
+        wrapper_sandbox(&server, steps).await;
+        let agent = AgentBox::new(http_client().unwrap(), config(&server));
+        let result = verify(&agent, prove_request(CODE_AND_TEST_DIFF), 10)
+            .await
+            .unwrap();
+        let value = serde_json::to_value(&result).unwrap();
+        assert_eq!(value["verdict"], verdict, "{value}");
+        assert!(!result.verified && !result.command_passed);
+        assert_eq!(result.evidence_receipt.verdict.as_deref(), Some(verdict));
+        agent.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn verify_without_prove_fix_reports_no_verdict() {
+    let server = MockServer::start().await;
+    wrapper_sandbox(
+        &server,
+        plan(&[("run1", Some((0, PASS))), ("run2", Some((0, PASS)))]),
+    )
+    .await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let result = verify(&agent, verify_request(Some(2)), 10).await.unwrap();
+    let value = serde_json::to_value(&result).unwrap();
+    assert!(
+        value.get("verdict").is_none() && value.get("before").is_none(),
+        "{value}"
+    );
+    assert!(result.evidence_receipt.verdict.is_none());
     agent.shutdown().await;
 }
