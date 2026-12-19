@@ -87,6 +87,7 @@ async fn pr_verify_blocks_on_malicious_injection_before_launching_sandbox() {
             allow_install_scripts: false,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         },
     )
     .await
@@ -182,6 +183,7 @@ async fn pr_verify_blocks_on_high_risk_postinstall_manifest() {
             allow_install_scripts: false,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         },
     )
     .await
@@ -318,6 +320,7 @@ async fn pr_verify_runs_single_script_and_parses_vitest_summary() {
             allow_install_scripts: false,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         },
     )
     .await
@@ -394,6 +397,7 @@ async fn pr_verify_surfaces_github_rate_limit_and_fails_closed_on_manifest_error
             allow_install_scripts: false,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         },
     )
     .await
@@ -478,6 +482,7 @@ async fn pr_verify_surfaces_github_rate_limit_and_fails_closed_on_manifest_error
             allow_install_scripts: false,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         },
     )
     .await
@@ -523,6 +528,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
             allow_install_scripts: false,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         },
     )
     .await
@@ -586,6 +592,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
             allow_install_scripts: false,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         },
     )
     .await
@@ -639,6 +646,7 @@ async fn pr_verify_blocks_hook_files_over_300_files_and_nul_commands() {
             allow_install_scripts: false,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         },
     )
     .await

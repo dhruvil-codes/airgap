@@ -280,6 +280,29 @@ async fn run_process(
     }
 }
 
+/// Atomically replaces a running E2B sandbox's network configuration to block all egress.
+pub async fn lock_network(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
+    let response = client
+        .put(format!(
+            "{}/sandboxes/{}/network",
+            config.e2b_api_url, sandbox.id
+        ))
+        .header("X-API-Key", api_key(config)?)
+        .json(&json!({
+            "allow_internet_access": false,
+            "denyOut": ["0.0.0.0/0"],
+        }))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|_| anyhow!("E2B PUT /sandboxes/.../network: network request failed"))?;
+    if response.status().is_success() {
+        return Ok(());
+    }
+    let _ = response_json(response, "E2B PUT /sandboxes/.../network").await?;
+    bail!("E2B PUT /sandboxes/.../network failed")
+}
+
 pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
     for attempt in 0..5 {
         let response = client

@@ -1314,3 +1314,302 @@ async fn vercel_network_none_and_cmd_poll_fallback() {
         1
     );
 }
+
+fn two_phase_request(
+    setup_command: Option<&str>,
+    lock_network: Option<bool>,
+) -> airgap::tools::sandbox::SandboxRequest {
+    airgap::tools::sandbox::SandboxRequest {
+        command: "python main.py".into(),
+        files: Some(files()),
+        dir: None,
+        git_ref: None,
+        image: None,
+        timeout_secs: Some(30),
+        keep_alive_secs: None,
+        sandbox_id: None,
+        network: Some(NetworkPolicy::Allow(NetworkAllowlist {
+            allow: vec!["preset:pypi".into()],
+        })),
+        max_output_chars: None,
+        repeat: None,
+        seed: None,
+        include_binary: None,
+        replay: None,
+        setup_command: setup_command.map(str::to_owned),
+        lock_network_after_setup: lock_network,
+    }
+}
+
+#[tokio::test]
+async fn e2b_two_phase_network_lock_disconnects_outbound_between_setup_and_run() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/sandboxes/e2b-box/network"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let agent = agentbox(e2b_config(&server));
+    let res = airgap::tools::sandbox::run(
+        &agent,
+        two_phase_request(Some("pip install -r requirements.txt"), Some(true)),
+        30,
+    )
+    .await
+    .unwrap();
+    assert!(res.execution.passed);
+    assert!(res.checks.network_locked_for_run);
+
+    let lock_reqs = requests(&server, "PUT", "/sandboxes/e2b-box/network").await;
+    assert_eq!(lock_reqs.len(), 1);
+    assert_eq!(header(&lock_reqs[0], "x-api-key"), "e2b-test-key");
+    let body: Value = lock_reqs[0].body_json().unwrap();
+    assert_eq!(body["allow_internet_access"], json!(false));
+    assert_eq!(body["denyOut"], json!(["0.0.0.0/0"]));
+
+    // Ensure PUT /network happened strictly AFTER setup process start and BEFORE main process start.
+    let all = server.received_requests().await.unwrap();
+    let lock_pos = all
+        .iter()
+        .position(|r| r.method.as_str() == "PUT" && r.url.path() == "/sandboxes/e2b-box/network")
+        .unwrap();
+    let proc_positions: Vec<usize> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.method.as_str() == "POST" && r.url.path() == "/process.Process/Start")
+        .map(|(i, _)| i)
+        .collect();
+    assert!(
+        proc_positions.len() >= 3,
+        "expected at least 3 process starts, got {proc_positions:?}"
+    );
+    assert!(proc_positions[proc_positions.len() - 2] < lock_pos);
+    assert!(*proc_positions.last().unwrap() > lock_pos);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn e2b_two_phase_setup_failure_short_circuits_without_locking_or_running_phase2() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/sandboxes/e2b-box/network"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let agent = agentbox(e2b_config(&server));
+    let res =
+        airgap::tools::sandbox::run(&agent, two_phase_request(Some("fail-run"), Some(true)), 30)
+            .await
+            .unwrap();
+    assert!(!res.execution.passed);
+    assert_eq!(res.execution.exit_code, 3);
+    assert!(!res.checks.network_locked_for_run);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn daytona_two_phase_network_lock_posts_network_settings() {
+    let server = MockServer::start().await;
+    daytona_provider(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/sandbox/daytona-box/network-settings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let agent = agentbox(daytona_config(&server));
+    let res = airgap::tools::sandbox::run(
+        &agent,
+        two_phase_request(Some("pip install -r requirements.txt"), Some(true)),
+        30,
+    )
+    .await
+    .unwrap();
+    assert!(res.execution.passed);
+    assert!(res.checks.network_locked_for_run);
+
+    let lock_reqs = requests(&server, "POST", "/sandbox/daytona-box/network-settings").await;
+    assert_eq!(lock_reqs.len(), 1);
+    assert_eq!(
+        header(&lock_reqs[0], "authorization"),
+        "Bearer daytona-test-key"
+    );
+    let body: Value = lock_reqs[0].body_json().unwrap();
+    assert_eq!(body, json!({"networkBlockAll": true}));
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn vercel_two_phase_network_lock_posts_deny_all_network_policy() {
+    let server = MockServer::start().await;
+    vercel_provider(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/v2/sandboxes/sessions/sbx_sess_1/network-policy"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let agent = agentbox(vercel_config(&server));
+    let res = airgap::tools::sandbox::run(
+        &agent,
+        two_phase_request(Some("pip install -r requirements.txt"), Some(true)),
+        30,
+    )
+    .await
+    .unwrap();
+    assert!(res.execution.passed);
+    assert!(res.checks.network_locked_for_run);
+
+    let lock_reqs = requests(
+        &server,
+        "POST",
+        "/v2/sandboxes/sessions/sbx_sess_1/network-policy",
+    )
+    .await;
+    assert_eq!(lock_reqs.len(), 1);
+    assert_eq!(lock_reqs[0].url.query(), Some("teamId=team_test"));
+    assert_eq!(
+        header(&lock_reqs[0], "authorization"),
+        "Bearer vercel-test-token"
+    );
+    let body: Value = lock_reqs[0].body_json().unwrap();
+    assert_eq!(body, json!({"mode": "deny-all"}));
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn two_phase_network_lock_fails_closed_on_unsupported_backends_and_bad_inputs() {
+    let server = MockServer::start().await;
+    let e2b_agent = agentbox(e2b_config(&server));
+    let err = airgap::tools::sandbox::run(&e2b_agent, two_phase_request(None, Some(true)), 30)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        err.contains("lock_network_after_setup requires setup_command"),
+        "{err}"
+    );
+
+    let runloop_agent = agentbox(runloop_config(&server));
+    let err = airgap::tools::sandbox::run(
+        &runloop_agent,
+        two_phase_request(Some("pip install ."), Some(true)),
+        30,
+    )
+    .await
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(err.contains("two-phase network lock"), "{err}");
+
+    let blaxel_agent = agentbox(blaxel_config(&server));
+    let err = airgap::tools::sandbox::run(
+        &blaxel_agent,
+        two_phase_request(Some("pip install ."), Some(true)),
+        30,
+    )
+    .await
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(err.contains("two-phase network lock"), "{err}");
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+    e2b_agent.shutdown().await;
+    runloop_agent.shutdown().await;
+    blaxel_agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn pr_verify_with_lock_network_for_tests_locks_e2b_between_clone_and_tests() {
+    use airgap::gmi::maas::Maas;
+    use airgap::tools::pr::{verify_pr_with_api_base, PrStatus, PrVerifyRequest};
+
+    let server = MockServer::start().await;
+    provider(&server).await;
+    Mock::given(method("PUT"))
+        .and(path("/sandboxes/e2b-box/network"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let sha = "abcdef1234567890abcdef1234567890abcdef12";
+    Mock::given(method("GET"))
+        .and(path("/repos/org/repo/pulls/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "title": "fix: offline tests",
+            "body": "clean PR",
+            "head": {"sha": sha},
+            "base": {"ref": "main", "repo": {"language": "Python"}}
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/org/repo/pulls/7/files"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"filename": "app.py", "patch": "@@ -1 +1 @@\n-x=1\n+x=2\n"}
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": r#"{"is_safe":true,"threat_level":"clean","findings":[]}"#}
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let mut raw_cfg = e2b_config(&server);
+    raw_cfg.maas_key = Some("maas-test-key".into());
+    raw_cfg.maas_base_url = server.uri();
+    let cfg = Arc::new(raw_cfg);
+    let client = http_client().unwrap();
+    let agent = AgentBox::new(client.clone(), cfg.clone());
+    let maas = Maas::new(client.clone(), cfg);
+
+    let res = verify_pr_with_api_base(
+        &client,
+        &server.uri(),
+        None,
+        &agent,
+        &maas,
+        "model",
+        30,
+        PrVerifyRequest {
+            pr_url: Some("https://github.com/org/repo/pull/7".into()),
+            test_command: Some("pytest".into()),
+            timeout_secs: Some(30),
+            lock_network_for_tests: true,
+            ..PrVerifyRequest::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(res.status, PrStatus::Verified);
+    assert!(res.verified);
+    assert!(res.network_locked_for_tests);
+    assert!(res
+        .pr_comment_markdown
+        .contains("Outbound internet was blocked during test execution."));
+    assert_eq!(
+        requests(&server, "PUT", "/sandboxes/e2b-box/network")
+            .await
+            .len(),
+        1
+    );
+    agent.shutdown().await;
+}

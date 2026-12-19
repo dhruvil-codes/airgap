@@ -151,10 +151,39 @@ impl AgentBox {
         timeout_seconds: u64,
         keep_alive_secs: u64,
     ) -> Result<(ExecutionResult, KeptSandbox)> {
+        self.start_snapshot_with_setup(
+            command,
+            None,
+            snapshot,
+            image,
+            timeout_seconds,
+            keep_alive_secs,
+        )
+        .await
+        .map(|(execution, kept, _)| (execution, kept))
+    }
+
+    pub(crate) async fn start_snapshot_with_setup(
+        &self,
+        command: String,
+        setup: Option<super::SetupPhase>,
+        snapshot: crate::tools::snapshot::Snapshot,
+        image: Option<String>,
+        timeout_seconds: u64,
+        keep_alive_secs: u64,
+    ) -> Result<(ExecutionResult, KeptSandbox, bool)> {
         let files = snapshot.files;
         self.check_timeout(timeout_seconds)?;
         validate_keep_alive(keep_alive_secs)?;
         validate_command(&command)?;
+        if let Some(phase) = &setup {
+            validate_command(&phase.command)?;
+            self.honeytokens
+                .check_outgoing("the setup command", &phase.command)?;
+            if phase.lock_network {
+                crate::backend::check_two_phase_network(&self.config)?;
+            }
+        }
         validate_files(&files)?;
         self.check_upload(&command, &files)?;
         self.config.compute_ready()?;
@@ -195,22 +224,30 @@ impl AgentBox {
         self.jobs.spawn(async move {
             let _reservation = reservation;
             let result = async {
+                let mut locked = false;
                 let (execution, task_id) = this
                     .run_job(
                         command,
+                        setup,
                         archive,
                         image.clone(),
                         timeout_seconds,
                         true,
                         worker_cancel,
                         &mut None,
+                        &mut locked,
                     )
                     .await?;
                 let task_id = task_id.context("sandbox was not kept")?;
+                let kept_network = if locked {
+                    crate::network::NetworkPolicy::Mode(crate::network::NetworkMode::None)
+                } else {
+                    this.network.clone()
+                };
                 // Check shutdown under the reaper's registry lock so a VM cannot be
                 // registered after the final shutdown drain exits.
-                match this.register(task_id, image, keep_alive_secs, permit) {
-                    Ok(info) => Ok((execution, info)),
+                match this.register(task_id, image, kept_network, keep_alive_secs, permit) {
+                    Ok(info) => Ok((execution, info, locked)),
                     Err(sandbox) => {
                         let _ = tokio::time::timeout(
                             Duration::from_secs(30),
@@ -423,6 +460,7 @@ impl AgentBox {
         &self,
         sandbox: SandboxHandle,
         image: String,
+        network: crate::network::NetworkPolicy,
         keep_alive_secs: u64,
         permit: OwnedSemaphorePermit,
     ) -> std::result::Result<KeptSandbox, SandboxHandle> {
@@ -436,7 +474,7 @@ impl AgentBox {
             owner: self.owner.clone(),
             sandbox,
             image,
-            network: self.network.clone(),
+            network,
             config: self.config.clone(),
             created: now,
             keep_alive: Duration::from_secs(keep_alive_secs),

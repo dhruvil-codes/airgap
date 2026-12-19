@@ -83,6 +83,19 @@ pub struct SandboxRequest {
     /// command, image, network, seed, repeat and timeout. Records only fresh runs from dir,
     /// git_ref or no source; no token when a recorded input looks like a secret.
     pub replay: Option<bool>,
+    /// Optional Phase 1 setup command run in /workspace before `command` (e.g. "npm ci",
+    /// "pip install -r requirements.txt", "cargo fetch --locked"). Runs with the sandbox's
+    /// initial `network` policy; if it exits non-zero, `command` does not run. Cannot be
+    /// combined with `sandbox_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_command: Option<String>,
+    /// Block all outbound internet (`network: "none"`) after `setup_command` succeeds and
+    /// before `command` runs. Requires `setup_command` and cannot be combined with
+    /// `sandbox_id`. Enforced at the hypervisor or container engine layer on E2B, Daytona,
+    /// Vercel, Docker, Podman (netavark) and SSH docker mode; unsupported backends fail
+    /// closed before starting a sandbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_network_after_setup: Option<bool>,
 }
 
 /// Result of `airgap_sandbox_run`; the kept-sandbox fields appear only when the VM stays open.
@@ -131,6 +144,10 @@ pub struct RunChecks {
     /// when none could be split from the code changes and the base tests ran alone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before_with_patch_tests: Option<bool>,
+    /// True when outbound internet was locked (`network: "none"`) after `setup_command` and
+    /// before `command` ran.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub network_locked_for_run: bool,
 }
 
 /// Judges a wrapper run: rewrites stdout into labelled sections, fails the execution unless
@@ -324,35 +341,62 @@ async fn run_with(
         })
         .transpose()?
         .flatten();
+    let lock_after_setup = request.lock_network_after_setup == Some(true);
+    if lock_after_setup {
+        ensure!(
+            request.setup_command.is_some(),
+            "lock_network_after_setup requires setup_command"
+        );
+    }
+    if request.sandbox_id.is_some() {
+        ensure!(
+            request.setup_command.is_none() && !lock_after_setup,
+            "setup_command and lock_network_after_setup apply only to new sandboxes, not sandbox_id reuse"
+        );
+    }
+    let setup = request
+        .setup_command
+        .map(|command| crate::gmi::agentbox::SetupPhase {
+            command,
+            lock_network: lock_after_setup,
+        });
     let limit = output_limit(request.max_output_chars)?;
-    let (execution, sandbox) = match (request.sandbox_id, request.keep_alive_secs) {
+    let (execution, sandbox, network_locked) = match (request.sandbox_id, request.keep_alive_secs) {
         (Some(id), keep_alive) => {
             let (execution, kept) = agentbox
                 .reuse_snapshot(&id, command, snapshot, request.image, timeout, keep_alive)
                 .await?;
-            (execution, Some(kept))
+            (execution, Some(kept), false)
         }
         (None, Some(keep_alive)) => {
-            let (execution, kept) = agentbox
-                .start_snapshot(command, snapshot, request.image, timeout, keep_alive)
+            let (execution, kept, locked) = agentbox
+                .start_snapshot_with_setup(
+                    command,
+                    setup,
+                    snapshot,
+                    request.image,
+                    timeout,
+                    keep_alive,
+                )
                 .await?;
-            (execution, Some(kept))
+            (execution, Some(kept), locked)
         }
-        (None, None) => (
-            agentbox
-                .run_snapshot(command, snapshot, request.image, timeout)
-                .await?,
-            None,
-        ),
+        (None, None) => {
+            let (execution, locked) = agentbox
+                .run_snapshot_with_setup(command, setup, snapshot, request.image, timeout)
+                .await?;
+            (execution, None, locked)
+        }
     };
     let mut execution = execution;
-    let checks = match nonce {
+    let mut checks = match nonce {
         Some(nonce) => judge_runs(&mut execution, &nonce, repeat, request.seed).1,
         None => RunChecks {
             failure_id: execution_failure_id(&execution),
             ..Default::default()
         },
     };
+    checks.network_locked_for_run = network_locked;
     let output_compacted = compact_execution(&mut execution, limit);
     Ok(RunResult {
         execution,
@@ -606,6 +650,8 @@ pub async fn verify(
                     seed: None,
                     include_binary: None,
                     replay: None,
+                    setup_command: None,
+                    lock_network_after_setup: None,
                 },
                 default_timeout,
             )

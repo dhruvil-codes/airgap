@@ -307,6 +307,8 @@ fn dir_request(
         network: None,
         include_binary,
         replay: None,
+        setup_command: None,
+        lock_network_after_setup: None,
     }
 }
 

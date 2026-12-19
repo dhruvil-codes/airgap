@@ -47,8 +47,16 @@ pub use upload::{
 const CLEANUP_WARNING: &str =
     "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)";
 
+/// Phase 1 setup command executed in `/workspace` before the main command, with optional
+/// hypervisor/container-engine network lockdown (`network: "none"`) in between.
+#[derive(Clone, Debug)]
+pub(crate) struct SetupPhase {
+    pub command: String,
+    pub lock_network: bool,
+}
+
 /// Where a one-shot job sends its result early when cleanup runs in the background.
-type Delivery = Option<oneshot::Sender<Result<ExecutionResult>>>;
+type Delivery = Option<oneshot::Sender<Result<(ExecutionResult, bool)>>>;
 
 /// Status polls start fast because most short commands finish within a second.
 fn poll_delay(elapsed: Duration) -> Duration {
@@ -322,9 +330,30 @@ impl AgentBox {
         image: Option<String>,
         timeout_seconds: u64,
     ) -> Result<ExecutionResult> {
+        self.run_snapshot_with_setup(command, None, snapshot, image, timeout_seconds)
+            .await
+            .map(|(execution, _)| execution)
+    }
+
+    pub(crate) async fn run_snapshot_with_setup(
+        &self,
+        command: String,
+        setup: Option<SetupPhase>,
+        snapshot: crate::tools::snapshot::Snapshot,
+        image: Option<String>,
+        timeout_seconds: u64,
+    ) -> Result<(ExecutionResult, bool)> {
         let files = snapshot.files;
         self.check_timeout(timeout_seconds)?;
         validate_command(&command)?;
+        if let Some(phase) = &setup {
+            validate_command(&phase.command)?;
+            self.honeytokens
+                .check_outgoing("the setup command", &phase.command)?;
+            if phase.lock_network {
+                backend::check_two_phase_network(&self.config)?;
+            }
+        }
         validate_files(&files)?;
         self.check_upload(&command, &files)?;
         self.config.compute_ready()?;
@@ -347,19 +376,22 @@ impl AgentBox {
         self.jobs.spawn(async move {
             // Held until the sandbox is deleted, including a background deletion.
             let _permit = permit;
+            let mut locked = false;
             let mut sender = Some(sender);
             let result = this
                 .run_job(
                     command,
+                    setup,
                     archive,
                     image,
                     timeout_seconds,
                     false,
                     worker_cancel,
                     &mut sender,
+                    &mut locked,
                 )
                 .await
-                .map(|(execution, _)| execution);
+                .map(|(execution, _)| (execution, locked));
             if let Some(sender) = sender {
                 let _ = sender.send(result);
             }
@@ -378,13 +410,60 @@ impl AgentBox {
         image: String,
         timeout_seconds: u64,
     ) -> Result<ExecutionResult> {
+        self.run_scripts_internal(script, None, false, image, timeout_seconds)
+            .await
+            .map(|(execution, _)| execution)
+    }
+
+    /// Runs a Phase 1 setup script (with initial `network`), optionally locks all outbound
+    /// egress (`network: "none"`) at the hypervisor/container layer, then runs a Phase 2 test
+    /// script inside the same sandbox. Returns `(execution, network_was_locked)`.
+    pub async fn run_two_phase_scripts(
+        &self,
+        setup_script: String,
+        test_script: String,
+        lock_network: bool,
+        image: String,
+        timeout_seconds: u64,
+    ) -> Result<(ExecutionResult, bool)> {
+        self.run_scripts_internal(
+            setup_script,
+            Some(test_script),
+            lock_network,
+            image,
+            timeout_seconds,
+        )
+        .await
+    }
+
+    async fn run_scripts_internal(
+        &self,
+        first_script: String,
+        second_script: Option<String>,
+        lock_network: bool,
+        image: String,
+        timeout_seconds: u64,
+    ) -> Result<(ExecutionResult, bool)> {
         self.check_timeout(timeout_seconds)?;
         ensure!(
-            !script.trim().is_empty() && script.len() <= 128 * 1024 && !script.contains('\0'),
+            !first_script.trim().is_empty()
+                && first_script.len() <= 128 * 1024
+                && !first_script.contains('\0'),
             "script must contain 1..131072 bytes without NUL"
         );
         self.honeytokens
-            .check_outgoing("the sandbox script", &script)?;
+            .check_outgoing("the sandbox script", &first_script)?;
+        if let Some(second) = &second_script {
+            ensure!(
+                !second.trim().is_empty() && second.len() <= 128 * 1024 && !second.contains('\0'),
+                "phase 2 script must contain 1..131072 bytes without NUL"
+            );
+            self.honeytokens
+                .check_outgoing("the phase 2 sandbox script", second)?;
+            if lock_network {
+                backend::check_two_phase_network(&self.config)?;
+            }
+        }
         self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
         ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
@@ -402,10 +481,21 @@ impl AgentBox {
         // A cancelled MCP caller cancels execution immediately while cleanup still runs to completion.
         self.jobs.spawn(async move {
             let _permit = permit;
+            let mut locked = false;
             let mut sender = Some(sender);
             let result = this
-                .run_script_job(script, image, timeout_seconds, worker_cancel, &mut sender)
-                .await;
+                .run_script_job(
+                    first_script,
+                    second_script,
+                    lock_network,
+                    image,
+                    timeout_seconds,
+                    worker_cancel,
+                    &mut sender,
+                    &mut locked,
+                )
+                .await
+                .map(|execution| (execution, locked));
             if let Some(sender) = sender {
                 let _ = sender.send(result);
             }
@@ -431,12 +521,14 @@ impl AgentBox {
     async fn run_job(
         &self,
         command: String,
+        setup: Option<SetupPhase>,
         archive: Vec<u8>,
         image: String,
         seconds: u64,
         keep: bool,
         cancel: CancellationToken,
         early: &mut Delivery,
+        network_locked: &mut bool,
     ) -> Result<(ExecutionResult, Option<SandboxHandle>)> {
         let mut sandbox = None;
         let start = Instant::now();
@@ -459,12 +551,43 @@ impl AgentBox {
             self.report_progress(format!("Uploading workspace to {backend_name} sandbox"))
                 .await;
             self.upload(&id, archive).await?;
-            let setup = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
-            ensure!(setup.exit_code == 0, "remote workspace extraction failed");
-            let run_label = format!("Running command in {backend_name} sandbox");
+            let extract = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
+            ensure!(extract.exit_code == 0, "remote workspace extraction failed");
+            let mut remaining = seconds;
+            if let Some(phase) = setup {
+                let setup_label = format!("Running setup command in {backend_name} sandbox");
+                self.report_progress(setup_label.clone()).await;
+                let setup_started = Instant::now();
+                let setup_res = {
+                    let _heartbeat = self
+                        .progress
+                        .spawn_heartbeat(setup_label, HEARTBEAT_INTERVAL);
+                    self.execute_in_workspace(&id, &phase.command, remaining)
+                        .await?
+                };
+                if !setup_res.passed {
+                    return Ok(setup_res);
+                }
+                remaining = remaining
+                    .saturating_sub(setup_started.elapsed().as_secs())
+                    .max(1);
+                if phase.lock_network {
+                    self.report_progress(format!(
+                        "Locking {backend_name} sandbox network before main command"
+                    ))
+                    .await;
+                    backend::lock_network(&self.client, &self.config, &id).await?;
+                    *network_locked = true;
+                }
+            }
+            let run_label = if *network_locked {
+                format!("Running command in {backend_name} sandbox (network locked)")
+            } else {
+                format!("Running command in {backend_name} sandbox")
+            };
             self.report_progress(run_label.clone()).await;
             let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
-            self.execute_in_workspace(&id, &command, seconds).await
+            self.execute_in_workspace(&id, &command, remaining).await
         };
         let req_cancel = self.request_cancel.clone();
         let req_cancelled = async move {
@@ -487,19 +610,24 @@ impl AgentBox {
                     self.report_progress(format!("Cleaning up {backend_name} sandbox"))
                         .await;
                 }
-                self.finalize_job(result, sandbox.as_ref(), start, early)
+                self.finalize_job(result, sandbox.as_ref(), start, early, *network_locked)
                     .await
                     .map(|execution| (execution, None))
             }
         }
     }
+
+    #[allow(clippy::too_many_arguments)]
     async fn run_script_job(
         &self,
-        script: String,
+        first_script: String,
+        second_script: Option<String>,
+        lock_network: bool,
         image: String,
         seconds: u64,
         cancel: CancellationToken,
         early: &mut Delivery,
+        network_locked: &mut bool,
     ) -> Result<ExecutionResult> {
         let mut sandbox = None;
         let start = Instant::now();
@@ -513,10 +641,55 @@ impl AgentBox {
                 .await;
             self.wait_ready(&mut id).await?;
             sandbox = Some(id.clone());
-            let run_label = format!("Running verification script in {backend_name} sandbox");
-            self.report_progress(run_label.clone()).await;
-            let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
-            self.run_archived(&id, "airgap-run", script, seconds).await
+            match second_script {
+                None => {
+                    let run_label =
+                        format!("Running verification script in {backend_name} sandbox");
+                    self.report_progress(run_label.clone()).await;
+                    let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
+                    self.run_archived(&id, "airgap-run", first_script, seconds)
+                        .await
+                }
+                Some(test_script) => {
+                    let setup_label = format!(
+                        "Running setup phase (clone/install/build) in {backend_name} sandbox"
+                    );
+                    self.report_progress(setup_label.clone()).await;
+                    let setup_started = Instant::now();
+                    let setup_res = {
+                        let _heartbeat = self
+                            .progress
+                            .spawn_heartbeat(setup_label, HEARTBEAT_INTERVAL);
+                        self.run_archived(&id, "airgap-setup", first_script, seconds)
+                            .await?
+                    };
+                    if !setup_res.passed {
+                        return Ok(setup_res);
+                    }
+                    let remaining = seconds
+                        .saturating_sub(setup_started.elapsed().as_secs())
+                        .max(1);
+                    if lock_network {
+                        self.report_progress(format!(
+                            "Locking {backend_name} sandbox network before running tests"
+                        ))
+                        .await;
+                        backend::lock_network(&self.client, &self.config, &id).await?;
+                        *network_locked = true;
+                    }
+                    let test_label = if *network_locked {
+                        format!("Running tests in {backend_name} sandbox (network locked)")
+                    } else {
+                        format!("Running tests in {backend_name} sandbox")
+                    };
+                    self.report_progress(test_label.clone()).await;
+                    let _heartbeat = self
+                        .progress
+                        .spawn_heartbeat(test_label, HEARTBEAT_INTERVAL);
+                    self.run_archived(&id, "airgap-test", test_script, remaining)
+                        .await
+                }
+            }
         };
         let req_cancel = self.request_cancel.clone();
         let req_cancelled = async move {
@@ -536,7 +709,7 @@ impl AgentBox {
             self.report_progress(format!("Cleaning up {backend_name} sandbox"))
                 .await;
         }
-        self.finalize_job(result, sandbox.as_ref(), start, early)
+        self.finalize_job(result, sandbox.as_ref(), start, early, *network_locked)
             .await
     }
 
@@ -629,12 +802,13 @@ impl AgentBox {
         sandbox: Option<&SandboxHandle>,
         start: Instant,
         early: &mut Delivery,
+        network_locked: bool,
     ) -> Result<ExecutionResult> {
         // Successful results go back first; failures (tripwires included) wait for the delete.
         if let (true, Some(_), Ok(execution)) = (self.background_cleanup, sandbox, &result) {
             if let Some(sender) = early.take() {
                 let execution = self.priced(execution.clone(), start);
-                let _ = sender.send(Ok(execution.clone()));
+                let _ = sender.send(Ok((execution.clone(), network_locked)));
                 let cleanup =
                     tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
                 if !matches!(cleanup, Ok(Ok(()))) {

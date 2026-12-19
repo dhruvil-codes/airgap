@@ -364,6 +364,7 @@ fn pr_target_parsing_rejects_non_github_and_traversal() {
         allow_install_scripts: false,
         network: None,
         osv: true,
+        lock_network_for_tests: false,
     };
     let target = parse_pr_target(&req).unwrap();
     assert_eq!(target.owner, "Nano-Collective");

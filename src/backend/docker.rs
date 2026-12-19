@@ -237,6 +237,74 @@ impl Engine {
         Err(failure(&format!("{} rm", self.label), &output))
     }
 
+    /// Disconnects every non-`none` container network from a running container and verifies
+    /// none remain attached. Fails closed on rootless engines with no named networks.
+    pub async fn disconnect_network(&self, sandbox: &SandboxHandle) -> Result<()> {
+        let inspect_args = strings(&[
+            "inspect",
+            "--format",
+            "{{.HostConfig.NetworkMode}}|{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}",
+            &sandbox.id,
+        ]);
+        let inspect = self.run(inspect_args, None).await?;
+        if inspect.exit_code != 0 {
+            return Err(failure(&format!("{} inspect", self.label), &inspect));
+        }
+        let stdout = String::from_utf8_lossy(&inspect.stdout);
+        let (already_none, networks) = parse_attached_networks(&stdout)?;
+        if already_none && networks.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            !networks.is_empty(),
+            "cannot lock network on {} container: no named container networks are attached (e.g. rootless slirp4netns/pasta); use Docker, rootful Podman with netavark, E2B, Daytona or Vercel for two-phase network lockdown",
+            self.label
+        );
+        for net in &networks {
+            let out = self
+                .run(
+                    strings(&["network", "disconnect", "-f", net, &sandbox.id]),
+                    None,
+                )
+                .await?;
+            if out.exit_code != 0 {
+                return Err(failure(
+                    &format!("{} network disconnect {net}", self.label),
+                    &out,
+                ));
+            }
+        }
+        let verify = self
+            .run(
+                strings(&[
+                    "inspect",
+                    "--format",
+                    "{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}",
+                    &sandbox.id,
+                ]),
+                None,
+            )
+            .await?;
+        if verify.exit_code != 0 {
+            return Err(failure(
+                &format!("{} inspect after disconnect", self.label),
+                &verify,
+            ));
+        }
+        let verify_text = String::from_utf8_lossy(&verify.stdout);
+        let remaining: Vec<&str> = verify_text
+            .split_whitespace()
+            .filter(|name| *name != "none")
+            .collect();
+        ensure!(
+            remaining.is_empty(),
+            "{} container still has attached network(s) after lockdown: {}",
+            self.label,
+            remaining.join(", ")
+        );
+        Ok(())
+    }
+
     /// True when the engine answers (the daemon for Docker, the machine for Podman).
     pub async fn reachable(&self) -> bool {
         let args = if self.binary == "podman" {
@@ -284,6 +352,22 @@ pub fn runtime_boundary(runtime: Option<&str>, kernel_owner: &str) -> String {
             "runs under OCI runtime {name}; airgap does not know what isolation it adds over a plain container"
         ),
     }
+}
+
+/// Parses `{{.HostConfig.NetworkMode}}|{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}`.
+/// Returns `(already_none, networks_to_disconnect)`.
+pub fn parse_attached_networks(inspect_output: &str) -> Result<(bool, Vec<String>)> {
+    let trimmed = inspect_output.trim();
+    let (mode, list) = trimmed
+        .split_once('|')
+        .context("unexpected container inspect output when reading attached networks")?;
+    let already_none = mode.trim().eq_ignore_ascii_case("none");
+    let networks = list
+        .split_whitespace()
+        .filter(|name| !name.eq_ignore_ascii_case("none"))
+        .map(str::to_owned)
+        .collect();
+    Ok((already_none, networks))
 }
 
 /// `docker run` arguments for the local Docker engine without an OCI runtime override.
@@ -455,5 +539,27 @@ mod tests {
             args[4],
             r#"'docker' 'exec' 'abc' 'sh' '-c' 'echo '"'"'hi'"'"'; ls'"#
         );
+    }
+
+    #[test]
+    fn parse_attached_networks_handles_bridge_multi_none_and_empty() {
+        assert_eq!(
+            parse_attached_networks("default|bridge \n").unwrap(),
+            (false, vec!["bridge".to_owned()])
+        );
+        assert_eq!(
+            parse_attached_networks("bridge|custom bridge \n").unwrap(),
+            (false, vec!["custom".to_owned(), "bridge".to_owned()])
+        );
+        assert_eq!(
+            parse_attached_networks("none|none \n").unwrap(),
+            (true, vec![])
+        );
+        assert_eq!(
+            parse_attached_networks("slirp4netns|\n").unwrap(),
+            (false, vec![])
+        );
+        assert_eq!(parse_attached_networks("pasta|").unwrap(), (false, vec![]));
+        assert!(parse_attached_networks("missing-delimiter").is_err());
     }
 }

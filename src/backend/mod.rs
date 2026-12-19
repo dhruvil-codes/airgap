@@ -79,6 +79,41 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
     network.ensure_enforceable(config.backend)
 }
 
+/// Fails when the configured backend cannot lock down egress (`network: "none"`) on an
+/// already-running sandbox between Phase 1 (install/setup) and Phase 2 (run/test).
+pub fn check_two_phase_network(config: &Config) -> Result<()> {
+    let supported = match config.backend {
+        Backend::E2b | Backend::Daytona | Backend::Vercel | Backend::Docker | Backend::Podman => {
+            true
+        }
+        Backend::Ssh => config.ssh_mode == ssh::SshMode::Docker,
+        Backend::AgentBox | Backend::Runloop | Backend::Blaxel | Backend::Apple => false,
+    };
+    if supported {
+        return Ok(());
+    }
+    bail!(
+        "two-phase network lockdown is not supported by backend {} (or AIRGAP_SSH_MODE=direct). Backends that can block outbound internet on a running sandbox after setup: e2b, daytona, vercel, docker, podman (netavark) and ssh (docker mode). Switch AIRGAP_SANDBOX_BACKEND to one of them, or disable network locking.",
+        config.backend.name()
+    )
+}
+
+/// Blocks all outbound internet (`network: "none"`) on a running sandbox before Phase 2 runs.
+pub async fn lock_network(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
+    check_two_phase_network(config)?;
+    match config.backend {
+        Backend::E2b => e2b::lock_network(client, config, sandbox).await,
+        Backend::Daytona => daytona::lock_network(client, config, sandbox).await,
+        Backend::Vercel => vercel::lock_network(client, config, sandbox).await,
+        Backend::Docker | Backend::Podman => engine(config)?.disconnect_network(sandbox).await,
+        Backend::Ssh => ssh::engine(config)?.disconnect_network(sandbox).await,
+        _ => bail!(
+            "two-phase network lockdown is not supported by backend {}",
+            config.backend.name()
+        ),
+    }
+}
+
 fn engine(config: &Config) -> Result<docker::Engine> {
     let runtime = config.docker_runtime.clone();
     match config.backend {

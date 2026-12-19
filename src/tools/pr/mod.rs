@@ -89,6 +89,12 @@ pub struct PrVerifyRequest {
     /// is reported in `warnings`; a malicious-package (MAL-) advisory blocks like a supply flag.
     #[serde(default = "default_true")]
     pub osv: bool,
+    /// Two-phase network lock: run git clone, dependency install and build with `network`, then
+    /// block all outbound internet (`network: "none"`) at the hypervisor/container layer before
+    /// executing the test suite (default: false). Supported on E2B, Daytona, Vercel, Docker,
+    /// Podman (netavark) and SSH docker mode; unsupported backends fail closed before starting a VM.
+    #[serde(default)]
+    pub lock_network_for_tests: bool,
 }
 
 /// Optional fields empty, with supply-risk blocking on, matching the MCP tool defaults.
@@ -108,6 +114,7 @@ impl Default for PrVerifyRequest {
             max_output_chars: None,
             network: None,
             osv: true,
+            lock_network_for_tests: false,
         }
     }
 }
@@ -166,6 +173,9 @@ pub struct PrVerifyResult {
     /// Stable id of the failing output, also recorded in the receipt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure_id: Option<String>,
+    /// True when outbound internet was locked (`network: "none"`) before executing PR tests.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub network_locked_for_tests: bool,
     /// Markdown summary with the airgap logo and footer, ready to post on the PR.
     pub pr_comment_markdown: String,
 }
@@ -238,8 +248,13 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
             warning.replace(['\n', '\r'], " ")
         ));
     }
+    let net_note = if result.network_locked_for_tests {
+        " Outbound internet was blocked during test execution."
+    } else {
+        ""
+    };
     out.push_str(&format!(
-        "\nRan in a disposable microVM at the exact head SHA; nothing ran on a developer machine. Receipt `{}`.\n\n---\n<sub><img src=\"{LOGO_URL}\" alt=\"\" width=\"12\" height=\"12\" /> Verified by [airgap](https://www.useairgap.dev)</sub>\n",
+        "\nRan in a disposable microVM at the exact head SHA; nothing ran on a developer machine.{net_note} Receipt `{}`.\n\n---\n<sub><img src=\"{LOGO_URL}\" alt=\"\" width=\"12\" height=\"12\" /> Verified by [airgap](https://www.useairgap.dev)</sub>\n",
         &result.evidence_receipt.sha256[..result.evidence_receipt.sha256.len().min(16)]
     ));
     out
@@ -494,22 +509,42 @@ pub async fn verify_pr_with_api_base(
             duration_ms,
             output_compacted: false,
             failure_id: None,
+            network_locked_for_tests: false,
             pr_comment_markdown: String::new(),
         }));
     }
 
     // Step 4: Native shallow git checkout + cached install + auto-build + test inside microVM.
-    let script = build_pr_script(
-        &target,
-        &meta.head_sha,
-        &active_file_names,
-        request.test_command.as_deref(),
-        request.build_command.as_deref(),
-        request.build_first,
-        request.allow_install_scripts,
-        agentbox.cache_base_url(),
-    );
-    let mut execution = agentbox.run_script(script, image.clone(), timeout).await?;
+    let (mut execution, network_locked_for_tests) = if request.lock_network_for_tests {
+        let (setup_script, test_script) = script::build_pr_two_phase_scripts(
+            &target,
+            &meta.head_sha,
+            &active_file_names,
+            request.test_command.as_deref(),
+            request.build_command.as_deref(),
+            request.build_first,
+            request.allow_install_scripts,
+            agentbox.cache_base_url(),
+        );
+        agentbox
+            .run_two_phase_scripts(setup_script, test_script, true, image.clone(), timeout)
+            .await?
+    } else {
+        let script = build_pr_script(
+            &target,
+            &meta.head_sha,
+            &active_file_names,
+            request.test_command.as_deref(),
+            request.build_command.as_deref(),
+            request.build_first,
+            request.allow_install_scripts,
+            agentbox.cache_base_url(),
+        );
+        (
+            agentbox.run_script(script, image.clone(), timeout).await?,
+            false,
+        )
+    };
 
     let combined = format!("{}\n{}", execution.stdout, execution.stderr);
     let (tests_passed, tests_failed) = sandbox::test_counts(&combined);
@@ -575,6 +610,7 @@ pub async fn verify_pr_with_api_base(
         duration_ms,
         output_compacted,
         failure_id,
+        network_locked_for_tests,
         pr_comment_markdown: String::new(),
     }))
 }

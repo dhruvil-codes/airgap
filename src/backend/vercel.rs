@@ -509,6 +509,28 @@ pub async fn execute(
     Ok(output)
 }
 
+/// Replaces a running Vercel Sandbox session's network policy with `deny-all`.
+pub async fn lock_network(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
+    let creds = resolve_credentials(config)?;
+    let response = authed(
+        client.post(format!(
+            "{}/v2/sandboxes/sessions/{}/network-policy",
+            config.vercel_api_url, sandbox.id
+        )),
+        &creds,
+    )
+    .json(&json!({"mode": "deny-all"}))
+    .timeout(Duration::from_secs(30))
+    .send()
+    .await
+    .map_err(|_| anyhow!("Vercel POST /network-policy: network request failed"))?;
+    if response.status().is_success() {
+        return Ok(());
+    }
+    let _ = response_json(response, "Vercel POST /network-policy").await?;
+    bail!("Vercel POST /network-policy failed")
+}
+
 pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
     let creds = resolve_credentials(config)?;
     for attempt in 0..5 {

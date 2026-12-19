@@ -71,6 +71,10 @@ pub struct Spec {
     pub timeout_secs: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_binary: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_network_after_setup: Option<bool>,
     /// Base64 ed25519 public key of a signed token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer: Option<String>,
@@ -91,6 +95,8 @@ impl Spec {
             repeat: request.repeat,
             timeout_secs,
             include_binary: request.include_binary,
+            setup_command: request.setup_command.clone(),
+            lock_network_after_setup: request.lock_network_after_setup,
             signer: None,
         }
     }
@@ -112,6 +118,8 @@ impl Spec {
             seed: self.seed,
             include_binary: self.include_binary,
             replay: None,
+            setup_command: self.setup_command.clone(),
+            lock_network_after_setup: self.lock_network_after_setup,
         }
     }
 
@@ -164,6 +172,7 @@ pub fn snapshot_sha256(snapshot: &Snapshot) -> String {
 fn secret_like(spec: &Spec) -> bool {
     [
         Some(&spec.command),
+        spec.setup_command.as_ref(),
         spec.dir.as_ref(),
         spec.git_ref.as_ref(),
         spec.image.as_ref(),
@@ -419,8 +428,28 @@ mod tests {
             repeat: Some(2),
             timeout_secs: 120,
             include_binary: None,
+            setup_command: None,
+            lock_network_after_setup: None,
             signer: None,
         }
+    }
+
+    #[test]
+    fn replay_round_trips_two_phase_setup_and_screens_secrets() {
+        let mut s = spec();
+        s.setup_command = Some("npm ci".into());
+        s.lock_network_after_setup = Some(true);
+        let token = issue_with(s.clone(), None).unwrap();
+        let (decoded, _) = decode(&token, None).unwrap();
+        assert_eq!(decoded.setup_command.as_deref(), Some("npm ci"));
+        assert_eq!(decoded.lock_network_after_setup, Some(true));
+        let req = decoded.request();
+        assert_eq!(req.setup_command.as_deref(), Some("npm ci"));
+        assert_eq!(req.lock_network_after_setup, Some(true));
+
+        let mut leaky = spec();
+        leaky.setup_command = Some(format!("export GITHUB_TOKEN={}{}", "ghp_", "a".repeat(36)));
+        assert!(issue_for_run(leaky).unwrap().is_none());
     }
 
     fn key(byte: u8) -> SigningKey {

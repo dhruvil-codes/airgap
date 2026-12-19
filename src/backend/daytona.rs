@@ -327,6 +327,28 @@ pub async fn execute(
     Ok(output)
 }
 
+/// Updates a running Daytona sandbox's firewall to block all outbound internet access.
+pub async fn lock_network(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
+    let response = client
+        .post(format!(
+            "{}/sandbox/{}/network-settings",
+            config.daytona_api_url, sandbox.id
+        ))
+        .bearer_auth(api_key(config)?)
+        .json(&json!({"networkBlockAll": true}))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|_| {
+            anyhow!("Daytona POST /sandbox/.../network-settings: network request failed")
+        })?;
+    if response.status().is_success() {
+        return Ok(());
+    }
+    let _ = response_json(response, "Daytona POST /sandbox/.../network-settings").await?;
+    bail!("Daytona POST /sandbox/.../network-settings failed")
+}
+
 pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
     for attempt in 0..5 {
         let response = client
