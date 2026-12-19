@@ -806,3 +806,426 @@ async fn http_resources_hide_local_audit_log_and_expose_prompts() {
 
     srv.stop().await;
 }
+
+#[tokio::test]
+async fn http_cloud_byok_headers_switch_backends_and_configure_all_providers() {
+    let mut cfg = test_config();
+    cfg.agentbox_key = Some("server-agentbox-key".into());
+    cfg.e2b_key = Some("server-e2b-key".into());
+    cfg.daytona_key = Some("server-daytona-key".into());
+    cfg.runloop_key = Some("server-runloop-key".into());
+    cfg.blaxel_key = Some("server-blaxel-key".into());
+    cfg.blaxel_workspace = Some("server-ws".into());
+    cfg.vercel_token = Some("server-vercel-token".into());
+    cfg.vercel_team_id = Some("server-team".into());
+    cfg.vercel_project_id = Some("server-project".into());
+
+    let options = ServeOptions {
+        auth_keys: vec!["shared-token".into()],
+        allow_byok: true,
+        require_byok: false,
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(cfg, options).await;
+
+    type ByokCase<'a> = (&'a [(&'a str, &'a str)], &'a str, bool, &'a str);
+    let cases: &[ByokCase<'_>] = &[
+        (
+            &[("X-Airgap-Backend", "e2b"), ("X-E2B-API-Key", "byok-e2b")],
+            "e2b",
+            true,
+            "e2b",
+        ),
+        (
+            // Single provider key without X-Airgap-Backend auto-infers Daytona.
+            &[("X-Daytona-API-Key", "byok-daytona")],
+            "daytona",
+            true,
+            "daytona",
+        ),
+        (
+            &[
+                ("X-Airgap-Backend", "runloop"),
+                ("X-Runloop-API-Key", "byok-runloop"),
+            ],
+            "runloop",
+            true,
+            "runloop",
+        ),
+        (
+            &[
+                ("X-Airgap-Backend", "blaxel"),
+                ("X-Blaxel-API-Key", "byok-blaxel"),
+                ("X-Blaxel-Workspace", "tenant-ws"),
+            ],
+            "blaxel",
+            true,
+            "blaxel",
+        ),
+        (
+            &[
+                ("X-Airgap-Backend", "vercel"),
+                ("X-Vercel-Token", "byok-vercel"),
+                ("X-Vercel-Team-Id", "team_tenant"),
+                ("X-Vercel-Project-Id", "prj_tenant"),
+            ],
+            "vercel",
+            true,
+            "vercel",
+        ),
+        (
+            // Switching backend without supplying that backend's BYOK key must NOT fall back
+            // to the server's managed E2B key.
+            &[("X-Airgap-Backend", "e2b")],
+            "e2b",
+            false,
+            "",
+        ),
+    ];
+
+    for (idx, (headers, expected_backend, expected_ready, expected_key)) in cases.iter().enumerate()
+    {
+        let (sid, _) = srv.initialize(Some("shared-token"), headers).await;
+        let resp = srv
+            .rpc(
+                &sid,
+                Some("shared-token"),
+                headers,
+                (idx + 2) as u64,
+                "tools/call",
+                json!({"name": "airgap_config_check", "arguments": {}}),
+            )
+            .await;
+        let check: Value = serde_json::from_str(
+            resp["result"]["content"][0]["text"]
+                .as_str()
+                .expect("config_check text"),
+        )
+        .unwrap();
+        assert_eq!(check["active_backend"], *expected_backend, "{check}");
+        assert_eq!(check["sandbox_ready"], *expected_ready, "{check}");
+        // Server's managed AgentBox key must always be cleared when switching backends.
+        assert_eq!(check["keys_present"]["agentbox"], false, "{check}");
+        for key in ["e2b", "daytona", "runloop", "blaxel", "vercel"] {
+            assert_eq!(
+                check["keys_present"][key],
+                key == *expected_key,
+                "case {idx} key {key}: {check}"
+            );
+        }
+    }
+
+    srv.stop().await;
+}
+
+#[tokio::test]
+async fn http_cloud_byok_header_validation_and_policy_enforcement() {
+    let mut cfg = test_config();
+    let policy = airgap::policy::Policy::parse(
+        "allowed_backends = [\"agentbox\", \"e2b\"]",
+        std::path::Path::new("policy.toml"),
+    )
+    .unwrap();
+    cfg.apply_policy(policy, None).unwrap();
+
+    let options = ServeOptions {
+        auth_keys: vec!["tok".into()],
+        allow_byok: true,
+        allowed_origins: vec!["https://app.example".into()],
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(cfg, options).await;
+
+    let init_body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1.0"}
+        }
+    });
+
+    // Keyless local backend rejected with 400.
+    let resp = srv
+        .client
+        .post(srv.url("/mcp"))
+        .bearer_auth("tok")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("X-Airgap-Backend", "docker")
+        .json(&init_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Unknown backend rejected with 400.
+    let resp = srv
+        .client
+        .post(srv.url("/mcp"))
+        .bearer_auth("tok")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("X-Airgap-Backend", "notabackend")
+        .json(&init_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Multiple provider compute keys without X-Airgap-Backend rejected with 400.
+    let resp = srv
+        .client
+        .post(srv.url("/mcp"))
+        .bearer_auth("tok")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("X-E2B-API-Key", "k1")
+        .header("X-Daytona-API-Key", "k2")
+        .json(&init_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+    // Policy-disallowed backend rejected with 403 (both explicit and inferred).
+    for headers in [
+        vec![("X-Airgap-Backend", "daytona"), ("X-Daytona-API-Key", "k")],
+        vec![("X-Daytona-API-Key", "k")],
+    ] {
+        let mut req = srv
+            .client
+            .post(srv.url("/mcp"))
+            .bearer_auth("tok")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .json(&init_body);
+        for (k, v) in headers {
+            req = req.header(k, v);
+        }
+        let resp = req.send().await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    }
+
+    // Policy-allowed backend succeeds.
+    let (_sid, _) = srv
+        .initialize(
+            Some("tok"),
+            &[("X-Airgap-Backend", "e2b"), ("X-E2B-API-Key", "k")],
+        )
+        .await;
+
+    // CORS preflight advertises all cloud BYOK headers.
+    let preflight = srv
+        .client
+        .request(reqwest::Method::OPTIONS, srv.url("/mcp"))
+        .header(header::ORIGIN, "https://app.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+    let allow_headers = preflight
+        .headers()
+        .get(header::ACCESS_CONTROL_ALLOW_HEADERS)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    for expected in [
+        "X-Airgap-Backend",
+        "X-E2B-API-Key",
+        "X-Daytona-API-Key",
+        "X-Runloop-API-Key",
+        "X-Blaxel-API-Key",
+        "X-Blaxel-Workspace",
+        "X-Vercel-Token",
+        "X-Vercel-Team-Id",
+        "X-Vercel-Project-Id",
+    ] {
+        assert!(
+            allow_headers.contains(expected),
+            "CORS missing {expected}: {allow_headers}"
+        );
+    }
+
+    srv.stop().await;
+}
+
+#[tokio::test]
+async fn http_require_byok_clears_all_managed_cloud_keys() {
+    let mut cfg = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "e2b".into(),
+    )]))
+    .unwrap();
+    cfg.agentbox_key = Some("managed-ab".into());
+    cfg.e2b_key = Some("managed-e2b".into());
+    cfg.daytona_key = Some("managed-daytona".into());
+    cfg.runloop_key = Some("managed-runloop".into());
+    cfg.blaxel_key = Some("managed-blaxel".into());
+    cfg.vercel_token = Some("managed-vercel".into());
+    cfg.maas_key = Some("managed-maas".into());
+    cfg.github_token = Some("managed-gh".into());
+
+    let options = ServeOptions {
+        auth_keys: vec!["tok".into()],
+        allow_byok: true,
+        require_byok: true,
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(cfg, options).await;
+
+    // Without BYOK headers, every managed server credential is cleared.
+    let (sid, _) = srv.initialize(Some("tok"), &[]).await;
+    let resp = srv
+        .rpc(
+            &sid,
+            Some("tok"),
+            &[],
+            2,
+            "tools/call",
+            json!({"name": "airgap_config_check", "arguments": {}}),
+        )
+        .await;
+    let check: Value =
+        serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(check["active_backend"], "e2b");
+    assert_eq!(check["sandbox_ready"], false);
+    for key in [
+        "agentbox", "maas", "e2b", "daytona", "runloop", "blaxel", "vercel", "github",
+    ] {
+        assert_eq!(check["keys_present"][key], false, "leaked {key}: {check}");
+    }
+
+    // Supplying caller E2B key makes only E2B ready.
+    let headers = [("X-E2B-API-Key", "caller-e2b")];
+    let (sid2, _) = srv.initialize(Some("tok"), &headers).await;
+    let resp2 = srv
+        .rpc(
+            &sid2,
+            Some("tok"),
+            &headers,
+            3,
+            "tools/call",
+            json!({"name": "airgap_config_check", "arguments": {}}),
+        )
+        .await;
+    let check2: Value =
+        serde_json::from_str(resp2["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(check2["active_backend"], "e2b");
+    assert_eq!(check2["sandbox_ready"], true);
+    assert_eq!(check2["keys_present"]["e2b"], true);
+    assert_eq!(check2["keys_present"]["daytona"], false);
+
+    srv.stop().await;
+}
+
+#[tokio::test]
+async fn http_cloud_byok_executes_against_mock_runloop_with_caller_key() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/devboxes"))
+        .and(wiremock_header(
+            "authorization",
+            "Bearer caller-runloop-secret",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "dbx-byok",
+            "status": "running",
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/devboxes/dbx-byok"))
+        .and(wiremock_header(
+            "authorization",
+            "Bearer caller-runloop-secret",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "dbx-byok",
+            "status": "running",
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/devboxes/dbx-byok/upload_file"))
+        .and(wiremock_header(
+            "authorization",
+            "Bearer caller-runloop-secret",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/devboxes/dbx-byok/execute_async"))
+        .and(wiremock_header(
+            "authorization",
+            "Bearer caller-runloop-secret",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "devbox_id": "dbx-byok",
+            "execution_id": "exec-byok",
+            "status": "completed",
+            "stdout": "runloop-byok-ok\n",
+            "stderr": "",
+            "exit_status": 0,
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/devboxes/dbx-byok/shutdown"))
+        .and(wiremock_header(
+            "authorization",
+            "Bearer caller-runloop-secret",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "dbx-byok",
+            "status": "shutdown",
+        })))
+        .mount(&mock)
+        .await;
+
+    // Server defaults to agentbox and has NO Runloop key configured.
+    let mut cfg = test_config();
+    cfg.runloop_api_url = mock.uri();
+    cfg.runloop_key = None;
+
+    let options = ServeOptions {
+        auth_keys: vec!["tok".into()],
+        allow_byok: true,
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(cfg, options).await;
+
+    let headers = [
+        ("X-Airgap-Backend", "runloop"),
+        ("X-Runloop-API-Key", "caller-runloop-secret"),
+    ];
+    let (sid, _) = srv.initialize(Some("tok"), &headers).await;
+    let resp = srv
+        .rpc(
+            &sid,
+            Some("tok"),
+            &headers,
+            2,
+            "tools/call",
+            json!({
+                "name": "airgap_sandbox_run",
+                "arguments": {
+                    "command": "echo hi",
+                    "files": {"main.py": "print('hi')\n"}
+                }
+            }),
+        )
+        .await;
+    assert_eq!(resp["result"]["isError"], json!(false), "{resp}");
+    let structured = &resp["result"]["structuredContent"];
+    assert_eq!(structured["passed"], true, "{structured}");
+    assert_eq!(structured["exit_code"], 0, "{structured}");
+    assert!(
+        structured["stdout"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("runloop-byok-ok"),
+        "{structured}"
+    );
+
+    srv.stop().await;
+}

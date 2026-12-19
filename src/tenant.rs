@@ -7,7 +7,7 @@ use std::{
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
-use crate::tools::config_tool::RuntimeConfig;
+use crate::{config::Backend, tools::config_tool::RuntimeConfig};
 
 pub const DEFAULT_SLOTS_PER_TENANT: usize = 4;
 pub const MAX_SLOTS_PER_TENANT: usize = 64;
@@ -18,7 +18,16 @@ const PRUNE_THRESHOLD: usize = 128;
 #[derive(Clone)]
 pub struct TenantContext {
     pub tenant_id: String,
+    pub backend: Option<Backend>,
     pub agentbox_key: Option<String>,
+    pub e2b_key: Option<String>,
+    pub daytona_key: Option<String>,
+    pub runloop_key: Option<String>,
+    pub blaxel_key: Option<String>,
+    pub blaxel_workspace: Option<String>,
+    pub vercel_token: Option<String>,
+    pub vercel_team_id: Option<String>,
+    pub vercel_project_id: Option<String>,
     pub maas_key: Option<String>,
     pub github_token: Option<String>,
     pub require_byok: bool,

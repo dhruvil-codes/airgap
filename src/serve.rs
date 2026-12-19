@@ -26,7 +26,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    config::Config,
+    config::{Backend, Config},
     tenant::{
         any_secret_matches, hash_identifier, TenantContext, DEFAULT_SLOTS_PER_TENANT,
         MAX_SLOTS_PER_TENANT,
@@ -34,9 +34,18 @@ use crate::{
     tools::Airgap,
 };
 
+pub const HEADER_AIRGAP_BACKEND: &str = "x-airgap-backend";
 pub const HEADER_GMI_AGENTBOX_KEY: &str = "x-gmi-agentbox-key";
 pub const HEADER_GMI_MAAS_KEY: &str = "x-gmi-maas-key";
 pub const HEADER_GMI_API_KEY: &str = "x-gmi-api-key";
+pub const HEADER_E2B_API_KEY: &str = "x-e2b-api-key";
+pub const HEADER_DAYTONA_API_KEY: &str = "x-daytona-api-key";
+pub const HEADER_RUNLOOP_API_KEY: &str = "x-runloop-api-key";
+pub const HEADER_BLAXEL_API_KEY: &str = "x-blaxel-api-key";
+pub const HEADER_BLAXEL_WORKSPACE: &str = "x-blaxel-workspace";
+pub const HEADER_VERCEL_TOKEN: &str = "x-vercel-token";
+pub const HEADER_VERCEL_TEAM_ID: &str = "x-vercel-team-id";
+pub const HEADER_VERCEL_PROJECT_ID: &str = "x-vercel-project-id";
 pub const HEADER_GITHUB_TOKEN: &str = "x-github-token";
 
 /// 16 MiB body cap: covers Airgap's 8 MiB file snapshot ceiling plus JSON framing overhead.
@@ -44,7 +53,7 @@ const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HEADER_CREDENTIAL_LEN: usize = 4096;
 
 const CORS_ALLOW_METHODS: &str = "GET, POST, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS: &str = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-GMI-AgentBox-Key, X-GMI-MaaS-Key, X-GMI-API-Key, X-GitHub-Token";
+const CORS_ALLOW_HEADERS: &str = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-Airgap-Backend, X-GMI-AgentBox-Key, X-GMI-MaaS-Key, X-GMI-API-Key, X-E2B-API-Key, X-Daytona-API-Key, X-Runloop-API-Key, X-Blaxel-API-Key, X-Blaxel-Workspace, X-Vercel-Token, X-Vercel-Team-Id, X-Vercel-Project-Id, X-GitHub-Token";
 const CORS_EXPOSE_HEADERS: &str = "Mcp-Session-Id, Mcp-Protocol-Version";
 
 // Do not derive Debug: holds server bearer auth keys.
@@ -263,19 +272,28 @@ pub fn print_help() {
            --allow-unauthenticated       Allow non-loopback bind without bearer auth\n\
            --allowed-hosts <CSV>         Allowed HTTP Host headers ('*' disables Host check)\n\
            --allowed-origins <CSV>       Allowed browser Origin headers for CORS protection\n\
-           --allow-byok                  Allow per-request X-GMI-* / X-GitHub-Token headers (default)\n\
+           --allow-byok                  Allow per-request cloud BYOK & X-GitHub-Token headers (default)\n\
            --no-byok                     Disable BYOK headers; use server credentials only\n\
-           --require-byok                Require callers to supply GMI keys via headers\n\
+           --require-byok                Require callers to supply provider keys via BYOK headers\n\
            --max-slots-per-tenant <N>    Concurrent sandbox/inference slots per tenant (1..=64, default: 4)\n\
            --stateless                   Run in stateless HTTP mode (no MCP session state)\n\
            --json-response               Prefer JSON responses in stateless mode\n\
            -h, --help                    Show this help message\n\n\
+         BYOK request headers (when --allow-byok or --require-byok is enabled):\n\
+           X-Airgap-Backend              Cloud backend: agentbox, e2b, daytona, runloop, blaxel, vercel\n\
+           X-GMI-AgentBox-Key / X-GMI-MaaS-Key / X-GMI-API-Key\n\
+           X-E2B-API-Key\n\
+           X-Daytona-API-Key\n\
+           X-Runloop-API-Key\n\
+           X-Blaxel-API-Key / X-Blaxel-Workspace\n\
+           X-Vercel-Token / X-Vercel-Team-Id / X-Vercel-Project-Id\n\
+           X-GitHub-Token\n\n\
          Environment variables:\n\
            AIRGAP_AUTH_KEY               Single bearer token\n\
            AIRGAP_AUTH_KEYS              Comma-separated per-tenant bearer tokens\n\
            AIRGAP_ALLOWED_HOSTS          Comma-separated allowed Host headers (auto-includes Fly/Railway domains)\n\
            AIRGAP_ALLOWED_ORIGINS        Comma-separated allowed browser origins\n\
-           AIRGAP_REQUIRE_BYOK=1         Enforce caller-supplied X-GMI-AgentBox-Key / X-GMI-MaaS-Key"
+           AIRGAP_REQUIRE_BYOK=1         Enforce caller-supplied provider keys via BYOK headers"
     );
 }
 
@@ -283,6 +301,7 @@ pub fn print_help() {
 struct MiddlewareState {
     auth_keys: Arc<Vec<String>>,
     allowed_origins: Arc<Vec<String>>,
+    allowed_backends: Arc<Option<Vec<Backend>>>,
     allow_byok: bool,
     require_byok: bool,
 }
@@ -322,6 +341,7 @@ pub fn build_router(server: Airgap, options: &ServeOptions, cancel: Cancellation
     let middleware_state = MiddlewareState {
         auth_keys: Arc::new(options.auth_keys.clone()),
         allowed_origins: Arc::new(options.allowed_origins.clone()),
+        allowed_backends: Arc::new(server.policy_allowed_backends()),
         allow_byok: options.allow_byok,
         require_byok: options.require_byok,
     };
@@ -480,6 +500,21 @@ async fn auth_and_tenant_middleware(
         ByokCredentials::default()
     };
 
+    if let (Some(requested), Some(allowed_backends)) =
+        (byok.backend, state.allowed_backends.as_ref())
+    {
+        if !allowed_backends.contains(&requested) {
+            let mut response = json_error(
+                StatusCode::FORBIDDEN,
+                "requested backend is disallowed by server policy",
+            );
+            if let Some(allowed) = cors_origin {
+                apply_cors_headers(response.headers_mut(), &allowed, false);
+            }
+            return response;
+        }
+    }
+
     let session_hint = request
         .headers()
         .get("mcp-session-id")
@@ -489,14 +524,22 @@ async fn auth_and_tenant_middleware(
     let tenant_id = derive_tenant_id(
         bearer_token.as_deref(),
         state.auth_keys.len() > 1,
-        byok.agentbox_key.as_deref(),
-        byok.maas_key.as_deref(),
+        &byok,
         session_hint,
     );
 
     request.extensions_mut().insert(TenantContext {
         tenant_id,
+        backend: byok.backend,
         agentbox_key: byok.agentbox_key,
+        e2b_key: byok.e2b_key,
+        daytona_key: byok.daytona_key,
+        runloop_key: byok.runloop_key,
+        blaxel_key: byok.blaxel_key,
+        blaxel_workspace: byok.blaxel_workspace,
+        vercel_token: byok.vercel_token,
+        vercel_team_id: byok.vercel_team_id,
+        vercel_project_id: byok.vercel_project_id,
         maas_key: byok.maas_key,
         github_token: byok.github_token,
         require_byok: state.require_byok,
@@ -512,8 +555,7 @@ async fn auth_and_tenant_middleware(
 fn derive_tenant_id(
     bearer_token: Option<&str>,
     multi_key_auth: bool,
-    agentbox_key: Option<&str>,
-    maas_key: Option<&str>,
+    byok: &ByokCredentials,
     session_hint: Option<&str>,
 ) -> String {
     if multi_key_auth {
@@ -521,9 +563,12 @@ fn derive_tenant_id(
             return hash_identifier("bearer", bearer);
         }
     }
-    if agentbox_key.is_some() || maas_key.is_some() {
-        let compute = agentbox_key.map(|k| hash_identifier("byok-compute", k));
-        let infer = maas_key.map(|k| hash_identifier("byok-infer", k));
+    let compute = byok.compute_fingerprint();
+    if compute.is_some() || byok.maas_key.is_some() {
+        let infer = byok
+            .maas_key
+            .as_deref()
+            .map(|k| hash_identifier("byok-infer", k));
         let bearer = bearer_token.map(|b| hash_identifier("bearer", b));
         return hash_identifier(
             "tenant-byok",
@@ -555,21 +600,124 @@ fn parse_bearer_token(header_value: &str) -> Option<&str> {
 
 #[derive(Default)]
 struct ByokCredentials {
+    backend: Option<Backend>,
     agentbox_key: Option<String>,
+    e2b_key: Option<String>,
+    daytona_key: Option<String>,
+    runloop_key: Option<String>,
+    blaxel_key: Option<String>,
+    blaxel_workspace: Option<String>,
+    vercel_token: Option<String>,
+    vercel_team_id: Option<String>,
+    vercel_project_id: Option<String>,
     maas_key: Option<String>,
     github_token: Option<String>,
+}
+
+impl ByokCredentials {
+    /// Returns a domain-separated hash of all supplied cloud compute credentials so callers
+    /// bringing keys for different providers or accounts receive distinct tenant identities.
+    fn compute_fingerprint(&self) -> Option<String> {
+        let fields: [(&str, Option<&str>); 9] = [
+            ("agentbox", self.agentbox_key.as_deref()),
+            ("e2b", self.e2b_key.as_deref()),
+            ("daytona", self.daytona_key.as_deref()),
+            ("runloop", self.runloop_key.as_deref()),
+            ("blaxel", self.blaxel_key.as_deref()),
+            ("blaxel-ws", self.blaxel_workspace.as_deref()),
+            ("vercel", self.vercel_token.as_deref()),
+            ("vercel-team", self.vercel_team_id.as_deref()),
+            ("vercel-project", self.vercel_project_id.as_deref()),
+        ];
+        if fields.iter().all(|(_, value)| value.is_none()) {
+            return None;
+        }
+        let mut combined = String::new();
+        for (label, value) in fields {
+            if let Some(secret) = value {
+                combined.push_str(label);
+                combined.push('=');
+                combined.push_str(&hash_identifier("byok-compute", secret));
+                combined.push(';');
+            }
+        }
+        Some(hash_identifier("byok-compute-bundle", &combined))
+    }
 }
 
 fn extract_byok_headers(
     headers: &axum::http::HeaderMap,
 ) -> std::result::Result<ByokCredentials, &'static str> {
+    let explicit_backend = match read_credential_header(headers, HEADER_AIRGAP_BACKEND)? {
+        Some(raw) => {
+            let parsed = Backend::parse(&raw).map_err(|_| {
+                "invalid X-Airgap-Backend header; must be agentbox, e2b, daytona, runloop, blaxel or vercel"
+            })?;
+            if parsed.keyless() {
+                return Err(
+                    "X-Airgap-Backend only accepts cloud backends: agentbox, e2b, daytona, runloop, blaxel or vercel",
+                );
+            }
+            Some(parsed)
+        }
+        None => None,
+    };
     let fallback_gmi = read_credential_header(headers, HEADER_GMI_API_KEY)?;
-    let agentbox_key =
-        read_credential_header(headers, HEADER_GMI_AGENTBOX_KEY)?.or_else(|| fallback_gmi.clone());
+    let explicit_agentbox_key = read_credential_header(headers, HEADER_GMI_AGENTBOX_KEY)?;
+    let agentbox_key = explicit_agentbox_key
+        .clone()
+        .or_else(|| fallback_gmi.clone());
     let maas_key = read_credential_header(headers, HEADER_GMI_MAAS_KEY)?.or(fallback_gmi);
+    let e2b_key = read_credential_header(headers, HEADER_E2B_API_KEY)?;
+    let daytona_key = read_credential_header(headers, HEADER_DAYTONA_API_KEY)?;
+    let runloop_key = read_credential_header(headers, HEADER_RUNLOOP_API_KEY)?;
+    let blaxel_key = read_credential_header(headers, HEADER_BLAXEL_API_KEY)?;
+    let blaxel_workspace = read_credential_header(headers, HEADER_BLAXEL_WORKSPACE)?;
+    let vercel_token = read_credential_header(headers, HEADER_VERCEL_TOKEN)?;
+    let vercel_team_id = read_credential_header(headers, HEADER_VERCEL_TEAM_ID)?;
+    let vercel_project_id = read_credential_header(headers, HEADER_VERCEL_PROJECT_ID)?;
     let github_token = read_credential_header(headers, HEADER_GITHUB_TOKEN)?;
+
+    let backend = match explicit_backend {
+        Some(b) => Some(b),
+        None => {
+            // Infer the cloud backend when the caller sends exactly one single-provider
+            // compute key without X-Airgap-Backend; X-GMI-API-Key is excluded because it
+            // also serves MaaS inference on servers whose default compute backend is not AgentBox.
+            let candidates: [(Backend, bool); 6] = [
+                (Backend::AgentBox, explicit_agentbox_key.is_some()),
+                (Backend::E2b, e2b_key.is_some()),
+                (Backend::Daytona, daytona_key.is_some()),
+                (Backend::Runloop, runloop_key.is_some()),
+                (Backend::Blaxel, blaxel_key.is_some()),
+                (Backend::Vercel, vercel_token.is_some()),
+            ];
+            let mut inferred = None;
+            for (candidate, present) in candidates {
+                if present {
+                    if inferred.is_some() {
+                        return Err(
+                            "multiple cloud backend keys supplied; set X-Airgap-Backend to select one",
+                        );
+                    }
+                    inferred = Some(candidate);
+                }
+            }
+            inferred
+        }
+    };
+
     Ok(ByokCredentials {
+        backend,
         agentbox_key,
+        e2b_key,
+        daytona_key,
+        runloop_key,
+        blaxel_key,
+        blaxel_workspace,
+        vercel_token,
+        vercel_team_id,
+        vercel_project_id,
         maas_key,
         github_token,
     })

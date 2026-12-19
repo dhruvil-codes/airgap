@@ -132,6 +132,10 @@ impl Airgap {
         self.agentbox.shutdown().await;
     }
 
+    pub(crate) fn policy_allowed_backends(&self) -> Option<Vec<crate::config::Backend>> {
+        self.base_config.policy.allowed_backends.clone()
+    }
+
     /// Fails when a tool result would hand a honeytoken back to the agent.
     fn screen<T: Serialize>(
         &self,
@@ -163,14 +167,79 @@ impl Airgap {
 
         let handles = self.tenants.handles(&tenant.tenant_id);
         let mut config = (*self.base_config).clone();
-        let is_byok_compute = tenant.require_byok || tenant.agentbox_key.is_some();
+        let switched_backend = tenant
+            .backend
+            .is_some_and(|requested| requested != self.base_config.backend);
+        if let Some(requested) = tenant.backend {
+            if config.policy.check_backend(requested).is_ok() {
+                config.backend = requested;
+            }
+        }
+        let is_byok_compute = tenant.require_byok
+            || switched_backend
+            || tenant.agentbox_key.is_some()
+            || tenant.e2b_key.is_some()
+            || tenant.daytona_key.is_some()
+            || tenant.runloop_key.is_some()
+            || tenant.blaxel_key.is_some()
+            || tenant.vercel_token.is_some();
+
         if tenant.require_byok {
             config.agentbox_key = tenant.agentbox_key.clone();
+            config.e2b_key = tenant.e2b_key.clone();
+            config.daytona_key = tenant.daytona_key.clone();
+            config.runloop_key = tenant.runloop_key.clone();
+            config.blaxel_key = tenant.blaxel_key.clone();
+            config.blaxel_workspace = tenant.blaxel_workspace.clone();
+            config.vercel_token = tenant.vercel_token.clone();
+            config.vercel_team_id = tenant.vercel_team_id.clone();
+            config.vercel_project_id = tenant.vercel_project_id.clone();
             config.maas_key = tenant.maas_key.clone();
             config.github_token = tenant.github_token.clone();
         } else {
+            if switched_backend {
+                // Switching away from the server's default backend via X-Airgap-Backend
+                // requires caller-supplied BYOK credentials and must not fall back to any
+                // managed server keys configured for other backends.
+                config.agentbox_key = None;
+                config.e2b_key = None;
+                config.daytona_key = None;
+                config.runloop_key = None;
+                config.blaxel_key = None;
+                config.blaxel_workspace = None;
+                config.vercel_token = None;
+                config.vercel_team_id = None;
+                config.vercel_project_id = None;
+            }
             if tenant.agentbox_key.is_some() {
                 config.agentbox_key = tenant.agentbox_key.clone();
+            }
+            if tenant.e2b_key.is_some() {
+                config.e2b_key = tenant.e2b_key.clone();
+            }
+            if tenant.daytona_key.is_some() {
+                config.daytona_key = tenant.daytona_key.clone();
+            }
+            if tenant.runloop_key.is_some() {
+                config.runloop_key = tenant.runloop_key.clone();
+            }
+            if tenant.blaxel_key.is_some() {
+                config.blaxel_key = tenant.blaxel_key.clone();
+                config.blaxel_workspace = tenant.blaxel_workspace.clone();
+            } else if tenant.blaxel_workspace.is_some() {
+                config.blaxel_workspace = tenant.blaxel_workspace.clone();
+            }
+            if tenant.vercel_token.is_some() {
+                config.vercel_token = tenant.vercel_token.clone();
+                config.vercel_team_id = tenant.vercel_team_id.clone();
+                config.vercel_project_id = tenant.vercel_project_id.clone();
+            } else {
+                if tenant.vercel_team_id.is_some() {
+                    config.vercel_team_id = tenant.vercel_team_id.clone();
+                }
+                if tenant.vercel_project_id.is_some() {
+                    config.vercel_project_id = tenant.vercel_project_id.clone();
+                }
             }
             if tenant.maas_key.is_some() {
                 config.maas_key = tenant.maas_key.clone();
