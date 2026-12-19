@@ -23,17 +23,20 @@ pub enum Backend {
     E2b,
     /// Local Docker containers. They share the host kernel, so this is a weaker boundary.
     Docker,
+    /// Local Podman containers with the same flags as Docker.
+    Podman,
 }
 
 impl Backend {
-    pub const ALL: [Self; 3] = [Self::AgentBox, Self::E2b, Self::Docker];
+    pub const ALL: [Self; 4] = [Self::AgentBox, Self::E2b, Self::Docker, Self::Podman];
 
     pub fn parse(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "" | "agentbox" | "gmi" => Ok(Self::AgentBox),
             "e2b" => Ok(Self::E2b),
             "docker" => Ok(Self::Docker),
-            _ => anyhow::bail!("AIRGAP_SANDBOX_BACKEND must be agentbox, e2b or docker"),
+            "podman" => Ok(Self::Podman),
+            _ => anyhow::bail!("AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, docker or podman"),
         }
     }
 
@@ -42,7 +45,13 @@ impl Backend {
             Self::AgentBox => "agentbox",
             Self::E2b => "e2b",
             Self::Docker => "docker",
+            Self::Podman => "podman",
         }
+    }
+
+    /// Backends that need no API key, so a sandbox is always available to the hook.
+    pub fn keyless(self) -> bool {
+        !matches!(self, Self::AgentBox | Self::E2b)
     }
 }
 
@@ -55,6 +64,8 @@ pub struct Config {
     pub e2b_api_url: String,
     pub e2b_sandbox_url: String,
     pub e2b_template: String,
+    /// OCI runtime passed to Docker or Podman, e.g. `runsc` (gVisor) or `kata-runtime`.
+    pub docker_runtime: Option<String>,
     pub osv_api_url: String,
     pub maas_key: Option<String>,
     pub github_token: Option<String>,
@@ -102,6 +113,7 @@ impl Config {
                             | "E2B_API_URL"
                             | "E2B_SANDBOX_URL"
                             | "AIRGAP_E2B_TEMPLATE"
+                            | "AIRGAP_DOCKER_RUNTIME"
                             | "AIRGAP_OSV_API_URL"
                             | "AIRGAP_HONEYTOKENS_FILE"
                             | "AIRGAP_HONEYTOKEN_NO_ECHO"
@@ -145,6 +157,7 @@ impl Config {
             e2b_template: get("AIRGAP_E2B_TEMPLATE")
                 .map(|t| t.trim().to_owned())
                 .unwrap_or_else(|| DEFAULT_E2B_TEMPLATE.into()),
+            docker_runtime: get("AIRGAP_DOCKER_RUNTIME").map(|r| r.trim().to_owned()),
             osv_api_url: get("AIRGAP_OSV_API_URL")
                 .unwrap_or_else(|| DEFAULT_OSV_API_URL.into())
                 .trim_end_matches('/')
@@ -226,6 +239,9 @@ impl Config {
                         || matches!(b, b'.' | b'-' | b'_' | b'/' | b':')),
             "invalid AIRGAP_E2B_TEMPLATE"
         );
+        if let Some(runtime) = &config.docker_runtime {
+            crate::backend::docker::validate_runtime(runtime)?;
+        }
         Ok(config)
     }
 

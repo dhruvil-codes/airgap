@@ -295,6 +295,9 @@ pub fn merge_config(
             config.backend.name().into(),
         );
     }
+    if let Some(runtime) = &config.docker_runtime {
+        discovered.insert("AIRGAP_DOCKER_RUNTIME".into(), runtime.clone().into());
+    }
     if config.e2b_template != crate::config::DEFAULT_E2B_TEMPLATE {
         discovered.insert(
             "AIRGAP_E2B_TEMPLATE".into(),

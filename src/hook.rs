@@ -99,10 +99,10 @@ pub fn respond_for(
         return Some(deny(&reason));
     }
     let set = |name: &str| var(name).is_some_and(|value| !value.trim().is_empty());
-    let docker = var("AIRGAP_SANDBOX_BACKEND")
-        .is_some_and(|value| value.trim().eq_ignore_ascii_case("docker"));
+    let keyless = var("AIRGAP_SANDBOX_BACKEND")
+        .is_some_and(|value| crate::config::Backend::parse(&value).is_ok_and(|b| b.keyless()));
     if only_with_key
-        && !docker
+        && !keyless
         && ![
             "GMI_AGENTBOX_API_KEY",
             "GMI_API_KEY",

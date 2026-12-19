@@ -422,7 +422,7 @@ impl AgentBox {
     /// Starts a sandbox that lives for at most `task_seconds`.
     async fn launch(&self, image: &str, task_seconds: u64) -> Result<SandboxHandle> {
         self.network.validate()?;
-        backend::check_network(self.config.backend, &self.network)?;
+        backend::check_network(&self.config, &self.network)?;
         match self.config.backend {
             Backend::AgentBox => {
                 let agent_slug = self.template(image).await?;

@@ -277,7 +277,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     let paths = setup::configured_paths(&workspace, home.as_deref());
     let model = config.model.rsplit('/').next().unwrap_or(&config.model);
 
-    let (compute_label, compute_detail, compute_remedy) = backend::doctor_labels(config.backend);
+    let (compute_label, compute_detail, compute_remedy) = backend::doctor_labels(&config);
     let key = |label: &str, present: bool, required: bool, remedy: &'static str| Check {
         ok: present || !required,
         label: format!("{label} key"),
@@ -329,7 +329,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             ok: report.compute_ok,
             label: compute_label.into(),
             detail: if report.compute_ok {
-                compute_detail
+                compute_detail.as_str()
             } else {
                 "compute access not confirmed"
             }

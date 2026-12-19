@@ -46,18 +46,28 @@ pub(crate) fn push_capped(buffer: &mut Vec<u8>, truncated: &mut bool, data: &[u8
     buffer.extend_from_slice(&data[..data.len().min(room)]);
 }
 
-/// Fails when `backend` cannot enforce `network`, so no sandbox starts with more egress
-/// than the caller asked for.
-pub fn check_network(backend: Backend, network: &NetworkPolicy) -> Result<()> {
-    match (backend, network) {
+/// Fails when the configured backend cannot enforce `network`, so no sandbox starts with
+/// more egress than the caller asked for.
+pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
+    match (config.backend, network) {
         (_, NetworkPolicy::Mode(NetworkMode::Open)) => Ok(()),
         (Backend::AgentBox, _) => bail!(
             "GMI AgentBox does not expose egress control; set AIRGAP_SANDBOX_BACKEND=e2b or docker, or omit network"
         ),
-        (Backend::Docker, NetworkPolicy::Allow(_)) => bail!(
-            "the Docker backend cannot enforce an egress allowlist; use network \"none\" or the E2B backend"
+        (Backend::Docker | Backend::Podman, NetworkPolicy::Allow(_)) => bail!(
+            "the {} backend cannot enforce an egress allowlist; use network \"none\" or the E2B backend",
+            config.backend.name()
         ),
-        (Backend::E2b | Backend::Docker, _) => Ok(()),
+        (Backend::E2b | Backend::Docker | Backend::Podman, _) => Ok(()),
+    }
+}
+
+fn engine(config: &Config) -> Result<docker::Engine> {
+    let runtime = config.docker_runtime.clone();
+    match config.backend {
+        Backend::Docker => Ok(docker::Engine::docker(runtime)),
+        Backend::Podman => Ok(docker::Engine::podman(runtime)),
+        backend => bail!("{} is not a container engine backend", backend.name()),
     }
 }
 
@@ -72,7 +82,9 @@ pub async fn launch(
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::create(client, config, lifetime_secs, network).await,
-        Backend::Docker => docker::launch(image, lifetime_secs, network).await,
+        Backend::Docker | Backend::Podman => {
+            engine(config)?.launch(image, lifetime_secs, network).await
+        }
     }
 }
 
@@ -80,8 +92,8 @@ pub async fn launch(
 pub async fn wait_ready(config: &Config, _sandbox: &SandboxHandle) -> Result<()> {
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
-        // E2B and Docker return only once the sandbox runs.
-        Backend::E2b | Backend::Docker => Ok(()),
+        // These return only once the sandbox runs.
+        Backend::E2b | Backend::Docker | Backend::Podman => Ok(()),
     }
 }
 
@@ -99,7 +111,9 @@ pub async fn upload(
         Backend::E2b => {
             e2b::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
         }
-        Backend::Docker => docker::upload(sandbox, remote_path, bytes).await,
+        Backend::Docker | Backend::Podman => {
+            engine(config)?.upload(sandbox, remote_path, bytes).await
+        }
     }
 }
 
@@ -114,7 +128,9 @@ pub async fn execute(
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::execute(client, config, sandbox, command, seconds).await,
-        Backend::Docker => docker::execute(sandbox, command, seconds).await,
+        Backend::Docker | Backend::Podman => {
+            engine(config)?.execute(sandbox, command, seconds).await
+        }
     }
 }
 
@@ -122,7 +138,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::delete(client, config, sandbox).await,
-        Backend::Docker => docker::delete(sandbox).await,
+        Backend::Docker | Backend::Podman => engine(config)?.delete(sandbox).await,
     }
 }
 
@@ -132,7 +148,10 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
     match config.backend {
         Backend::AgentBox => false,
         Backend::E2b => e2b::reachable(client, config).await,
-        Backend::Docker => docker::reachable().await,
+        Backend::Docker | Backend::Podman => match engine(config) {
+            Ok(engine) => engine.reachable().await,
+            Err(_) => false,
+        },
     }
 }
 
@@ -147,9 +166,13 @@ pub fn compute_ready(config: &Config) -> Result<()> {
             config.e2b_key.is_some(),
             "set E2B_API_KEY for AIRGAP_SANDBOX_BACKEND=e2b"
         ),
-        Backend::Docker => {}
+        Backend::Docker | Backend::Podman => {}
     }
     Ok(())
+}
+
+fn local_boundary(config: &Config) -> String {
+    docker::runtime_boundary(config.docker_runtime.as_deref(), "this machine's")
 }
 
 /// Human description of where a command runs, for CLI progress lines.
@@ -157,9 +180,14 @@ pub fn describe(config: &Config, image: &str) -> String {
     match config.backend {
         Backend::AgentBox => format!("a fresh {} microVM ({image})", config.instance_type),
         Backend::E2b => format!("a fresh E2B sandbox (template {})", config.e2b_template),
-        Backend::Docker => {
-            format!("a local Docker container ({image}); it shares this machine's kernel")
-        }
+        Backend::Docker => format!(
+            "a local Docker container ({image}); it {}",
+            local_boundary(config)
+        ),
+        Backend::Podman => format!(
+            "a local Podman container ({image}); it {}",
+            local_boundary(config)
+        ),
     }
 }
 
@@ -169,43 +197,55 @@ pub fn note(config: &Config) -> Option<String> {
     match config.backend {
         Backend::AgentBox => None,
         Backend::E2b => Some(format!(
-            "ran in an E2B sandbox from template {}; the image setting applies only to the agentbox and docker backends",
+            "ran in an E2B sandbox from template {}; the image setting applies only to the agentbox and container backends",
             config.e2b_template
         )),
-        Backend::Docker => {
-            Some("ran in a local Docker container, which shares this machine's kernel".into())
-        }
+        Backend::Docker => Some(format!(
+            "ran in a local Docker container, which {}",
+            local_boundary(config)
+        )),
+        Backend::Podman => Some(format!(
+            "ran in a local Podman container, which {}",
+            local_boundary(config)
+        )),
     }
 }
 
 /// `airgap doctor` label, success detail and remedy for the compute check.
-pub fn doctor_labels(backend: Backend) -> (&'static str, &'static str, &'static str) {
-    match backend {
+pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
+    match config.backend {
         Backend::AgentBox => (
             "AgentBox compute",
-            "compute eligibility confirmed",
+            "compute eligibility confirmed".into(),
             "check GMI_AGENTBOX_API_KEY and that AgentBox is enabled for this account",
         ),
         Backend::E2b => (
             "E2B sandboxes",
-            "E2B API accepted the key",
+            "E2B API accepted the key".into(),
             "check E2B_API_KEY and network access to the E2B API",
         ),
         Backend::Docker => (
             "Docker daemon",
-            "running; containers share this machine's kernel",
+            format!("running; each container {}", local_boundary(config)),
             "start Docker and make sure `docker` is on PATH",
+        ),
+        Backend::Podman => (
+            "Podman",
+            format!("running; each container {}", local_boundary(config)),
+            "install Podman, start `podman machine` on macOS or Windows, and make sure `podman` is on PATH",
         ),
     }
 }
 
 /// `airgap serve` runs untrusted tenants' commands, so it refuses backends that execute
-/// on the server's own kernel.
+/// on the server's own machine without a VM boundary.
 pub fn check_serve(config: &Config) -> Result<()> {
     match config.backend {
         Backend::AgentBox | Backend::E2b => Ok(()),
-        Backend::Docker => bail!(
-            "AIRGAP_SANDBOX_BACKEND=docker runs commands on this machine's kernel and is not available under airgap serve; use agentbox or e2b"
+        // A configured OCI runtime is not verified here, so even gVisor or Kata is refused.
+        Backend::Docker | Backend::Podman => bail!(
+            "AIRGAP_SANDBOX_BACKEND={} runs commands on this machine and is not available under airgap serve; use agentbox or e2b",
+            config.backend.name()
         ),
     }
 }
@@ -215,9 +255,18 @@ mod tests {
     use super::*;
     use crate::network::NetworkAllowlist;
 
+    fn config_with(pairs: &[(&str, &str)]) -> Config {
+        Config::from_values(
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        )
+        .unwrap()
+    }
+
     fn config(backend: &str) -> Config {
-        Config::from_values([("AIRGAP_SANDBOX_BACKEND".to_owned(), backend.to_owned())].into())
-            .unwrap()
+        config_with(&[("AIRGAP_SANDBOX_BACKEND", backend)])
     }
 
     #[test]
@@ -227,14 +276,16 @@ mod tests {
             allow: vec!["registry.npmjs.org".into()],
         });
         for backend in Backend::ALL {
-            assert!(check_network(backend, &NetworkPolicy::default()).is_ok());
+            assert!(check_network(&config(backend.name()), &NetworkPolicy::default()).is_ok());
         }
-        assert!(check_network(Backend::AgentBox, &none).is_err());
-        assert!(check_network(Backend::AgentBox, &allow).is_err());
-        assert!(check_network(Backend::Docker, &none).is_ok());
-        assert!(check_network(Backend::Docker, &allow).is_err());
-        assert!(check_network(Backend::E2b, &none).is_ok());
-        assert!(check_network(Backend::E2b, &allow).is_ok());
+        assert!(check_network(&config("agentbox"), &none).is_err());
+        assert!(check_network(&config("agentbox"), &allow).is_err());
+        for local in ["docker", "podman"] {
+            assert!(check_network(&config(local), &none).is_ok());
+            assert!(check_network(&config(local), &allow).is_err());
+        }
+        assert!(check_network(&config("e2b"), &none).is_ok());
+        assert!(check_network(&config("e2b"), &allow).is_ok());
     }
 
     #[test]
@@ -242,15 +293,52 @@ mod tests {
         assert!(check_serve(&config("agentbox")).is_ok());
         assert!(check_serve(&config("e2b")).is_ok());
         assert!(check_serve(&config("docker")).is_err());
+        assert!(check_serve(&config("podman")).is_err());
+        let kata = config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "docker"),
+            ("AIRGAP_DOCKER_RUNTIME", "kata-runtime"),
+        ]);
+        assert!(check_serve(&kata).is_err());
     }
 
     #[test]
     fn notes_and_descriptions_name_the_boundary() {
         assert!(note(&config("agentbox")).is_none());
-        assert!(note(&config("docker"))
+        assert_eq!(
+            note(&config("docker")).unwrap(),
+            "ran in a local Docker container, which shares this machine's kernel"
+        );
+        assert!(note(&config("podman"))
             .unwrap()
-            .contains("shares this machine's kernel"));
+            .starts_with("ran in a local Podman container"));
         assert!(describe(&config("e2b"), "alpine").contains("template base"));
+        let gvisor = config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "podman"),
+            ("AIRGAP_DOCKER_RUNTIME", "runsc"),
+        ]);
+        assert!(note(&gvisor).unwrap().contains("gVisor (runsc)"));
+        assert!(describe(&gvisor, "alpine").contains("not a VM"));
+        assert!(doctor_labels(&gvisor).1.contains("gVisor"));
+    }
+
+    #[test]
+    fn container_engines_follow_the_backend_and_runtime() {
+        let (program, args) = engine(&config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "podman"),
+            ("AIRGAP_DOCKER_RUNTIME", "kata"),
+        ]))
+        .unwrap()
+        .command_line(vec!["ps".into()]);
+        assert_eq!((program, args), ("podman", vec!["ps".to_owned()]));
+        assert!(engine(&config("e2b")).is_err());
+        assert!(Config::from_values(
+            [(
+                "AIRGAP_DOCKER_RUNTIME".to_owned(),
+                "--privileged".to_owned()
+            )]
+            .into()
+        )
+        .is_err());
     }
 
     #[tokio::test]
