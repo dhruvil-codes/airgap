@@ -25,10 +25,18 @@ pub enum Backend {
     Docker,
     /// Local Podman containers with the same flags as Docker.
     Podman,
+    /// Apple's `container` CLI on macOS: one lightweight VM per container.
+    Apple,
 }
 
 impl Backend {
-    pub const ALL: [Self; 4] = [Self::AgentBox, Self::E2b, Self::Docker, Self::Podman];
+    pub const ALL: [Self; 5] = [
+        Self::AgentBox,
+        Self::E2b,
+        Self::Docker,
+        Self::Podman,
+        Self::Apple,
+    ];
 
     pub fn parse(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
@@ -36,7 +44,10 @@ impl Backend {
             "e2b" => Ok(Self::E2b),
             "docker" => Ok(Self::Docker),
             "podman" => Ok(Self::Podman),
-            _ => anyhow::bail!("AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, docker or podman"),
+            "apple" => Ok(Self::Apple),
+            _ => anyhow::bail!(
+                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, docker, podman or apple"
+            ),
         }
     }
 
@@ -46,6 +57,7 @@ impl Backend {
             Self::E2b => "e2b",
             Self::Docker => "docker",
             Self::Podman => "podman",
+            Self::Apple => "apple",
         }
     }
 

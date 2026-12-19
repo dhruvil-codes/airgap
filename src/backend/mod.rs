@@ -5,6 +5,7 @@
 //! AgentBox steps need the orchestrator's template cache, so they stay in
 //! `gmi::agentbox` and the async functions here reject `Backend::AgentBox`.
 
+pub mod apple;
 pub mod docker;
 pub mod e2b;
 
@@ -58,6 +59,9 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
             "the {} backend cannot enforce an egress allowlist; use network \"none\" or the E2B backend",
             config.backend.name()
         ),
+        (Backend::Apple, _) => bail!(
+            "the apple backend cannot enforce a network policy; use network \"open\" or the E2B backend"
+        ),
         (Backend::E2b | Backend::Docker | Backend::Podman, _) => Ok(()),
     }
 }
@@ -85,6 +89,7 @@ pub async fn launch(
         Backend::Docker | Backend::Podman => {
             engine(config)?.launch(image, lifetime_secs, network).await
         }
+        Backend::Apple => apple::launch(image, lifetime_secs, network).await,
     }
 }
 
@@ -93,7 +98,7 @@ pub async fn wait_ready(config: &Config, _sandbox: &SandboxHandle) -> Result<()>
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         // These return only once the sandbox runs.
-        Backend::E2b | Backend::Docker | Backend::Podman => Ok(()),
+        Backend::E2b | Backend::Docker | Backend::Podman | Backend::Apple => Ok(()),
     }
 }
 
@@ -114,6 +119,7 @@ pub async fn upload(
         Backend::Docker | Backend::Podman => {
             engine(config)?.upload(sandbox, remote_path, bytes).await
         }
+        Backend::Apple => apple::upload(sandbox, remote_path, bytes).await,
     }
 }
 
@@ -131,6 +137,7 @@ pub async fn execute(
         Backend::Docker | Backend::Podman => {
             engine(config)?.execute(sandbox, command, seconds).await
         }
+        Backend::Apple => apple::execute(sandbox, command, seconds).await,
     }
 }
 
@@ -139,6 +146,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::delete(client, config, sandbox).await,
         Backend::Docker | Backend::Podman => engine(config)?.delete(sandbox).await,
+        Backend::Apple => apple::delete(sandbox).await,
     }
 }
 
@@ -152,6 +160,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
             Ok(engine) => engine.reachable().await,
             Err(_) => false,
         },
+        Backend::Apple => apple::reachable().await,
     }
 }
 
@@ -167,6 +176,7 @@ pub fn compute_ready(config: &Config) -> Result<()> {
             "set E2B_API_KEY for AIRGAP_SANDBOX_BACKEND=e2b"
         ),
         Backend::Docker | Backend::Podman => {}
+        Backend::Apple => apple::ready()?,
     }
     Ok(())
 }
@@ -188,6 +198,7 @@ pub fn describe(config: &Config, image: &str) -> String {
             "a local Podman container ({image}); it {}",
             local_boundary(config)
         ),
+        Backend::Apple => format!("a fresh Apple container ({image}) in its own lightweight VM"),
     }
 }
 
@@ -208,6 +219,9 @@ pub fn note(config: &Config) -> Option<String> {
             "ran in a local Podman container, which {}",
             local_boundary(config)
         )),
+        Backend::Apple => Some(
+            "ran in an Apple container, which runs in its own lightweight VM on this Mac".into(),
+        ),
     }
 }
 
@@ -234,6 +248,11 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
             format!("running; each container {}", local_boundary(config)),
             "install Podman, start `podman machine` on macOS or Windows, and make sure `podman` is on PATH",
         ),
+        Backend::Apple => (
+            "Apple container",
+            "services running; each container is its own lightweight VM".into(),
+            "on macOS, install Apple's container CLI and run `container system start`",
+        ),
     }
 }
 
@@ -241,7 +260,8 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
 /// on the server's own machine without a VM boundary.
 pub fn check_serve(config: &Config) -> Result<()> {
     match config.backend {
-        Backend::AgentBox | Backend::E2b => Ok(()),
+        // Apple containers each get their own VM and kernel.
+        Backend::AgentBox | Backend::E2b | Backend::Apple => Ok(()),
         // A configured OCI runtime is not verified here, so even gVisor or Kata is refused.
         Backend::Docker | Backend::Podman => bail!(
             "AIRGAP_SANDBOX_BACKEND={} runs commands on this machine and is not available under airgap serve; use agentbox or e2b",
@@ -286,6 +306,8 @@ mod tests {
         }
         assert!(check_network(&config("e2b"), &none).is_ok());
         assert!(check_network(&config("e2b"), &allow).is_ok());
+        assert!(check_network(&config("apple"), &none).is_err());
+        assert!(check_network(&config("apple"), &allow).is_err());
     }
 
     #[test]
@@ -294,6 +316,7 @@ mod tests {
         assert!(check_serve(&config("e2b")).is_ok());
         assert!(check_serve(&config("docker")).is_err());
         assert!(check_serve(&config("podman")).is_err());
+        assert!(check_serve(&config("apple")).is_ok());
         let kata = config_with(&[
             ("AIRGAP_SANDBOX_BACKEND", "docker"),
             ("AIRGAP_DOCKER_RUNTIME", "kata-runtime"),
@@ -312,6 +335,11 @@ mod tests {
             .unwrap()
             .starts_with("ran in a local Podman container"));
         assert!(describe(&config("e2b"), "alpine").contains("template base"));
+        assert!(note(&config("apple")).unwrap().contains("lightweight VM"));
+        assert_eq!(
+            compute_ready(&config("apple")).is_ok(),
+            cfg!(target_os = "macos")
+        );
         let gvisor = config_with(&[
             ("AIRGAP_SANDBOX_BACKEND", "podman"),
             ("AIRGAP_DOCKER_RUNTIME", "runsc"),
