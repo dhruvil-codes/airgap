@@ -67,7 +67,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
 
 pub const STAR_LINE: &str = "⭐ Star airgap: github.com/dhruvil-codes/airgap";
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all five if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid/Antigravity user configuration.\nClaude Code is registered in ~/.claude.json only. A keyless project .mcp.json would take precedence\nover those user-scope keys, so setup creates one only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot] [--local]\n\nWithout editor flags, detect editors; prepare all five if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid/Antigravity user configuration.\nClaude Code is registered in ~/.claude.json only. A keyless project .mcp.json would take precedence\nover those user-scope keys, so setup creates one only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n--local needs no API key: it checks that `docker version` reaches a daemon, then sets\nAIRGAP_SANDBOX_BACKEND=docker and writes no cloud keys. Containers share this machine's kernel.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -90,6 +90,8 @@ pub struct Options {
     pub claude_hook: bool,
     /// Create the default honeytoken and canary file (default on).
     pub honeypot: bool,
+    /// Configure the keyless Docker backend (`--local`).
+    pub local: bool,
     pub editors: BTreeSet<Editor>,
 }
 
@@ -102,6 +104,7 @@ impl Default for Options {
             claude_bypass_permissions: false,
             claude_hook: true,
             honeypot: true,
+            local: false,
             editors: BTreeSet::new(),
         }
     }
@@ -123,6 +126,7 @@ impl Options {
                 }
                 "--no-hook" => options.claude_hook = false,
                 "--no-honeypot" => options.honeypot = false,
+                "--local" => options.local = true,
                 "--cursor" => {
                     options.editors.insert(Editor::Cursor);
                 }
@@ -144,6 +148,10 @@ impl Options {
         ensure!(
             !(options.rules_only && explicit_hook),
             "--claude-hook cannot be combined with --rules-only"
+        );
+        ensure!(
+            !(options.rules_only && options.local),
+            "--local cannot be combined with --rules-only"
         );
         ensure!(
             options.claude_hook || !explicit_hook,
@@ -902,6 +910,9 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let config = if options.rules_only {
         Config::from_values(Default::default())?
+    } else if options.local {
+        crate::local::ensure_runtime()?;
+        crate::local::config()?
     } else {
         Config::discover()?
     };
@@ -920,7 +931,9 @@ pub fn run(args: &[String]) -> Result<()> {
     if written.is_empty() {
         println!("  \x1b[90mairgap is already configured; no files changed.\x1b[0m");
     }
-    if !options.rules_only {
+    if options.local {
+        eprintln!("\n  \x1b[33m[!]\x1b[0m {}", crate::local::CAVEAT);
+    } else if !options.rules_only {
         if config.compute_ready().is_err() || config.maas_key.is_none() {
             eprintln!("\n  \x1b[33m[!]\x1b[0m Keys were not fully discovered. Set GMI_MAAS_API_KEY and the key for your sandbox backend (GMI_AGENTBOX_API_KEY, or E2B_API_KEY with AIRGAP_SANDBOX_BACKEND=e2b), then rerun setup. Existing editor credentials were preserved.");
         } else {
