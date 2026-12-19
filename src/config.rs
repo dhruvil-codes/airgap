@@ -2,6 +2,8 @@ use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{ensure, Context, Result};
 
+use crate::policy::{system_policy_path, Policy};
+
 pub const DEFAULT_MODEL: &str = "deepseek-ai/DeepSeek-V4.1-Flash";
 pub const DEFAULT_AGENTBOX_BASE_URL: &str = "https://api.gmi-serving.com/v1/agents";
 pub const DEFAULT_MAAS_BASE_URL: &str = "https://api.gmi-serving.com/v1";
@@ -66,6 +68,11 @@ pub struct Config {
     pub instance_type: String,
     pub model: String,
     pub timeout_seconds: u64,
+    /// Effective system and repository policy; empty unless loaded through `Config::load`.
+    pub policy: Policy,
+    /// Monthly cap on estimated paid sandbox spend: the lower of `AIRGAP_MONTHLY_BUDGET_USD`
+    /// and the policy `monthly_budget_usd`.
+    pub monthly_budget_usd: Option<f64>,
 }
 
 impl Config {
@@ -123,9 +130,43 @@ impl Config {
         if env_has("GH_TOKEN") {
             file_values.remove("GITHUB_TOKEN");
         }
+        let receipt_key = environment
+            .get("AIRGAP_RECEIPT_KEY")
+            .filter(|v| !v.trim().is_empty())
+            .cloned();
         let mut values = file_values;
         values.extend(environment);
-        Self::from_values(values)
+        let mut config = Self::from_values(values)?;
+        config.apply_policy(
+            Policy::load(system_policy_path().as_deref(), cwd)?,
+            receipt_key.as_deref(),
+        )?;
+        Ok(config)
+    }
+
+    /// Enforces what a policy can check at startup and records it for per-run checks.
+    /// `receipt_key` is `AIRGAP_RECEIPT_KEY` from the process environment.
+    pub fn apply_policy(&mut self, policy: Policy, receipt_key: Option<&str>) -> Result<()> {
+        policy.check_backend(self.backend)?;
+        if policy.require_signed_receipts {
+            let key = receipt_key.with_context(|| {
+                format!(
+                    "{} requires signed receipts; set AIRGAP_RECEIPT_KEY to a 32-byte ed25519 key (hex or base64)",
+                    policy.label()
+                )
+            })?;
+            crate::receipt::validate_signing_key(key)
+                .with_context(|| format!("{} requires signed receipts", policy.label()))?;
+        }
+        if let Some(max) = policy.max_timeout_seconds {
+            self.timeout_seconds = self.timeout_seconds.min(max);
+        }
+        self.monthly_budget_usd = match (self.monthly_budget_usd, policy.monthly_budget_usd) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.policy = policy;
+        Ok(())
     }
 
     pub fn from_values(values: BTreeMap<String, String>) -> Result<Self> {
@@ -166,6 +207,17 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_INSTANCE_TYPE.into()),
             model: get("GMI_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
             timeout_seconds: 120,
+            policy: Policy::default(),
+            monthly_budget_usd: match get("AIRGAP_MONTHLY_BUDGET_USD") {
+                None => None,
+                Some(raw) => Some(
+                    raw.trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                        .context("AIRGAP_MONTHLY_BUDGET_USD must be a non-negative number")?,
+                ),
+            },
         };
         for base in [
             &config.agentbox_base_url,
@@ -271,4 +323,96 @@ pub fn validate_model(model: &str) -> Result<()> {
         "invalid model identifier"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy(text: &str) -> Policy {
+        Policy::parse(text, Path::new("policy.toml")).unwrap()
+    }
+
+    #[test]
+    fn a_policy_rejects_a_disallowed_backend() {
+        let mut config = Config::from_values(BTreeMap::new()).unwrap();
+        let error = config
+            .apply_policy(policy("allowed_backends = [\"docker\"]"), None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("policy.toml") && error.contains("agentbox"),
+            "{error}"
+        );
+        let mut docker = Config::from_values(BTreeMap::from([(
+            "AIRGAP_SANDBOX_BACKEND".to_owned(),
+            "docker".to_owned(),
+        )]))
+        .unwrap();
+        docker
+            .apply_policy(policy("allowed_backends = [\"docker\"]"), None)
+            .unwrap();
+        assert!(!docker.policy.is_empty());
+    }
+
+    #[test]
+    fn signed_receipts_need_a_valid_process_key() {
+        let mut config = Config::from_values(BTreeMap::new()).unwrap();
+        let required = policy("require_signed_receipts = true");
+        let error = config
+            .apply_policy(required.clone(), None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("AIRGAP_RECEIPT_KEY"), "{error}");
+        assert!(config
+            .apply_policy(required.clone(), Some("short"))
+            .is_err());
+        config
+            .apply_policy(required, Some(&"07".repeat(32)))
+            .unwrap();
+        assert!(config.policy.require_signed_receipts);
+    }
+
+    #[test]
+    fn timeout_and_budget_take_the_stricter_value() {
+        let mut config = Config::from_values(BTreeMap::from([(
+            "AIRGAP_MONTHLY_BUDGET_USD".to_owned(),
+            "20".to_owned(),
+        )]))
+        .unwrap();
+        assert_eq!(config.monthly_budget_usd, Some(20.0));
+        config
+            .apply_policy(
+                policy("max_timeout_seconds = 60\nmonthly_budget_usd = 5"),
+                None,
+            )
+            .unwrap();
+        assert_eq!(config.timeout_seconds, 60);
+        assert_eq!(config.monthly_budget_usd, Some(5.0));
+        for bad in ["-1", "abc", "inf"] {
+            assert!(Config::from_values(BTreeMap::from([(
+                "AIRGAP_MONTHLY_BUDGET_USD".to_owned(),
+                bad.to_owned(),
+            )]))
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn load_applies_the_repository_policy() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            temp.path().join(crate::policy::REPO_FILE),
+            "max_timeout_seconds = 30",
+        )
+        .unwrap();
+        let config = Config::load(temp.path(), BTreeMap::new()).unwrap();
+        assert_eq!(config.timeout_seconds, 30);
+        std::fs::write(temp.path().join(crate::policy::REPO_FILE), "bogus = 1").unwrap();
+        let error = format!(
+            "{:#}",
+            Config::load(temp.path(), BTreeMap::new()).err().unwrap()
+        );
+        assert!(error.contains(".airgap.toml"), "{error}");
+    }
 }

@@ -149,6 +149,8 @@ The loader searches the current directory and four parents. In each directory it
 | `E2B_SANDBOX_URL` | `https://sandbox.e2b.app` (envd traffic, routed by sandbox ID) |
 | `AIRGAP_OSV_API_URL` | `https://api.osv.dev`. Base URL for the opt-in OSV.dev advisory query |
 | `AIRGAP_RECEIPT_KEY` | Optional 32-byte ed25519 key, hex or base64, read from the process environment only. Signs every new receipt |
+| `AIRGAP_AUDIT_LOG` | On by default. `0`, `false`, `off` or `no` stops writing `~/.airgap/audit.jsonl`. Read from the process environment only |
+| `AIRGAP_MONTHLY_BUDGET_USD` | Optional cap on estimated AgentBox and E2B spend per UTC month. The lower of this and the policy `monthly_budget_usd` applies |
 
 Model identifiers and regions must be available to your account. The requested default model is configurable; availability is not assumed or checked at startup. The MaaS base includes `/v1`, and the client appends `/chat/completions` once.
 
@@ -198,6 +200,42 @@ When `AIRGAP_RECEIPT_KEY` holds a 32-byte ed25519 key (64 hex characters or base
 
 Secret scrubbing detects credential assignments, AWS access IDs, common GitHub/OpenAI/Slack tokens, JWTs, private keys and high-entropy strings. It can miss secrets and can redact harmless strings. It does not promise vectorization. Explicit files for sandbox execution and verification are uploaded unchanged. Audit source is heuristically scrubbed before upload and inference. Prompt classification is fallible and must never authorize sensitive actions by itself. Manifest checks do not download dependencies, inspect package code, or resolve transitive dependencies; `airgap_audit_supply` queries OSV.dev only when `osv: true`.
 
+## Policy files
+
+Airgap reads an optional system policy and an optional repository policy at startup:
+
+- System: `/etc/airgap/policy.toml`, or `%ProgramData%\airgap\policy.toml` on Windows.
+- Repository: the first `.airgap.toml` found in the working directory or up to four parent directories.
+
+```toml
+allowed_backends = ["agentbox", "docker"]
+require_signed_receipts = true
+block_on_supply_severity = "high"   # low, medium, high or critical
+max_timeout_seconds = 600
+monthly_budget_usd = 25.0
+
+[network]
+default = "none"   # applied when a call does not set network
+max = "allowlist"  # none, allowlist or open
+```
+
+The system policy wins: the repository file can only tighten it (backend lists are intersected, limits take the lower value, booleans can only turn on). A file that cannot be read or parsed, or that has an unknown key, stops the server from starting. A backend outside `allowed_backends`, a network request above `max`, or a timeout above `max_timeout_seconds` fails the call. `require_signed_receipts` requires a valid `AIRGAP_RECEIPT_KEY`. `block_on_supply_severity` marks a PR as blocked in `airgap_verify_pr` when a supply-chain finding reaches that severity; flagged install scripts count as high.
+
+## Audit log, usage and budget
+
+Every tool run appends one JSON line to `~/.airgap/audit.jsonl`: tool, source (MCP or CLI), repository and pinned SHA when known, redacted command, backend, network policy, result, exit code, duration, estimated cost, finding counts and short finding summaries, and the receipt digest. File contents, uploaded files and secret values are never written. Each line carries `prev_hash`, the SHA-256 of the line before it. Set `AIRGAP_AUDIT_LOG=0` to stop writing the log; a write failure prints a warning and does not fail the run.
+
+```sh
+airgap audit-log verify
+airgap audit-log export --format sarif --out airgap.sarif
+airgap usage --month 2026-05
+```
+
+`audit-log verify` checks the chain and prints the entry count and head hash. The chain detects edits and removed lines in the middle, but not removal of the newest lines, so keep the head hash elsewhere if that matters. `audit-log export` verifies first, then writes JSON lines or SARIF 2.1.0 for GitHub code scanning.
+
+Sandbox results and receipts carry `est_cost_usd`, estimated from list prices (GMI AgentBox per started minute by instance size, E2B per second, local Docker $0); it is an estimate, not a bill. `airgap usage` totals runs, sandbox time and estimated cost by backend for a UTC month.
+
+`AIRGAP_MONTHLY_BUDGET_USD` or the policy `monthly_budget_usd` caps estimated AgentBox and E2B spend per UTC month. Before each paid run, airgap verifies the audit log and refuses the run when this month's spend has reached the cap, when the log is turned off, or when the chain does not verify. Concurrent runs can overshoot the cap by the cost of the runs already started.
 ## Terminal: `airgap verify-receipt`
 
 ```sh

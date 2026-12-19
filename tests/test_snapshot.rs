@@ -548,6 +548,7 @@ fn source_loader_has_no_network_or_provider_dependency() {
         stderr_truncated: false,
         cleanup_warning: None,
         sandbox_note: None,
+        est_cost_usd: None,
     };
     let output = serde_json::to_value(RunResult {
         execution,

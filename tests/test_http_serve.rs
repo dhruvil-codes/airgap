@@ -27,6 +27,8 @@ struct TestHttpServer {
 
 impl TestHttpServer {
     async fn start(config: Config, options: ServeOptions) -> Self {
+        // Keep test tool calls out of the developer's real ~/.airgap/audit.jsonl.
+        std::env::set_var("AIRGAP_AUDIT_LOG", "0");
         let server = Airgap::with_tenant_isolation(config, options.max_slots_per_tenant).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

@@ -162,9 +162,12 @@ pub async fn run(
     request: SandboxRequest,
     default_timeout: u64,
 ) -> Result<RunResult> {
-    let scoped = (*agentbox)
-        .clone()
-        .with_network(request.network.clone().unwrap_or_default());
+    // Reusing a kept sandbox treats "open" as "keep its policy", so the policy default
+    // applies only to new sandboxes.
+    let scoped = match (&request.network, &request.sandbox_id) {
+        (None, Some(_)) => (*agentbox).clone().with_network(NetworkPolicy::default()),
+        (network, _) => (*agentbox).clone().with_requested_network(network.clone()),
+    };
     let agentbox = &scoped;
     let snapshot = if request.files.is_none() && request.dir.is_none() && request.git_ref.is_none()
     {
@@ -395,7 +398,8 @@ pub async fn verify(
         && !execution.stderr_truncated
         && passed.is_some_and(|n| n > 0)
         && failed == Some(0);
-    let receipt = Receipt::from_input_hash(input_hash, &execution, execution.duration_ms, None)?;
+    let receipt = Receipt::from_input_hash(input_hash, &execution, execution.duration_ms, None)?
+        .with_cost(execution.est_cost_usd)?;
     let mut execution = execution;
     let output_compacted = pre_compacted || compact_execution(&mut execution, limit);
     Ok(VerifyResult {

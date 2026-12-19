@@ -1,12 +1,15 @@
 pub mod action;
+pub mod audit_log;
 pub mod backend;
 pub mod config;
+pub mod cost;
 pub mod doctor;
 pub mod exec;
 pub mod gmi;
 pub mod honeypot;
 pub mod hook;
 pub mod network;
+pub mod policy;
 pub mod receipt;
 pub mod serve;
 pub mod setup;

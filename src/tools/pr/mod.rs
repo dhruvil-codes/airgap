@@ -307,7 +307,7 @@ pub async fn verify_pr_with_api_base(
     let started = Instant::now();
     let scoped = (*agentbox)
         .clone()
-        .with_network(request.network.clone().unwrap_or_default());
+        .with_requested_network(request.network.clone());
     let agentbox = &scoped;
     let target = parse_pr_target(&request)?;
 
@@ -382,7 +382,7 @@ pub async fn verify_pr_with_api_base(
             supply_audit.flagged_scripts.len()
         ))
     } else {
-        None
+        agentbox.policy().supply_block(&supply_audit)
     };
 
     if let Some(reason) = blocked_reason {
@@ -468,7 +468,8 @@ pub async fn verify_pr_with_api_base(
         }),
         duration_ms,
         None,
-    )?;
+    )?
+    .with_cost(execution.est_cost_usd)?;
     let output_compacted = sandbox::compact_execution(&mut execution, output_limit);
 
     Ok(with_comment(PrVerifyResult {

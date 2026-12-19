@@ -181,6 +181,7 @@ fn verify_receipt_checks_the_digest_and_reports_unsigned() {
         output_sha256: "b".repeat(64),
         duration_ms: 12,
         provider_token_usage: None,
+        est_cost_usd: None,
         sha256: String::new(),
         signer: None,
         signature: None,
