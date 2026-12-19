@@ -295,8 +295,21 @@ pub fn merge_config(
             config.backend.name().into(),
         );
     }
-    if let Some(runtime) = &config.docker_runtime {
-        discovered.insert("AIRGAP_DOCKER_RUNTIME".into(), runtime.clone().into());
+    for (name, value) in [
+        ("AIRGAP_DOCKER_RUNTIME", config.docker_runtime.clone()),
+        ("AIRGAP_SSH_HOST", config.ssh_host.clone()),
+        (
+            "AIRGAP_SSH_PORT",
+            config.ssh_port.map(|port| port.to_string()),
+        ),
+        ("AIRGAP_SSH_KEY", config.ssh_key.clone()),
+    ] {
+        if let Some(value) = value {
+            discovered.insert(name.into(), value.into());
+        }
+    }
+    if config.ssh_mode != crate::backend::ssh::SshMode::Docker {
+        discovered.insert("AIRGAP_SSH_MODE".into(), config.ssh_mode.name().into());
     }
     if config.e2b_template != crate::config::DEFAULT_E2B_TEMPLATE {
         discovered.insert(

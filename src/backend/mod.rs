@@ -8,6 +8,7 @@
 pub mod apple;
 pub mod docker;
 pub mod e2b;
+pub mod ssh;
 
 use anyhow::{bail, ensure, Result};
 use reqwest::Client;
@@ -62,7 +63,13 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
         (Backend::Apple, _) => bail!(
             "the apple backend cannot enforce a network policy; use network \"open\" or the E2B backend"
         ),
-        (Backend::E2b | Backend::Docker | Backend::Podman, _) => Ok(()),
+        (Backend::Ssh, _) if config.ssh_mode == ssh::SshMode::Direct => bail!(
+            "AIRGAP_SSH_MODE=direct cannot enforce a network policy; use AIRGAP_SSH_MODE=docker or omit network"
+        ),
+        (Backend::Ssh, NetworkPolicy::Allow(_)) => bail!(
+            "the ssh backend cannot enforce an egress allowlist; use network \"none\" or the E2B backend"
+        ),
+        (Backend::E2b | Backend::Docker | Backend::Podman | Backend::Ssh, _) => Ok(()),
     }
 }
 
@@ -90,6 +97,7 @@ pub async fn launch(
             engine(config)?.launch(image, lifetime_secs, network).await
         }
         Backend::Apple => apple::launch(image, lifetime_secs, network).await,
+        Backend::Ssh => ssh::launch(config, image, lifetime_secs, network).await,
     }
 }
 
@@ -98,7 +106,7 @@ pub async fn wait_ready(config: &Config, _sandbox: &SandboxHandle) -> Result<()>
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         // These return only once the sandbox runs.
-        Backend::E2b | Backend::Docker | Backend::Podman | Backend::Apple => Ok(()),
+        Backend::E2b | Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => Ok(()),
     }
 }
 
@@ -120,6 +128,7 @@ pub async fn upload(
             engine(config)?.upload(sandbox, remote_path, bytes).await
         }
         Backend::Apple => apple::upload(sandbox, remote_path, bytes).await,
+        Backend::Ssh => ssh::upload(config, sandbox, remote_path, bytes).await,
     }
 }
 
@@ -138,6 +147,7 @@ pub async fn execute(
             engine(config)?.execute(sandbox, command, seconds).await
         }
         Backend::Apple => apple::execute(sandbox, command, seconds).await,
+        Backend::Ssh => ssh::execute(config, sandbox, command, seconds).await,
     }
 }
 
@@ -147,6 +157,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
         Backend::E2b => e2b::delete(client, config, sandbox).await,
         Backend::Docker | Backend::Podman => engine(config)?.delete(sandbox).await,
         Backend::Apple => apple::delete(sandbox).await,
+        Backend::Ssh => ssh::delete(config, sandbox).await,
     }
 }
 
@@ -161,6 +172,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
             Err(_) => false,
         },
         Backend::Apple => apple::reachable().await,
+        Backend::Ssh => ssh::reachable(config).await,
     }
 }
 
@@ -177,12 +189,23 @@ pub fn compute_ready(config: &Config) -> Result<()> {
         ),
         Backend::Docker | Backend::Podman => {}
         Backend::Apple => apple::ready()?,
+        Backend::Ssh => {
+            ssh::ssh_args(config)?;
+        }
     }
     Ok(())
 }
 
 fn local_boundary(config: &Config) -> String {
     docker::runtime_boundary(config.docker_runtime.as_deref(), "this machine's")
+}
+
+fn ssh_host(config: &Config) -> &str {
+    config.ssh_host.as_deref().unwrap_or("the SSH host")
+}
+
+fn remote_boundary(config: &Config) -> String {
+    docker::runtime_boundary(config.docker_runtime.as_deref(), "that host's")
 }
 
 /// Human description of where a command runs, for CLI progress lines.
@@ -199,6 +222,17 @@ pub fn describe(config: &Config, image: &str) -> String {
             local_boundary(config)
         ),
         Backend::Apple => format!("a fresh Apple container ({image}) in its own lightweight VM"),
+        Backend::Ssh => match config.ssh_mode {
+            ssh::SshMode::Docker => format!(
+                "a Docker container ({image}) on {} over SSH; it {}",
+                ssh_host(config),
+                remote_boundary(config)
+            ),
+            ssh::SshMode::Direct => format!(
+                "a temporary directory on {} over SSH; WARNING: this is NOT isolation",
+                ssh_host(config)
+            ),
+        },
     }
 }
 
@@ -222,6 +256,17 @@ pub fn note(config: &Config) -> Option<String> {
         Backend::Apple => Some(
             "ran in an Apple container, which runs in its own lightweight VM on this Mac".into(),
         ),
+        Backend::Ssh => Some(match config.ssh_mode {
+            ssh::SshMode::Docker => format!(
+                "ran in a Docker container on {} over SSH, which {}",
+                ssh_host(config),
+                remote_boundary(config)
+            ),
+            ssh::SshMode::Direct => format!(
+                "ran directly on {} as the SSH user in a temporary directory; this is NOT isolation, and the image setting is ignored",
+                ssh_host(config)
+            ),
+        }),
     }
 }
 
@@ -253,6 +298,25 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
             "services running; each container is its own lightweight VM".into(),
             "on macOS, install Apple's container CLI and run `container system start`",
         ),
+        Backend::Ssh => match config.ssh_mode {
+            ssh::SshMode::Docker => (
+                "SSH Docker host",
+                format!(
+                    "{} answered and Docker runs there; each container {}",
+                    ssh_host(config),
+                    remote_boundary(config)
+                ),
+                "check AIRGAP_SSH_HOST and AIRGAP_SSH_KEY, and that the SSH user can run docker on the host",
+            ),
+            ssh::SshMode::Direct => (
+                "SSH host (direct)",
+                format!(
+                    "{} answered; direct mode is NOT isolation",
+                    ssh_host(config)
+                ),
+                "check AIRGAP_SSH_HOST and AIRGAP_SSH_KEY",
+            ),
+        },
     }
 }
 
@@ -267,6 +331,12 @@ pub fn check_serve(config: &Config) -> Result<()> {
             "AIRGAP_SANDBOX_BACKEND={} runs commands on this machine and is not available under airgap serve; use agentbox or e2b",
             config.backend.name()
         ),
+        Backend::Ssh => match config.ssh_mode {
+            ssh::SshMode::Docker => Ok(()),
+            ssh::SshMode::Direct => bail!(
+                "AIRGAP_SSH_MODE=direct is not isolation and is not available under airgap serve; use AIRGAP_SSH_MODE=docker"
+            ),
+        },
     }
 }
 
@@ -308,6 +378,19 @@ mod tests {
         assert!(check_network(&config("e2b"), &allow).is_ok());
         assert!(check_network(&config("apple"), &none).is_err());
         assert!(check_network(&config("apple"), &allow).is_err());
+        let ssh_docker = config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "ssh"),
+            ("AIRGAP_SSH_HOST", "build"),
+        ]);
+        assert!(check_network(&ssh_docker, &none).is_ok());
+        assert!(check_network(&ssh_docker, &allow).is_err());
+        let ssh_direct = config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "ssh"),
+            ("AIRGAP_SSH_HOST", "build"),
+            ("AIRGAP_SSH_MODE", "direct"),
+        ]);
+        assert!(check_network(&ssh_direct, &NetworkPolicy::default()).is_ok());
+        assert!(check_network(&ssh_direct, &none).is_err());
     }
 
     #[test]
@@ -317,6 +400,17 @@ mod tests {
         assert!(check_serve(&config("docker")).is_err());
         assert!(check_serve(&config("podman")).is_err());
         assert!(check_serve(&config("apple")).is_ok());
+        assert!(check_serve(&config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "ssh"),
+            ("AIRGAP_SSH_HOST", "build")
+        ]))
+        .is_ok());
+        assert!(check_serve(&config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "ssh"),
+            ("AIRGAP_SSH_HOST", "build"),
+            ("AIRGAP_SSH_MODE", "direct")
+        ]))
+        .is_err());
         let kata = config_with(&[
             ("AIRGAP_SANDBOX_BACKEND", "docker"),
             ("AIRGAP_DOCKER_RUNTIME", "kata-runtime"),
@@ -336,6 +430,25 @@ mod tests {
             .starts_with("ran in a local Podman container"));
         assert!(describe(&config("e2b"), "alpine").contains("template base"));
         assert!(note(&config("apple")).unwrap().contains("lightweight VM"));
+        let direct = config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "ssh"),
+            ("AIRGAP_SSH_HOST", "ci@build"),
+            ("AIRGAP_SSH_MODE", "direct"),
+        ]);
+        assert!(note(&direct).unwrap().contains("NOT isolation"));
+        assert!(describe(&direct, "alpine").contains("NOT isolation"));
+        assert!(doctor_labels(&direct).1.contains("NOT isolation"));
+        let remote = config_with(&[
+            ("AIRGAP_SANDBOX_BACKEND", "ssh"),
+            ("AIRGAP_SSH_HOST", "ci@build"),
+        ]);
+        assert_eq!(
+            note(&remote).unwrap(),
+            "ran in a Docker container on ci@build over SSH, which shares that host's kernel"
+        );
+        assert!(compute_ready(&remote).is_ok());
+        let missing = compute_ready(&config("ssh")).unwrap_err().to_string();
+        assert!(missing.contains("AIRGAP_SSH_HOST"), "{missing}");
         assert_eq!(
             compute_ready(&config("apple")).is_ok(),
             cfg!(target_os = "macos")

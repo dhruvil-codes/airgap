@@ -31,8 +31,8 @@ const CAPABILITIES: [&str; 7] = [
 /// Where container commands go. Holds no credentials.
 #[derive(Clone)]
 pub struct Engine {
-    /// Name used in errors and progress lines.
-    label: &'static str,
+    /// Name used in errors, including the SSH destination for a remote engine.
+    label: String,
     /// The engine CLI: `docker` or `podman`.
     binary: &'static str,
     /// `ssh` arguments up to and including the destination, for a remote engine.
@@ -43,7 +43,7 @@ pub struct Engine {
 impl Engine {
     pub fn docker(runtime: Option<String>) -> Self {
         Self {
-            label: "docker",
+            label: "docker".into(),
             binary: "docker",
             ssh: None,
             runtime,
@@ -52,7 +52,7 @@ impl Engine {
 
     pub fn podman(runtime: Option<String>) -> Self {
         Self {
-            label: "podman",
+            label: "podman".into(),
             binary: "podman",
             ssh: None,
             runtime,
@@ -61,8 +61,9 @@ impl Engine {
 
     /// Docker on the host that `ssh_args` (options and destination) connects to.
     pub fn docker_over_ssh(ssh_args: Vec<String>, runtime: Option<String>) -> Self {
+        let destination = ssh_args.last().map_or("?", String::as_str);
         Self {
-            label: "docker over ssh",
+            label: format!("docker on {destination} over ssh"),
             binary: "docker",
             ssh: Some(ssh_args),
             runtime,

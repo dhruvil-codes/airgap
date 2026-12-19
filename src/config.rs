@@ -27,15 +27,18 @@ pub enum Backend {
     Podman,
     /// Apple's `container` CLI on macOS: one lightweight VM per container.
     Apple,
+    /// A Linux host over `ssh`: a disposable Docker container there, or a bare temp directory.
+    Ssh,
 }
 
 impl Backend {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::AgentBox,
         Self::E2b,
         Self::Docker,
         Self::Podman,
         Self::Apple,
+        Self::Ssh,
     ];
 
     pub fn parse(value: &str) -> Result<Self> {
@@ -45,8 +48,9 @@ impl Backend {
             "docker" => Ok(Self::Docker),
             "podman" => Ok(Self::Podman),
             "apple" => Ok(Self::Apple),
+            "ssh" => Ok(Self::Ssh),
             _ => anyhow::bail!(
-                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, docker, podman or apple"
+                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, docker, podman, apple or ssh"
             ),
         }
     }
@@ -58,6 +62,7 @@ impl Backend {
             Self::Docker => "docker",
             Self::Podman => "podman",
             Self::Apple => "apple",
+            Self::Ssh => "ssh",
         }
     }
 
@@ -78,6 +83,12 @@ pub struct Config {
     pub e2b_template: String,
     /// OCI runtime passed to Docker or Podman, e.g. `runsc` (gVisor) or `kata-runtime`.
     pub docker_runtime: Option<String>,
+    /// `host` or `user@host` for the ssh backend.
+    pub ssh_host: Option<String>,
+    pub ssh_port: Option<u16>,
+    /// Path to the private key file; the key itself is never read by airgap.
+    pub ssh_key: Option<String>,
+    pub ssh_mode: crate::backend::ssh::SshMode,
     pub osv_api_url: String,
     pub maas_key: Option<String>,
     pub github_token: Option<String>,
@@ -126,6 +137,10 @@ impl Config {
                             | "E2B_SANDBOX_URL"
                             | "AIRGAP_E2B_TEMPLATE"
                             | "AIRGAP_DOCKER_RUNTIME"
+                            | "AIRGAP_SSH_HOST"
+                            | "AIRGAP_SSH_PORT"
+                            | "AIRGAP_SSH_KEY"
+                            | "AIRGAP_SSH_MODE"
                             | "AIRGAP_OSV_API_URL"
                             | "AIRGAP_HONEYTOKENS_FILE"
                             | "AIRGAP_HONEYTOKEN_NO_ECHO"
@@ -170,6 +185,14 @@ impl Config {
                 .map(|t| t.trim().to_owned())
                 .unwrap_or_else(|| DEFAULT_E2B_TEMPLATE.into()),
             docker_runtime: get("AIRGAP_DOCKER_RUNTIME").map(|r| r.trim().to_owned()),
+            ssh_host: get("AIRGAP_SSH_HOST").map(|h| h.trim().to_owned()),
+            ssh_port: get("AIRGAP_SSH_PORT")
+                .map(|p| crate::backend::ssh::parse_port(&p))
+                .transpose()?,
+            ssh_key: get("AIRGAP_SSH_KEY").map(|k| k.trim().to_owned()),
+            ssh_mode: crate::backend::ssh::SshMode::parse(
+                &get("AIRGAP_SSH_MODE").unwrap_or_default(),
+            )?,
             osv_api_url: get("AIRGAP_OSV_API_URL")
                 .unwrap_or_else(|| DEFAULT_OSV_API_URL.into())
                 .trim_end_matches('/')
@@ -253,6 +276,12 @@ impl Config {
         );
         if let Some(runtime) = &config.docker_runtime {
             crate::backend::docker::validate_runtime(runtime)?;
+        }
+        if let Some(host) = &config.ssh_host {
+            crate::backend::ssh::validate_host(host)?;
+        }
+        if let Some(key) = &config.ssh_key {
+            crate::backend::ssh::validate_key_path(key)?;
         }
         Ok(config)
     }

@@ -237,7 +237,7 @@ async fn initialize_discover_and_call_over_real_stdio() {
     assert_eq!(check["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         check["supported_backends"],
-        json!(["agentbox", "e2b", "docker", "podman", "apple"])
+        json!(["agentbox", "e2b", "docker", "podman", "apple", "ssh"])
     );
     assert_eq!(check["active_model"], "provider/model");
     assert_eq!(check["timeout_seconds"], 99);
