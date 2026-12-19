@@ -77,6 +77,7 @@ fn sandbox_summary(
             ),
         );
     }
+    runs_lines(&mut card, value);
     card.divider();
     let stdout_truncated = value["stdout_truncated"].as_bool() == Some(true);
     let stderr_truncated = value["stderr_truncated"].as_bool() == Some(true);
@@ -186,6 +187,7 @@ fn verify_summary(
     );
     card.fields(("STATUS", &status), ("COMPUTE", instance_type));
     card.fields(("IMAGE", environment), ("SANDBOX", HOST_GUARDED));
+    runs_lines(&mut card, value);
     card.divider();
     card.text("TEST SUITE METRICS");
     card.text(&match counts {
@@ -221,6 +223,9 @@ fn verify_summary(
             || execution["stderr_truncated"].as_bool() == Some(true)
         {
             reasons.push("Output was truncated, so the test summary cannot be trusted.".into());
+        }
+        if value["flaky"].as_bool() == Some(true) {
+            reasons.push("Repeated runs disagreed (flaky).".into());
         }
         match counts {
             Some((passed, failed)) => {
@@ -383,6 +388,38 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
     card.text("🔒 Native Remote Clone + SHA-Pinned Checkout. Zero local files read or modified.");
     card.text("Verified by airgap · https://www.useairgap.dev");
     card.finish()
+}
+
+fn runs_lines(card: &mut Card, value: &serde_json::Value) {
+    let Some(runs) = value["runs"].as_array().filter(|runs| !runs.is_empty()) else {
+        return;
+    };
+    let marks = runs
+        .iter()
+        .map(|run| {
+            let mark = if run["passed"].as_bool() == Some(true) {
+                "✅"
+            } else {
+                "❌"
+            };
+            format!("{} {mark}", run["label"].as_str().unwrap_or("?"))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let state = match value["flaky"].as_bool() {
+        Some(true) => "FLAKY: ",
+        Some(false) => "STABLE: ",
+        None => "",
+    };
+    card.text(&format!("RUNS {state}{marks}"));
+    if let Some(seed) = value["seed"].as_u64() {
+        card.text(&format!(
+            "SEED {seed} (exported as AIRGAP_SEED and PYTHONHASHSEED)"
+        ));
+    }
+    if value["incomplete"].as_bool() == Some(true) {
+        card.text("⚠️  The output ended before every run reported, so the result is not trusted.");
+    }
 }
 
 fn failure_line(card: &mut Card, value: &serde_json::Value) {
@@ -791,6 +828,31 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("⚠️ CLEANUP remote cleanup failed"), "{text}");
+    }
+
+    #[test]
+    fn repeated_runs_show_flakiness_and_seed() {
+        let value = json!({"exit_code":0,"stdout":"","stderr":"","duration_ms":7,"passed":false,"stdout_truncated":false,"stderr_truncated":false,"flaky":true,"seed":7,"runs":[{"label":"run1","passed":true},{"label":"run2","passed":false}]});
+        let out = sandbox(&value);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(text.contains("RUNS FLAKY: run1 ✅ · run2 ❌"), "{text}");
+        assert!(
+            text.contains("SEED 7 (exported as AIRGAP_SEED and PYTHONHASHSEED)"),
+            "{text}"
+        );
+        let bad = json!({"verified":false,"command_passed":false,"tests_passed":2,"tests_failed":1,"flaky":true,"incomplete":true,"runs":[{"label":"run1","passed":true},{"label":"run2","passed":false}],"execution":{"exit_code":1,"stdout":"","stderr":"x","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        let out = verify(&bad);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(
+            text.contains("• Repeated runs disagreed (flaky)."),
+            "{text}"
+        );
+        assert!(text.contains("the result is not trusted"), "{text}");
+        assert!(
+            !flat(&sandbox(&json!({"exit_code":0,"stdout":"","passed":true}))).contains("RUNS")
+        );
     }
 
     #[test]

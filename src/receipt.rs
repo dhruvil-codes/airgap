@@ -32,6 +32,9 @@ pub struct Receipt {
     /// Stable id of the failing output, see `tools::failure::failure_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_id: Option<String>,
+    /// True when repeated runs disagreed on pass or fail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flaky: Option<bool>,
     pub sha256: String,
     /// Base64 ed25519 public key that produced `signature`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +48,7 @@ pub struct Receipt {
 #[derive(Default)]
 pub struct Outcome {
     pub failure_id: Option<String>,
+    pub flaky: Option<bool>,
 }
 
 impl Receipt {
@@ -76,6 +80,7 @@ impl Receipt {
             duration_ms,
             provider_token_usage: usage,
             failure_id: None,
+            flaky: None,
             sha256: String::new(),
             signer: None,
             signature: None,
@@ -90,10 +95,11 @@ impl Receipt {
     /// Adds outcome labels and recomputes the digest and signature over them. Receipts that
     /// carry an outcome use schema_version 2; one without any outcome is returned unchanged.
     pub fn with_outcome(mut self, outcome: Outcome) -> Result<Self> {
-        if outcome.failure_id.is_none() {
+        if outcome.failure_id.is_none() && outcome.flaky.is_none() {
             return Ok(self);
         }
         self.failure_id = outcome.failure_id;
+        self.flaky = outcome.flaky;
         self.schema_version = 2;
         self.sha256 = String::new();
         self.signer = None;
@@ -267,6 +273,7 @@ mod tests {
             duration_ms: 12,
             provider_token_usage: None,
             failure_id: None,
+            flaky: None,
             sha256: String::new(),
             signer: None,
             signature: None,
@@ -327,12 +334,14 @@ mod tests {
         let mut labelled = receipt
             .with_outcome(Outcome {
                 failure_id: Some("fail_0123456789abcdef".into()),
+                flaky: Some(true),
             })
             .unwrap();
         assert_eq!(labelled.schema_version, 2);
         assert!(labelled.verify().unwrap());
         let value = serde_json::to_value(&labelled).unwrap();
         assert_eq!(value["failure_id"], "fail_0123456789abcdef");
+        assert_eq!(value["flaky"], true);
         labelled.sign_with(&key()).unwrap();
         assert!(labelled.verify_signature(None).unwrap().is_some());
 

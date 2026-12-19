@@ -476,6 +476,7 @@ pub async fn verify_pr_with_api_base(
     )?
     .with_outcome(Outcome {
         failure_id: failure_id.clone(),
+        flaky: None,
     })?;
     let output_compacted = sandbox::compact_execution(&mut execution, output_limit);
 

@@ -38,6 +38,8 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
             &agent,
             VerifyRequest {
                 max_output_chars: None,
+                repeat: None,
+                seed: None,
                 diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
                 test_command: "cargo test".into(),
                 files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -161,6 +163,8 @@ async fn verify_patch_falls_back_to_sandbox_run_on_provider_403() {
         &agent,
         VerifyRequest {
             max_output_chars: None,
+            repeat: None,
+            seed: None,
             diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
             test_command: "cargo test".into(),
             files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -273,6 +277,8 @@ async fn verify_patch_reports_both_errors_when_sandbox_run_fallback_also_fails()
         &agent,
         VerifyRequest {
             max_output_chars: None,
+            repeat: None,
+            seed: None,
             diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
             test_command: "cargo test".into(),
             files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -328,6 +334,8 @@ async fn verify_patch_does_not_fallback_on_401_unauthorized() {
         &agent,
         VerifyRequest {
             max_output_chars: None,
+            repeat: None,
+            seed: None,
             diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
             test_command: "cargo test".into(),
             files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -361,6 +369,8 @@ async fn truncated_logs_and_failed_status_cannot_verify_a_patch() {
             &agent,
             VerifyRequest {
                 max_output_chars: None,
+                repeat: None,
+                seed: None,
                 diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
                 test_command: "cargo test".into(),
                 files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -587,6 +597,8 @@ async fn failed_verification_reports_a_stable_failure_id_in_result_and_receipt()
             &agent,
             VerifyRequest {
                 max_output_chars: None,
+                repeat: None,
+                seed: None,
                 diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
                 test_command: "cargo test".into(),
                 files: Some(Files::from([("x".into(), "old\n".into())])),

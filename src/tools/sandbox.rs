@@ -9,7 +9,10 @@ use crate::{
     gmi::agentbox::{AgentBox, ExecutionResult, Files, KeptSandbox},
     network::NetworkPolicy,
     receipt::{Outcome, Receipt},
-    tools::snapshot::{self, Snapshot},
+    tools::{
+        runs::{self, RunOutcome, Wrapper},
+        snapshot::{self, Snapshot},
+    },
 };
 
 #[derive(Serialize)]
@@ -61,6 +64,12 @@ pub struct SandboxRequest {
     /// keeps its head, its tail and error and test-summary lines from the middle.
     #[schemars(range(min = 1000, max = 1000000))]
     pub max_output_chars: Option<usize>,
+    /// Run the command this many times (2..=5) in the same sandbox and report `flaky` when the
+    /// runs disagree. `timeout_secs` covers all runs together.
+    #[schemars(range(min = 2, max = 5))]
+    pub repeat: Option<u8>,
+    /// Exported as AIRGAP_SEED and PYTHONHASHSEED for every run; the command itself is not changed.
+    pub seed: Option<u32>,
 }
 
 /// Result of `airgap_sandbox_run`; the kept-sandbox fields appear only when the VM stays open.
@@ -85,6 +94,49 @@ pub struct RunChecks {
     /// Stable id of a failing run's normalized output; equal ids on a retry mean the same failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure_id: Option<String>,
+    /// Each test run when `repeat` or `seed` was set, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<RunOutcome>,
+    /// With `repeat`: true when the runs disagreed on pass or fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flaky: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u32>,
+    /// True when the sandbox output ended before every run reported, e.g. after a timeout.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
+}
+
+/// Judges a wrapper run: rewrites stdout into labelled sections, fails the execution unless
+/// every setup step succeeded and all `repeat` test runs reported and passed, and fills the
+/// run checks.
+fn judge_runs(
+    execution: &mut ExecutionResult,
+    nonce: &str,
+    repeat: u8,
+    seed: Option<u32>,
+) -> (runs::Parsed, RunChecks) {
+    let parsed = runs::collect(execution, nonce);
+    let outcomes = runs::test_runs(&parsed);
+    let failed_setup = runs::failed_setup(&parsed);
+    let complete =
+        parsed.complete && failed_setup.is_none() && outcomes.len() == usize::from(repeat);
+    execution.passed = !execution.stdout_truncated
+        && !execution.stderr_truncated
+        && complete
+        && outcomes.iter().all(|run| run.passed);
+    let failure_id = failed_setup
+        .map(|step| crate::tools::failure::failure_id(&step.output))
+        .or_else(|| runs::last_failure_id(&outcomes))
+        .or_else(|| execution_failure_id(execution));
+    let checks = RunChecks {
+        failure_id,
+        flaky: (repeat > 1).then(|| runs::is_flaky(&outcomes)),
+        runs: outcomes,
+        seed,
+        incomplete: !parsed.complete,
+    };
+    (parsed, checks)
 }
 
 pub const DEFAULT_MAX_OUTPUT_CHARS: usize = 20_000;
@@ -176,6 +228,19 @@ pub async fn run(
         .clone()
         .with_network(request.network.clone().unwrap_or_default());
     let agentbox = &scoped;
+    let repeat = runs::repeat_count(request.repeat)?;
+    let wrapper = (repeat > 1 || request.seed.is_some()).then(|| {
+        let mut wrapper = Wrapper::new(&request.command);
+        for index in 1..=repeat {
+            wrapper.test(&runs::run_label(index));
+        }
+        wrapper
+    });
+    let nonce = wrapper.as_ref().map(|wrapper| wrapper.nonce().to_owned());
+    let command = match wrapper {
+        Some(wrapper) => wrapper.finish(request.seed),
+        None => request.command,
+    };
     let snapshot = if request.files.is_none() && request.dir.is_none() && request.git_ref.is_none()
     {
         Snapshot::new(Default::default())?
@@ -193,39 +258,36 @@ pub async fn run(
     let (execution, sandbox) = match (request.sandbox_id, request.keep_alive_secs) {
         (Some(id), keep_alive) => {
             let (execution, kept) = agentbox
-                .reuse_kept(
-                    &id,
-                    request.command,
-                    files,
-                    request.image,
-                    timeout,
-                    keep_alive,
-                )
+                .reuse_kept(&id, command, files, request.image, timeout, keep_alive)
                 .await?;
             (execution, Some(kept))
         }
         (None, Some(keep_alive)) => {
             let (execution, kept) = agentbox
-                .start_kept(request.command, files, request.image, timeout, keep_alive)
+                .start_kept(command, files, request.image, timeout, keep_alive)
                 .await?;
             (execution, Some(kept))
         }
         (None, None) => (
-            agentbox
-                .run(request.command, files, request.image, timeout)
-                .await?,
+            agentbox.run(command, files, request.image, timeout).await?,
             None,
         ),
     };
     let mut execution = execution;
-    let failure_id = execution_failure_id(&execution);
+    let checks = match nonce {
+        Some(nonce) => judge_runs(&mut execution, &nonce, repeat, request.seed).1,
+        None => RunChecks {
+            failure_id: execution_failure_id(&execution),
+            ..Default::default()
+        },
+    };
     let output_compacted = compact_execution(&mut execution, limit);
     Ok(RunResult {
         execution,
         sandbox,
         manifest,
         output_compacted,
-        checks: RunChecks { failure_id },
+        checks,
     })
 }
 
@@ -276,6 +338,14 @@ pub struct VerifyRequest {
     #[schemars(range(min = 1000, max = 1000000))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_chars: Option<usize>,
+    /// Run the tests this many times (2..=5) after the patch applies, in the same sandbox.
+    /// Disagreeing runs set `flaky` and the patch is not verified. `timeout_secs` covers all runs.
+    #[schemars(range(min = 2, max = 5))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<u8>,
+    /// Exported as AIRGAP_SEED and PYTHONHASHSEED for every test run; the command is not changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -331,6 +401,7 @@ pub async fn verify(
     );
     gate_patch_security(&request.diff)?;
     let limit = output_limit(request.max_output_chars)?;
+    let repeat = runs::repeat_count(request.repeat)?;
     let snapshot = resolve(
         request.files.clone(),
         request.dir.as_deref(),
@@ -353,10 +424,26 @@ pub async fn verify(
     let mut files = snapshot.files;
 
     files.insert(".airgap/patch.diff".into(), request.diff);
-    let command = format!(
-        "git init -q && git apply --check .airgap/patch.diff && git apply .airgap/patch.diff && exec sh -c {}",
-        crate::gmi::agentbox::shell_quote(&request.test_command)
-    );
+    let wrapper = (repeat > 1 || request.seed.is_some()).then(|| {
+        let mut wrapper = Wrapper::new(&request.test_command);
+        wrapper.raw("git init -q || exit 1");
+        wrapper.setup(
+            runs::APPLY,
+            "git apply --check .airgap/patch.diff && git apply .airgap/patch.diff",
+        );
+        for index in 1..=repeat {
+            wrapper.test(&runs::run_label(index));
+        }
+        wrapper
+    });
+    let nonce = wrapper.as_ref().map(|wrapper| wrapper.nonce().to_owned());
+    let wrapper_script = wrapper.map(|wrapper| wrapper.finish(request.seed));
+    let command = wrapper_script.clone().unwrap_or_else(|| {
+        format!(
+            "git init -q && git apply --check .airgap/patch.diff && git apply .airgap/patch.diff && exec sh -c {}",
+            crate::gmi::agentbox::shell_quote(&request.test_command)
+        )
+    });
     let timeout = request.timeout_secs.unwrap_or(default_timeout);
     let (execution, fallback, pre_compacted) = match agentbox
         .run(command, files.clone(), request.image.clone(), timeout)
@@ -370,7 +457,10 @@ pub async fn verify(
             let mut fallback_files = files;
             fallback_files.insert(
                 ".airgap/verify.sh".into(),
-                fallback_verify_script(&request.test_command),
+                match &wrapper_script {
+                    Some(script) => format!("#!/bin/sh\n{script}"),
+                    None => fallback_verify_script(&request.test_command),
+                },
             );
             let run_result = run(
                 agentbox,
@@ -385,6 +475,8 @@ pub async fn verify(
                     sandbox_id: None,
                     network: None,
                     max_output_chars: Some(1_000_000),
+                    repeat: None,
+                    seed: None,
                 },
                 default_timeout,
             )
@@ -410,18 +502,41 @@ pub async fn verify(
             return Err(anyhow!("{error}; snapshot selected {file_count} files"));
         }
     };
-    let (passed, failed) = test_counts(&format!("{}\n{}", execution.stdout, execution.stderr));
-    let verified = execution.passed
-        && !execution.stdout_truncated
-        && !execution.stderr_truncated
-        && passed.is_some_and(|n| n > 0)
-        && failed == Some(0);
-    let failure_id = execution_failure_id(&execution);
+    let mut execution = execution;
+    let (passed, failed, verified, checks) = match nonce {
+        Some(nonce) => {
+            let (_, checks) = judge_runs(&mut execution, &nonce, repeat, request.seed);
+            let last = checks.runs.last();
+            let verified = execution.passed
+                && checks.flaky != Some(true)
+                && checks.runs.iter().all(RunOutcome::verified);
+            (
+                last.and_then(|run| run.tests_passed),
+                last.and_then(|run| run.tests_failed),
+                verified,
+                checks,
+            )
+        }
+        None => {
+            let (passed, failed) =
+                test_counts(&format!("{}\n{}", execution.stdout, execution.stderr));
+            let verified = execution.passed
+                && !execution.stdout_truncated
+                && !execution.stderr_truncated
+                && passed.is_some_and(|n| n > 0)
+                && failed == Some(0);
+            let checks = RunChecks {
+                failure_id: execution_failure_id(&execution),
+                ..Default::default()
+            };
+            (passed, failed, verified, checks)
+        }
+    };
     let receipt = Receipt::from_input_hash(input_hash, &execution, execution.duration_ms, None)?
         .with_outcome(Outcome {
-            failure_id: failure_id.clone(),
+            failure_id: checks.failure_id.clone(),
+            flaky: checks.flaky,
         })?;
-    let mut execution = execution;
     let output_compacted = pre_compacted || compact_execution(&mut execution, limit);
     Ok(VerifyResult {
         verified,
@@ -433,7 +548,7 @@ pub async fn verify(
         execution,
         manifest,
         output_compacted,
-        checks: RunChecks { failure_id },
+        checks,
     })
 }
 
