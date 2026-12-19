@@ -682,6 +682,7 @@ fn gate_patch_security(diff: &str) -> Result<crate::tools::static_scan::DiffScan
                     manifest_type: crate::tools::supply::ManifestType::Python,
                     osv: false,
                     cargo_build_rs: None,
+                    reputation: false,
                 })?;
                 ensure!(
                     audit.flagged_scripts.is_empty(),
@@ -697,6 +698,7 @@ fn gate_patch_security(diff: &str) -> Result<crate::tools::static_scan::DiffScan
                             manifest_type: crate::tools::supply::ManifestType::Npm,
                             osv: false,
                             cargo_build_rs: None,
+                            reputation: false,
                         })
                     {
                         ensure!(
@@ -721,6 +723,7 @@ fn gate_patch_security(diff: &str) -> Result<crate::tools::static_scan::DiffScan
                             manifest_type: crate::tools::supply::ManifestType::Cargo,
                             osv: false,
                             cargo_build_rs: None,
+                            reputation: false,
                         })
                     {
                         ensure!(

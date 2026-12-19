@@ -1,4 +1,7 @@
 mod formats;
+mod reputation;
+
+pub use reputation::{DEFAULT_NPM_REGISTRY_URL, MAX_REPUTATION_LOOKUPS};
 
 use anyhow::{Context, Result};
 use rmcp::schemars;
@@ -47,6 +50,11 @@ pub struct SupplyRequest {
     /// For Cargo, whether a build.rs file exists beside this Cargo.toml. Omit if unknown.
     #[serde(default)]
     pub cargo_build_rs: Option<bool>,
+    /// For npm package.json, also check the npm registry (default: false): versions or packages
+    /// published in the last 7 days, install scripts the previous version lacked, and publishers
+    /// who did not maintain the previous version. Sends only package names to the registry.
+    #[serde(default)]
+    pub reputation: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -239,7 +247,41 @@ pub async fn audit_with_osv(
     api_base: &str,
     request: SupplyRequest,
 ) -> Result<SupplyResult> {
+    audit_online(client, api_base, DEFAULT_NPM_REGISTRY_URL, request).await
+}
+
+/// Local heuristics plus the OSV.dev and npm registry lookups the request opts into.
+pub async fn audit_online(
+    client: &reqwest::Client,
+    api_base: &str,
+    npm_registry: &str,
+    request: SupplyRequest,
+) -> Result<SupplyResult> {
     let mut result = audit(request.clone())?;
+    if request.reputation {
+        match request.manifest_type {
+            ManifestType::Npm => {
+                let outcome = reputation::npm_reputation(
+                    client,
+                    npm_registry,
+                    &request.manifest_content,
+                    chrono::Utc::now(),
+                )
+                .await?;
+                if !outcome.flags.is_empty() {
+                    result.risk_score = RiskScore::High;
+                    result.flagged_scripts.extend(outcome.flags);
+                }
+                result.limitations.push_str(&format!(
+                    " Reputation: {} npm registry lookups.{}",
+                    outcome.queries, outcome.notes
+                ));
+            }
+            _ => result
+                .limitations
+                .push_str(" Reputation checks support npm package.json only, so none were run."),
+        }
+    }
     if !request.osv {
         return Ok(result);
     }
@@ -1309,6 +1351,7 @@ mod tests {
             manifest_content: manifest_content.into(),
             osv: false,
             cargo_build_rs: None,
+            reputation: false,
         })
         .unwrap()
         .flagged_scripts
@@ -1396,6 +1439,7 @@ mod tests {
             manifest_content: content.into(),
             osv: true,
             cargo_build_rs: None,
+            reputation: false,
         };
         let (npm, skipped) = pinned_dependencies(&request(
             ManifestType::Npm,

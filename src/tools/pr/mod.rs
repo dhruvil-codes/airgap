@@ -882,6 +882,7 @@ async fn audit_pr_manifests(
             manifest_content: content,
             osv: false,
             cargo_build_rs,
+            reputation: false,
         };
         let res = supply::audit(request.clone())?;
         audited.push(path.to_owned());
