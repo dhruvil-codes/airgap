@@ -8,6 +8,7 @@ pub mod honeypot;
 pub mod hook;
 pub mod network;
 pub mod receipt;
+pub mod scrub;
 pub mod secret_files;
 pub mod serve;
 pub mod setup;
