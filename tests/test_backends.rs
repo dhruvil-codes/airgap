@@ -387,6 +387,43 @@ fn docker_containers_get_no_mounts_and_capped_resources() {
 }
 
 #[tokio::test]
+async fn docker_allowlists_fail_closed_before_any_container_starts() {
+    for allow in [
+        vec!["registry.npmjs.org".to_owned()],
+        vec!["preset:npm".to_owned(), "preset:github".to_owned()],
+        vec!["203.0.113.0/24".to_owned()],
+    ] {
+        let policy = NetworkPolicy::Allow(NetworkAllowlist { allow });
+        let error = docker::run_args("alpine", 60, &policy)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cannot enforce an egress allowlist"),
+            "{error}"
+        );
+
+        let config = Config::from_values(BTreeMap::from([(
+            "AIRGAP_SANDBOX_BACKEND".into(),
+            "docker".into(),
+        )]))
+        .unwrap();
+        // The policy check runs before `docker run`, so this fails the same way with or
+        // without a Docker daemon on the test machine.
+        let error = agentbox(config)
+            .with_network(policy)
+            .run("true".into(), files(), None, 30)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cannot enforce an egress allowlist"),
+            "{error}"
+        );
+        assert!(error.contains("allowlist e2b only"), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn e2b_network_policy_is_sent_to_the_create_endpoint() {
     for (policy, expected) in [
         (
