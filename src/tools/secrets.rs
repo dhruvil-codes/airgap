@@ -17,7 +17,7 @@ pub struct Redaction {
     pub redacted_items_count: usize,
 }
 
-static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+pub(crate) static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
     r"(?s)-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----.*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|\z)",
     r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
@@ -30,7 +30,7 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 // A sensitive keyword must be a whole segment of the key name: delimited by `_`/`-`
 // (`GITHUB_TOKEN`, `x-api-key`) or a camelCase hump (`accessToken`, `secretKey`).
 // `max_tokens` and `tokenizer` therefore do not match.
-static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r#"(?m)["']?\b(?P<key>(?:"#,
         r"(?:[A-Za-z0-9]+[_-])*(?i:api[_-]?key|access[_-]?key|receipt[_-]?key|secret|token|password|passwd|credentials?|authorization)",
@@ -79,7 +79,7 @@ fn enclosing_quote(text: &str, url_start: usize) -> Option<char> {
 /// JSON field's `@` is never reached. Within it the last `@` ends the userinfo, so an
 /// unencoded `@` in the password is covered. `?` and `#` are not boundaries:
 /// over-redacting a rare query string is safer than missing a password containing one.
-fn url_password_spans(text: &str, spans: &mut Vec<(usize, usize)>) {
+pub(crate) fn url_password_spans(text: &str, spans: &mut Vec<(usize, usize)>) {
     for scheme in URL_SCHEME.find_iter(text) {
         let start = scheme.end();
         let close = enclosing_quote(text, scheme.start());

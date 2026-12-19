@@ -3,6 +3,7 @@ use rmcp::{transport::io::stdio_pipes, ServiceExt};
 
 const HELP: &str = "Usage: airgap <command>
 
+  scan       Check a repo's agent rules, manifests and secrets; no key
   selftest   Show the local detectors firing; no key, no network
   setup      Register airgap with Claude Code, Cursor, VS Code and Droid
   doctor     Check version, backend, keys, honeytokens and clients
@@ -23,6 +24,7 @@ fn main() -> anyhow::Result<()> {
         Some("honeypot") => return airgap::honeypot::run(&args[1..]),
         Some("verify-receipt") => return airgap::receipt::run(&args[1..]),
         Some("exec") => std::process::exit(exec::run(&args[1..])?),
+        Some("scan") => std::process::exit(airgap::scan::run(&args[1..])?),
         Some("selftest") => std::process::exit(airgap::selftest::run(&args[1..])?),
         Some("verify-pr") => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
