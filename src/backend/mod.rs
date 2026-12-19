@@ -15,7 +15,7 @@ use reqwest::Client;
 
 use crate::{
     config::{Backend, Config},
-    network::{NetworkMode, NetworkPolicy},
+    network::NetworkPolicy,
 };
 
 /// Per-stream output kept from a command; the rest is drained and dropped.
@@ -334,6 +334,7 @@ pub fn check_serve(config: &Config) -> Result<()> {
 mod tests {
     use super::*;
     use crate::network::NetworkAllowlist;
+    use crate::network::NetworkMode;
 
     fn config_with(pairs: &[(&str, &str)]) -> Config {
         Config::from_values(

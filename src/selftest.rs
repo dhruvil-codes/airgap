@@ -88,6 +88,7 @@ fn check_supply() -> Outcome {
         manifest_type: ManifestType::Npm,
         manifest_content: PACKAGE_JSON.into(),
         osv: false,
+        reputation: false,
         cargo_build_rs: None,
     });
     let (high, payload, typo) = match &result {

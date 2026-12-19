@@ -270,6 +270,7 @@ fn scan_manifest(report: &mut Report, root: &Path, path: &Path, kind: ManifestTy
         manifest_type: kind,
         manifest_content: text,
         osv: false,
+        reputation: false,
         cargo_build_rs: build_rs,
     };
     match supply::audit(request) {

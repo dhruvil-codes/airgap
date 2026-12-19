@@ -187,7 +187,7 @@ impl NetworkPolicy {
         Ok(())
     }
 
-/// Fails unless `backend` can enforce this policy, naming the backends that can.
+    /// Fails unless `backend` can enforce this policy, naming the backends that can.
     pub fn ensure_enforceable(&self, backend: Backend) -> Result<()> {
         let enforced = match self {
             Self::Mode(NetworkMode::Open) => true,

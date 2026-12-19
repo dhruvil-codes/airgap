@@ -390,6 +390,7 @@ mod tests {
             stderr_truncated: false,
             cleanup_warning: None,
             sandbox_note: None,
+            est_cost_usd: None,
         };
         let parsed = collect(&mut execution, nonce);
         assert!(!parsed.complete);

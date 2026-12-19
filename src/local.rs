@@ -41,7 +41,7 @@ pub fn ensure_runtime() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let docker = runtime.block_on(backend::docker::reachable());
+    let docker = runtime.block_on(backend::docker::Engine::docker(None).reachable());
     require_runtime(docker, !docker && podman_installed())
 }
 
