@@ -327,6 +327,12 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "set BL_API_KEY (or BLAXEL_API_KEY), then run airgap setup --yes",
         ),
         key(
+            "Vercel",
+            config.vercel_token.is_some(),
+            config.backend == Backend::Vercel,
+            "set VERCEL_TOKEN (with VERCEL_TEAM_ID and VERCEL_PROJECT_ID) or VERCEL_OIDC_TOKEN, then run airgap setup --yes",
+        ),
+        key(
             "GitHub",
             config.github_token.is_some(),
             false,

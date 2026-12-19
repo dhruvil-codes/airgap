@@ -12,6 +12,7 @@ pub mod docker;
 pub mod e2b;
 pub mod runloop;
 pub mod ssh;
+pub mod vercel;
 
 use anyhow::{bail, ensure, Result};
 use reqwest::Client;
@@ -71,7 +72,7 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
         && !network.is_open()
     {
         bail!(
-            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, runloop, blaxel, docker, podman, ssh (docker mode); allowlist e2b, daytona, runloop, blaxel. Use AIRGAP_SSH_MODE=docker or omit network.",
+            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, runloop, blaxel, vercel, docker, podman, ssh (docker mode); allowlist e2b, daytona, runloop, blaxel, vercel. Use AIRGAP_SSH_MODE=docker or omit network.",
             network.describe()
         );
     }
@@ -101,6 +102,7 @@ pub async fn launch(
         Backend::Daytona => daytona::create(client, config, lifetime_secs, network).await,
         Backend::Runloop => runloop::create(client, config, lifetime_secs, network).await,
         Backend::Blaxel => blaxel::create(client, config, lifetime_secs, network).await,
+        Backend::Vercel => vercel::create(client, config, lifetime_secs, network).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.launch(image, lifetime_secs, network).await
         }
@@ -120,6 +122,7 @@ pub async fn wait_ready(
         Backend::Daytona => daytona::wait_ready(client, config, sandbox).await,
         Backend::Runloop => runloop::wait_ready(client, config, sandbox).await,
         Backend::Blaxel => blaxel::wait_ready(client, config, sandbox).await,
+        Backend::Vercel => vercel::wait_ready(client, config, sandbox).await,
         // These return only once the sandbox runs.
         Backend::E2b | Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => Ok(()),
     }
@@ -148,6 +151,9 @@ pub async fn upload(
         Backend::Blaxel => {
             blaxel::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
         }
+        Backend::Vercel => {
+            vercel::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
+        }
         Backend::Docker | Backend::Podman => {
             engine(config)?.upload(sandbox, remote_path, bytes).await
         }
@@ -170,6 +176,7 @@ pub async fn execute(
         Backend::Daytona => daytona::execute(client, config, sandbox, command, seconds).await,
         Backend::Runloop => runloop::execute(client, config, sandbox, command, seconds).await,
         Backend::Blaxel => blaxel::execute(client, config, sandbox, command, seconds).await,
+        Backend::Vercel => vercel::execute(client, config, sandbox, command, seconds).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.execute(sandbox, command, seconds).await
         }
@@ -185,6 +192,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
         Backend::Daytona => daytona::delete(client, config, sandbox).await,
         Backend::Runloop => runloop::delete(client, config, sandbox).await,
         Backend::Blaxel => blaxel::delete(client, config, sandbox).await,
+        Backend::Vercel => vercel::delete(client, config, sandbox).await,
         Backend::Docker | Backend::Podman => engine(config)?.delete(sandbox).await,
         Backend::Apple => apple::delete(sandbox).await,
         Backend::Ssh => ssh::delete(config, sandbox).await,
@@ -200,6 +208,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         Backend::Daytona => daytona::reachable(client, config).await,
         Backend::Runloop => runloop::reachable(client, config).await,
         Backend::Blaxel => blaxel::reachable(client, config).await,
+        Backend::Vercel => vercel::reachable(client, config).await,
         Backend::Docker | Backend::Podman => match engine(config) {
             Ok(engine) => engine.reachable().await,
             Err(_) => false,
@@ -232,6 +241,7 @@ pub fn compute_ready(config: &Config) -> Result<()> {
             config.blaxel_key.is_some(),
             "set BL_API_KEY (or BLAXEL_API_KEY) for AIRGAP_SANDBOX_BACKEND=blaxel"
         ),
+        Backend::Vercel => vercel::ready(config)?,
         Backend::Docker | Backend::Podman => {}
         Backend::Apple => apple::ready()?,
         Backend::Ssh => {
@@ -267,6 +277,10 @@ pub fn describe(config: &Config, image: &str) -> String {
             None => "a fresh Runloop devbox".into(),
         },
         Backend::Blaxel => format!("a fresh Blaxel sandbox (image {})", config.blaxel_image),
+        Backend::Vercel => match &config.vercel_image {
+            Some(image) => format!("a fresh Vercel sandbox (image {image})"),
+            None => "a fresh Vercel sandbox".into(),
+        },
         Backend::Docker => format!(
             "a local Docker container ({image}); it {}",
             local_boundary(config)
@@ -315,6 +329,12 @@ pub fn note(config: &Config) -> Option<String> {
             "ran in a Blaxel sandbox from image {}; set AIRGAP_BLAXEL_IMAGE to choose another Blaxel template",
             config.blaxel_image
         )),
+        Backend::Vercel => Some(match &config.vercel_image {
+            Some(image) => format!(
+                "ran in a Vercel sandbox from image {image}; the image setting applies only to the agentbox and container backends"
+            ),
+            None => "ran in a Vercel sandbox using the default universal image; set AIRGAP_VERCEL_IMAGE to choose another VCR image".into(),
+        }),
         Backend::Docker => Some(format!(
             "ran in a local Docker container, which {}",
             local_boundary(config)
@@ -368,6 +388,11 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
             "Blaxel API accepted the key".into(),
             "check BL_API_KEY (and BL_WORKSPACE if needed) and network access to the Blaxel API",
         ),
+        Backend::Vercel => (
+            "Vercel sandboxes",
+            "Vercel Sandbox API accepted the credentials".into(),
+            "check VERCEL_TOKEN (with VERCEL_TEAM_ID and VERCEL_PROJECT_ID) or VERCEL_OIDC_TOKEN and network access to the Vercel API",
+        ),
         Backend::Docker => (
             "Docker daemon",
             format!("running; each container {}", local_boundary(config)),
@@ -415,6 +440,7 @@ pub fn check_serve(config: &Config) -> Result<()> {
         | Backend::Daytona
         | Backend::Runloop
         | Backend::Blaxel
+        | Backend::Vercel
         | Backend::Apple => Ok(()),
         // A configured OCI runtime is not verified here, so even gVisor or Kata is refused.
         Backend::Docker | Backend::Podman => bail!(

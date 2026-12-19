@@ -33,6 +33,7 @@ pub struct KeysPresent {
     pub daytona: bool,
     pub runloop: bool,
     pub blaxel: bool,
+    pub vercel: bool,
     pub github: bool,
 }
 
@@ -72,6 +73,7 @@ pub fn check(
             daytona: config.daytona_key.is_some(),
             runloop: config.runloop_key.is_some(),
             blaxel: config.blaxel_key.is_some(),
+            vercel: config.vercel_token.is_some(),
             github: config.github_token.is_some(),
         },
         active_model: state.model.clone(),

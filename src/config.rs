@@ -19,6 +19,7 @@ pub const DEFAULT_DAYTONA_TOOLBOX_URL: &str = "https://proxy.app.daytona.io/tool
 pub const DEFAULT_RUNLOOP_API_URL: &str = "https://api.runloop.ai";
 pub const DEFAULT_BLAXEL_API_URL: &str = "https://api.blaxel.ai/v0";
 pub const DEFAULT_BLAXEL_IMAGE: &str = "blaxel/base-image:latest";
+pub const DEFAULT_VERCEL_API_URL: &str = "https://api.vercel.com";
 pub const DEFAULT_OSV_API_URL: &str = "https://api.osv.dev";
 
 /// Where sandbox commands run, selected with `AIRGAP_SANDBOX_BACKEND`.
@@ -34,6 +35,8 @@ pub enum Backend {
     Runloop,
     /// Blaxel cloud sandboxes.
     Blaxel,
+    /// Vercel Sandbox cloud microVMs.
+    Vercel,
     /// Local Docker containers. They share the host kernel, so this is a weaker boundary.
     Docker,
     /// Local Podman containers with the same flags as Docker.
@@ -45,12 +48,13 @@ pub enum Backend {
 }
 
 impl Backend {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::AgentBox,
         Self::E2b,
         Self::Daytona,
         Self::Runloop,
         Self::Blaxel,
+        Self::Vercel,
         Self::Docker,
         Self::Podman,
         Self::Apple,
@@ -64,12 +68,13 @@ impl Backend {
             "daytona" => Ok(Self::Daytona),
             "runloop" => Ok(Self::Runloop),
             "blaxel" => Ok(Self::Blaxel),
+            "vercel" => Ok(Self::Vercel),
             "docker" => Ok(Self::Docker),
             "podman" => Ok(Self::Podman),
             "apple" => Ok(Self::Apple),
             "ssh" => Ok(Self::Ssh),
             _ => anyhow::bail!(
-                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, daytona, runloop, blaxel, docker, podman, apple or ssh"
+                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, daytona, runloop, blaxel, vercel, docker, podman, apple or ssh"
             ),
         }
     }
@@ -81,6 +86,7 @@ impl Backend {
             Self::Daytona => "daytona",
             Self::Runloop => "runloop",
             Self::Blaxel => "blaxel",
+            Self::Vercel => "vercel",
             Self::Docker => "docker",
             Self::Podman => "podman",
             Self::Apple => "apple",
@@ -92,7 +98,12 @@ impl Backend {
     pub fn keyless(self) -> bool {
         !matches!(
             self,
-            Self::AgentBox | Self::E2b | Self::Daytona | Self::Runloop | Self::Blaxel
+            Self::AgentBox
+                | Self::E2b
+                | Self::Daytona
+                | Self::Runloop
+                | Self::Blaxel
+                | Self::Vercel
         )
     }
 }
@@ -118,6 +129,12 @@ pub struct Config {
     pub blaxel_api_url: String,
     pub blaxel_image: String,
     pub blaxel_region: Option<String>,
+    pub vercel_token: Option<String>,
+    pub vercel_team_id: Option<String>,
+    pub vercel_project_id: Option<String>,
+    pub vercel_api_url: String,
+    pub vercel_image: Option<String>,
+    pub vercel_region: Option<String>,
     /// OCI runtime passed to Docker or Podman, e.g. `runsc` (gVisor) or `kata-runtime`.
     pub docker_runtime: Option<String>,
     /// `host` or `user@host` for the ssh backend.
@@ -188,6 +205,12 @@ impl Config {
                             | "BLAXEL_API_URL"
                             | "AIRGAP_BLAXEL_IMAGE"
                             | "AIRGAP_BLAXEL_REGION"
+                            | "VERCEL_TEAM_ID"
+                            | "VERCEL_ORG_ID"
+                            | "VERCEL_PROJECT_ID"
+                            | "VERCEL_SANDBOX_API_URL"
+                            | "AIRGAP_VERCEL_IMAGE"
+                            | "AIRGAP_VERCEL_REGION"
                             | "AIRGAP_DOCKER_RUNTIME"
                             | "AIRGAP_SSH_HOST"
                             | "AIRGAP_SSH_PORT"
@@ -216,6 +239,9 @@ impl Config {
         }
         if env_has("BLAXEL_API_KEY") {
             file_values.remove("BL_API_KEY");
+        }
+        if env_has("VERCEL_OIDC_TOKEN") {
+            file_values.remove("VERCEL_TOKEN");
         }
         let receipt_key = environment
             .get("AIRGAP_RECEIPT_KEY")
@@ -301,6 +327,17 @@ impl Config {
                 .map(|i| i.trim().to_owned())
                 .unwrap_or_else(|| DEFAULT_BLAXEL_IMAGE.into()),
             blaxel_region: get("AIRGAP_BLAXEL_REGION").map(|r| r.trim().to_owned()),
+            vercel_token: get("VERCEL_TOKEN").or_else(|| get("VERCEL_OIDC_TOKEN")),
+            vercel_team_id: get("VERCEL_TEAM_ID")
+                .or_else(|| get("VERCEL_ORG_ID"))
+                .map(|t| t.trim().to_owned()),
+            vercel_project_id: get("VERCEL_PROJECT_ID").map(|p| p.trim().to_owned()),
+            vercel_api_url: get("VERCEL_SANDBOX_API_URL")
+                .unwrap_or_else(|| DEFAULT_VERCEL_API_URL.into())
+                .trim_end_matches('/')
+                .into(),
+            vercel_image: get("AIRGAP_VERCEL_IMAGE").map(|i| i.trim().to_owned()),
+            vercel_region: get("AIRGAP_VERCEL_REGION").map(|r| r.trim().to_owned()),
             docker_runtime: get("AIRGAP_DOCKER_RUNTIME").map(|r| r.trim().to_owned()),
             ssh_host: get("AIRGAP_SSH_HOST").map(|h| h.trim().to_owned()),
             ssh_port: get("AIRGAP_SSH_PORT")
@@ -352,6 +389,7 @@ impl Config {
             &config.daytona_toolbox_url,
             &config.runloop_api_url,
             &config.blaxel_api_url,
+            &config.vercel_api_url,
             &config.osv_api_url,
         ] {
             let url = reqwest::Url::parse(base)
@@ -448,6 +486,42 @@ impl Config {
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
                 "invalid AIRGAP_BLAXEL_REGION"
+            );
+        }
+        if let Some(team) = &config.vercel_team_id {
+            ensure!(
+                !team.is_empty()
+                    && team.len() <= 200
+                    && team
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
+                "invalid VERCEL_TEAM_ID"
+            );
+        }
+        if let Some(project) = &config.vercel_project_id {
+            ensure!(
+                !project.is_empty()
+                    && project.len() <= 200
+                    && project
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
+                "invalid VERCEL_PROJECT_ID"
+            );
+        }
+        if let Some(image) = &config.vercel_image {
+            ensure!(
+                !image.is_empty() && image.len() <= 256 && !image.chars().any(char::is_control),
+                "invalid AIRGAP_VERCEL_IMAGE"
+            );
+        }
+        if let Some(region) = &config.vercel_region {
+            ensure!(
+                !region.is_empty()
+                    && region.len() <= 64
+                    && region
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                "invalid AIRGAP_VERCEL_REGION"
             );
         }
         if let Some(runtime) = &config.docker_runtime {

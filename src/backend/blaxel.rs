@@ -115,7 +115,7 @@ pub fn network_spec(network: &NetworkPolicy) -> Result<Option<Value>> {
             for entry in &destinations {
                 ensure!(
                     !is_ip_or_cidr(entry),
-                    "Blaxel domain filtering supports hostnames and wildcard domains only, so IP/CIDR destination {entry} was refused; use e2b, daytona or runloop for IP/CIDR allowlists"
+                    "Blaxel domain filtering supports hostnames and wildcard domains only, so IP/CIDR destination {entry} was refused; use e2b, daytona, runloop or vercel for IP/CIDR allowlists"
                 );
             }
             Ok(Some(json!({

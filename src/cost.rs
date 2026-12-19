@@ -22,12 +22,20 @@ const RUNLOOP_HOURLY_USD: f64 = 0.1584;
 // Blaxel per-second compute for the default 4 GiB sandbox ($0.0414/GiB-hr * 4 = $0.1656/hr,
 // checked 2026-12).
 const BLAXEL_HOURLY_USD: f64 = 0.1656;
+// Vercel Sandbox upper-bound rate for the default 2 vCPU / 4 GiB sandbox in iad1
+// ($0.128/active vCPU-hr * 2 + $0.0212/GiB-hr * 4 = $0.3408/hr, checked 2026-12).
+const VERCEL_HOURLY_USD: f64 = 0.3408;
 
 /// True for backends that bill per run; local and self-hosted backends cost nothing here.
 pub fn is_paid(backend: Backend) -> bool {
     matches!(
         backend,
-        Backend::AgentBox | Backend::E2b | Backend::Daytona | Backend::Runloop | Backend::Blaxel
+        Backend::AgentBox
+            | Backend::E2b
+            | Backend::Daytona
+            | Backend::Runloop
+            | Backend::Blaxel
+            | Backend::Vercel
     )
 }
 
@@ -47,6 +55,7 @@ pub fn hourly_rate(backend: Backend, instance_type: &str) -> f64 {
         Backend::Daytona => DAYTONA_HOURLY_USD,
         Backend::Runloop => RUNLOOP_HOURLY_USD,
         Backend::Blaxel => BLAXEL_HOURLY_USD,
+        Backend::Vercel => VERCEL_HOURLY_USD,
         Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0.0,
     }
 }
@@ -56,7 +65,7 @@ pub fn estimate(backend: Backend, instance_type: &str, duration_ms: u64) -> f64 
     let rate = hourly_rate(backend, instance_type);
     let billed_seconds = match backend {
         Backend::AgentBox => duration_ms.div_ceil(60_000) * 60,
-        Backend::E2b | Backend::Daytona | Backend::Runloop | Backend::Blaxel => {
+        Backend::E2b | Backend::Daytona | Backend::Runloop | Backend::Blaxel | Backend::Vercel => {
             duration_ms.div_ceil(1000)
         }
         Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0,

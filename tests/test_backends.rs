@@ -420,7 +420,7 @@ async fn docker_allowlists_fail_closed_before_any_container_starts() {
             "{error}"
         );
         assert!(
-            error.contains("allowlist e2b, daytona, runloop, blaxel"),
+            error.contains("allowlist e2b, daytona, runloop, blaxel, vercel"),
             "{error}"
         );
     }
@@ -1091,5 +1091,226 @@ async fn blaxel_network_none_and_async_process_polling() {
             .await
             .len(),
         2
+    );
+}
+fn vercel_config(server: &MockServer) -> Config {
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "vercel".into(),
+    )]))
+    .unwrap();
+    config.vercel_api_url = server.uri();
+    config.vercel_token = Some("vercel-test-token".into());
+    config.vercel_team_id = Some("team_test".into());
+    config.vercel_project_id = Some("prj_test".into());
+    config
+}
+
+async fn vercel_provider(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/v3/sandboxes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "sandbox": {"name": "sbx-name-1", "status": "pending", "currentSessionId": "sbx_sess_1"},
+            "session": {"id": "sbx_sess_1", "status": "pending"},
+            "routes": [],
+        })))
+        .mount(server)
+        .await;
+
+    let session_polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/v2/sandboxes/sessions/sbx_sess_1"))
+        .respond_with(move |_req: &Request| {
+            if session_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "session": {"id": "sbx_sess_1", "status": "pending"},
+                    "routes": [],
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "session": {"id": "sbx_sess_1", "status": "running"},
+                    "routes": [],
+                }))
+            }
+        })
+        .mount(server)
+        .await;
+
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
+    Mock::given(method("POST"))
+        .and(path("/v2/sandboxes/sessions/sbx_sess_1/fs/write"))
+        .respond_with(move |request: &Request| {
+            let mut outer =
+                tar::Archive::new(flate2::read::GzDecoder::new(request.body.as_slice()));
+            for entry in outer.entries().unwrap() {
+                let mut entry = entry.unwrap();
+                let entry_path = entry.path().unwrap().to_string_lossy().into_owned();
+                if entry_path == COMMAND_ARCHIVE.trim_start_matches('/') {
+                    let mut inner_bytes = Vec::new();
+                    entry.read_to_end(&mut inner_bytes).unwrap();
+                    let mut inner =
+                        tar::Archive::new(flate2::read::GzDecoder::new(inner_bytes.as_slice()));
+                    let mut inner_entry = inner.entries().unwrap().next().unwrap().unwrap();
+                    let mut text = String::new();
+                    inner_entry.read_to_string(&mut text).unwrap();
+                    *recorded.lock().unwrap() = text;
+                }
+            }
+            ResponseTemplate::new(200).set_body_json(json!({}))
+        })
+        .mount(server)
+        .await;
+
+    let script_for_exec = script.clone();
+    Mock::given(method("POST"))
+        .and(path("/v2/sandboxes/sessions/sbx_sess_1/cmd"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            assert_eq!(body["command"], "sh");
+            assert_eq!(body["sudo"], true);
+            let mut cmd = body["args"][1].as_str().unwrap().to_owned();
+            if cmd == RUN_COMMAND_SCRIPT {
+                cmd = script_for_exec.lock().unwrap().clone();
+            }
+            let ndjson = if cmd.contains("tar -xzf") {
+                format!(
+                    "{}\n{}\n",
+                    json!({"command": {"id": "cmd_setup", "exitCode": null}}),
+                    json!({"command": {"id": "cmd_setup", "exitCode": 0}}),
+                )
+            } else if cmd.contains("fallback-poll") {
+                format!(
+                    "{}\n{}\n",
+                    json!({"command": {"id": "cmd_poll", "exitCode": null}}),
+                    json!({"stream": "stdout", "data": "streamed before close\n"}),
+                )
+            } else {
+                format!(
+                    "{}\n{}\n{}\n{}\n",
+                    json!({"command": {"id": "cmd_main", "exitCode": null}}),
+                    json!({"stream": "stdout", "data": "hello from vercel\n"}),
+                    json!({"stream": "stderr", "data": "vercel warn"}),
+                    json!({"command": {"id": "cmd_main", "exitCode": 0}}),
+                )
+            };
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/x-ndjson")
+                .set_body_string(ndjson)
+        })
+        .mount(server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v2/sandboxes/sessions/sbx_sess_1/cmd/cmd_poll"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "command": {"id": "cmd_poll", "exitCode": 6},
+        })))
+        .mount(server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/v2/sandboxes/sessions/sbx_sess_1/stop"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "session": {"id": "sbx_sess_1", "status": "stopped"},
+        })))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn vercel_run_polls_session_writes_tar_streams_ndjson_and_stops() {
+    let server = MockServer::start().await;
+    vercel_provider(&server).await;
+    let mut cfg = vercel_config(&server);
+    cfg.vercel_image = Some("vercel/sandbox/python:3.14".into());
+    cfg.vercel_region = Some("iad1".into());
+
+    let execution = agentbox(cfg)
+        .with_network(NetworkPolicy::Allow(NetworkAllowlist {
+            allow: vec!["preset:pypi".into(), "1.1.1.1".into()],
+        }))
+        .run("python main.py".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 0);
+    assert!(execution.passed);
+    assert_eq!(execution.stdout, "hello from vercel\n");
+    assert_eq!(execution.stderr, "vercel warn");
+    assert!(execution
+        .sandbox_note
+        .as_deref()
+        .unwrap()
+        .contains("vercel/sandbox/python:3.14"));
+
+    let created = requests(&server, "POST", "/v3/sandboxes").await;
+    assert_eq!(created.len(), 1);
+    assert_eq!(
+        header(&created[0], "authorization"),
+        "Bearer vercel-test-token"
+    );
+    assert_eq!(created[0].url.query(), Some("teamId=team_test"));
+    let body: Value = created[0].body_json().unwrap();
+    assert_eq!(body["projectId"], "prj_test");
+    assert_eq!(body["image"], "vercel/sandbox/python:3.14");
+    assert_eq!(body["region"], "iad1");
+    assert_eq!(body["persistent"], false);
+    assert_eq!(
+        body["networkPolicy"]["allow"],
+        json!(["pypi.org", "files.pythonhosted.org"])
+    );
+    assert_eq!(
+        body["networkPolicy"]["subnets"]["allow"],
+        json!(["1.1.1.1/32"])
+    );
+
+    let uploads = requests(
+        &server,
+        "POST",
+        "/v2/sandboxes/sessions/sbx_sess_1/fs/write",
+    )
+    .await;
+    assert_eq!(uploads.len(), 2);
+    assert_eq!(header(&uploads[0], "x-cwd"), "/");
+    assert_eq!(
+        requests(&server, "GET", "/v2/sandboxes/sessions/sbx_sess_1")
+            .await
+            .len(),
+        2
+    );
+    assert_eq!(
+        requests(&server, "POST", "/v2/sandboxes/sessions/sbx_sess_1/stop")
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn vercel_network_none_and_cmd_poll_fallback() {
+    let server = MockServer::start().await;
+    vercel_provider(&server).await;
+
+    let execution = agentbox(vercel_config(&server))
+        .with_network(NetworkPolicy::Mode(NetworkMode::None))
+        .run("fallback-poll".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 6);
+    assert!(!execution.passed);
+    assert_eq!(execution.stdout, "streamed before close\n");
+
+    let created = requests(&server, "POST", "/v3/sandboxes").await;
+    let body: Value = created[0].body_json().unwrap();
+    assert_eq!(body["networkPolicy"], json!({"mode": "deny-all"}));
+    assert_eq!(
+        requests(
+            &server,
+            "GET",
+            "/v2/sandboxes/sessions/sbx_sess_1/cmd/cmd_poll"
+        )
+        .await
+        .len(),
+        1
     );
 }
