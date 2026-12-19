@@ -19,6 +19,10 @@ You can install airgap in Claude Code, Cursor, VS Code, or Factory Droid (`npx -
 When you want hardware-isolated cloud Linux microVMs so untrusted code never shares your laptop's kernel:
 
 - **E2B Firecracker backend (`AIRGAP_SANDBOX_BACKEND=e2b`):** Requires `E2B_API_KEY`. E2B's Hobby tier lists a **$100 one-time free usage credit** (non-renewing; verify current terms at `https://e2b.dev/pricing`). Compute is billed per second (~$0.166/hour for 2 vCPU / 4 GiB).
+- **Daytona backend (`AIRGAP_SANDBOX_BACKEND=daytona`):** Requires `DAYTONA_API_KEY`. Billed per second (~$0.0666/hour for the default 1 vCPU / 1 GiB sandbox).
+- **Runloop backend (`AIRGAP_SANDBOX_BACKEND=runloop`):** Requires `RUNLOOP_API_KEY`. Billed per second (~$0.1584/hour for the default 1 vCPU / 2 GB devbox).
+- **Blaxel backend (`AIRGAP_SANDBOX_BACKEND=blaxel`):** Requires `BL_API_KEY` (or `BLAXEL_API_KEY`, plus `BL_WORKSPACE` if your key is not workspace-scoped). Billed per second (~$0.1656/hour for the default 4 GiB sandbox).
+- **Vercel Sandbox backend (`AIRGAP_SANDBOX_BACKEND=vercel`):** Requires `VERCEL_TOKEN` (with `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`) or `VERCEL_OIDC_TOKEN`. Billed per second on Active CPU ($0.128/vCPU-hour) plus provisioned memory ($0.0212/GiB-hour); airgap estimates up to ~$0.3408/hour for the default 2 vCPU / 4 GiB sandbox in `iad1`.
 - **GMI Cloud AgentBox v2 backend (default):** Requires `GMI_AGENTBOX_API_KEY`. Published rates (checked December 2026 at `https://www.gmicloud.ai/en/models/agentbox`):
   - Small (1 vCPU, 2 GiB): `$0.0861/hour` (billed per minute)
   - Medium (2 vCPU, 4 GiB — airgap default): `$0.17/hour` (~`$0.0028/minute`)

@@ -62,7 +62,7 @@ pub struct SandboxRequest {
     /// Private, loopback and cloud metadata destinations are rejected unless the server sets
     /// AIRGAP_ALLOW_PRIVATE_EGRESS=1.
     /// GMI AgentBox, Apple and SSH direct mode support only "open"; Docker, Podman and SSH docker
-    /// mode support "open" and "none"; E2B supports all three.
+    /// mode support "open" and "none"; E2B, Daytona, Runloop, Blaxel and Vercel support all three.
     /// A backend that cannot enforce the policy fails the call instead of running with open network.
     pub network: Option<NetworkPolicy>,
     /// Cap on returned characters per output stream (1000..=1000000, default 20000). Longer output

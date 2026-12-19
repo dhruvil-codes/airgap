@@ -80,7 +80,8 @@ pub struct PrVerifyRequest {
     /// Egress policy for the verification microVM: "open" (default), "none", or
     /// {"allow": ["preset:github", "preset:npm"]}. The clone and package installs need network,
     /// so "none" usually fails. GMI AgentBox, Apple and SSH direct mode support only "open";
-    /// Docker, Podman and SSH docker mode support "open" and "none"; E2B supports all three.
+    /// Docker, Podman and SSH docker mode support "open" and "none"; E2B, Daytona, Runloop, Blaxel
+    /// and Vercel support all three.
     /// A backend that cannot enforce it fails the call.
     pub network: Option<NetworkPolicy>,
     /// Query OSV.dev for published advisories on exact pinned versions in changed manifests

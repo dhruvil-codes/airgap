@@ -47,8 +47,8 @@ it off.";
 pub const USAGE_HELP: &str = "Usage: airgap usage [--month YYYY-MM] [--file PATH]
 
 Totals the audit log for one UTC month (default: the current month): runs, sandbox seconds
-and estimated cost by backend. Estimates use list prices for GMI AgentBox and E2B; local
-Docker and local-only tools cost $0.";
+and estimated cost by backend. Estimates use published list prices for paid cloud
+backends; local, SSH and local-only tools cost $0.";
 
 /// What a caller knows about a run before it finishes.
 pub struct Run {

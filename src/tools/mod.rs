@@ -182,7 +182,7 @@ impl Airgap {
 #[tool_router]
 impl Airgap {
     #[tool(
-        description = "Run a shell command in a disposable remote microVM instead of on the user's machine. Best for: ad-hoc installs, builds, test suites, scripts and repros that are not a GitHub PR or a local diff. Inputs: command, plus at most one source: files (relative path to content), dir or git_ref (dir and git_ref only for local stdio callers); optional image (Node.js, Python or Rust auto-detected), timeout_secs, keep_alive_secs to keep the VM, sandbox_id to reuse one, max_output_chars, and network. network is \"open\" (default), \"none\" or {\"allow\": [\"preset:npm\", \"example.com\"]}; allow entries are hostnames, *. wildcards, IPs, CIDRs or presets (preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems), and private, loopback and cloud metadata destinations are rejected unless the server sets AIRGAP_ALLOW_PRIVATE_EGRESS=1. GMI AgentBox, Apple and SSH direct mode support only \"open\", Docker, Podman and SSH docker mode \"open\" and \"none\", E2B all three, and a backend that cannot enforce the policy fails the call. Returns: exit_code, passed, redacted stdout/stderr (head and tail kept, plus error and test-summary lines), the snapshot manifest, and sandbox_id when kept. Next: pass sandbox_id to reuse a kept VM, then call airgap_sandbox_close. Instead use: airgap_verify_pr for a GitHub PR, airgap_verify_patch for a local diff. Outbound internet is on unless network restricts it. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test code.",
+        description = "Run a shell command in a disposable remote microVM instead of on the user's machine. Best for: ad-hoc installs, builds, test suites, scripts and repros that are not a GitHub PR or a local diff. Inputs: command, plus at most one source: files (relative path to content), dir or git_ref (dir and git_ref only for local stdio callers); optional image (Node.js, Python or Rust auto-detected), timeout_secs, keep_alive_secs to keep the VM, sandbox_id to reuse one, max_output_chars, and network. network is \"open\" (default), \"none\" or {\"allow\": [\"preset:npm\", \"example.com\"]}; allow entries are hostnames, *. wildcards, IPs, CIDRs or presets (preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems), and private, loopback and cloud metadata destinations are rejected unless the server sets AIRGAP_ALLOW_PRIVATE_EGRESS=1. GMI AgentBox, Apple and SSH direct mode support only \"open\", Docker, Podman and SSH docker mode \"open\" and \"none\", and E2B, Daytona, Runloop, Blaxel and Vercel all three; a backend that cannot enforce the policy fails the call. Returns: exit_code, passed, redacted stdout/stderr (head and tail kept, plus error and test-summary lines), the snapshot manifest, and sandbox_id when kept. Next: pass sandbox_id to reuse a kept VM, then call airgap_sandbox_close. Instead use: airgap_verify_pr for a GitHub PR, airgap_verify_patch for a local diff. Outbound internet is on unless network restricts it. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test code.",
         annotations(
             title = "Run in sandbox microVM",
             read_only_hint = false,
@@ -432,7 +432,7 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Report how this airgap server is configured, with no network calls and no secret values. Best for: the first call when a tool reports a missing key, backend or honeypot problem, or to confirm setup before a first sandbox run. Inputs: none. Returns: version, active_backend, supported_backends (agentbox, e2b, docker), sandbox_ready, honeypot_active, honeypot_tokens (count), keys_present (agentbox, maas, e2b, github booleans), active_model and timeout_seconds. Next: if a needed key is missing, ask the user to add it to this MCP server's env and restart the client; `airgap doctor` in a terminal checks the keys live. Instead use: airgap_configure to change the model or timeout. TRIGGER AUTOMATICALLY when an airgap tool reports a missing key or the user asks whether airgap is set up.",
+        description = "Report how this airgap server is configured, with no network calls and no secret values. Best for: the first call when a tool reports a missing key, backend or honeypot problem, or to confirm setup before a first sandbox run. Inputs: none. Returns: version, active_backend, supported_backends (agentbox, e2b, daytona, runloop, blaxel, vercel, docker, podman, apple, ssh), sandbox_ready, honeypot_active, honeypot_tokens (count), keys_present (agentbox, maas, e2b, daytona, runloop, blaxel, vercel, github booleans), active_model and timeout_seconds. Next: if a needed key is missing, ask the user to add it to this MCP server's env and restart the client; `airgap doctor` in a terminal checks the keys live. Instead use: airgap_configure to change the model or timeout. TRIGGER AUTOMATICALLY when an airgap tool reports a missing key or the user asks whether airgap is set up.",
         annotations(
             title = "Check airgap configuration",
             read_only_hint = true,
@@ -654,7 +654,16 @@ fn next_step(message: &str) -> Option<&'static str> {
     let lower = message.to_ascii_lowercase();
     let has = |needle: &str| lower.contains(needle);
     Some(
-        if has("gmi_agentbox_api_key") || has("e2b_api_key") || has("compute key") {
+        if has("gmi_agentbox_api_key")
+            || has("e2b_api_key")
+            || has("daytona_api_key")
+            || has("runloop_api_key")
+            || has("bl_api_key")
+            || has("vercel_token")
+            || has("vercel_team_id")
+            || has("vercel_project_id")
+            || has("compute key")
+        {
             "add the sandbox key to this MCP server's env (run `airgap doctor` in a terminal to check), then restart the client."
         } else if has("http 401") || (has("http 403") && !has("known provider limitation")) {
             "the provider rejected the key; run `airgap doctor` to check its scope, or ask the user for a valid key."

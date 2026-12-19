@@ -131,7 +131,7 @@ Runs the same verification as `airgap_verify_pr` and prints the result card. Wit
 
 ## Configuration
 
-The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. `GMI_AGENTBOX_BASE_URL`, `GMI_MAAS_BASE_URL`, `AIRGAP_SANDBOX_BACKEND`, `E2B_API_URL`, `E2B_SANDBOX_URL`, `AIRGAP_E2B_TEMPLATE` and `AIRGAP_OSV_API_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.
+The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. Provider base URLs, `AIRGAP_SANDBOX_BACKEND`, template/snapshot/blueprint/image/region/workspace/team/project overrides, SSH settings, `AIRGAP_DOCKER_RUNTIME` and `AIRGAP_OSV_API_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.
 
 | Variable | Default / meaning |
 | --- | --- |
@@ -143,7 +143,7 @@ The loader searches the current directory and four parents. In each directory it
 | `GMI_MODEL` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 | `GMI_AGENTBOX_BASE_URL` | `https://api.gmi-serving.com/v1/agents` |
 | `GMI_MAAS_BASE_URL` | `https://api.gmi-serving.com/v1` |
-| `AIRGAP_SANDBOX_BACKEND` | `agentbox` (default), `e2b`, `docker`, `podman`, `apple` or `ssh`. See [sandbox backends](#sandbox-backends) |
+| `AIRGAP_SANDBOX_BACKEND` | `agentbox` (default), `e2b`, `daytona`, `runloop`, `blaxel`, `vercel`, `docker`, `podman`, `apple` or `ssh`. See [sandbox backends](#sandbox-backends) |
 | `AIRGAP_DOCKER_RUNTIME` | Optional OCI runtime for `docker`, `podman` and `ssh` docker mode, e.g. `runsc` (gVisor) or `kata-runtime` (Kata Containers) |
 | `AIRGAP_SSH_HOST` | `host` or `user@host`, required with `AIRGAP_SANDBOX_BACKEND=ssh` |
 | `AIRGAP_SSH_PORT` | Optional SSH port |
@@ -153,10 +153,28 @@ The loader searches the current directory and four parents. In each directory it
 | `AIRGAP_E2B_TEMPLATE` | `base`. E2B template every sandbox starts from |
 | `E2B_API_URL` | `https://api.e2b.app` |
 | `E2B_SANDBOX_URL` | `https://sandbox.e2b.app` (envd traffic, routed by sandbox ID) |
+| `DAYTONA_API_KEY` | Daytona API key, required with `AIRGAP_SANDBOX_BACKEND=daytona` |
+| `AIRGAP_DAYTONA_SNAPSHOT` | Optional Daytona snapshot name |
+| `DAYTONA_API_URL` | `https://app.daytona.io/api` |
+| `DAYTONA_TOOLBOX_URL` | `https://proxy.app.daytona.io/toolbox` (fallback when sandbox detail omits `toolboxProxyUrl`) |
+| `RUNLOOP_API_KEY` | Runloop API key, required with `AIRGAP_SANDBOX_BACKEND=runloop` |
+| `AIRGAP_RUNLOOP_BLUEPRINT` | Optional Runloop blueprint ID |
+| `RUNLOOP_API_URL` | `https://api.runloop.ai` |
+| `BL_API_KEY` | Blaxel API key (fallback `BLAXEL_API_KEY`), required with `AIRGAP_SANDBOX_BACKEND=blaxel` |
+| `BL_WORKSPACE` | Optional Blaxel workspace header (fallback `BLAXEL_WORKSPACE`) |
+| `AIRGAP_BLAXEL_IMAGE` | `blaxel/base-image:latest`. Blaxel sandbox image |
+| `AIRGAP_BLAXEL_REGION` | Optional Blaxel region (for example `us-pdx-1`) |
+| `BLAXEL_API_URL` | `https://api.blaxel.ai/v0` |
+| `VERCEL_TOKEN` | Vercel token (or `VERCEL_OIDC_TOKEN` JWT carrying `owner_id` and `project_id`), required with `AIRGAP_SANDBOX_BACKEND=vercel` |
+| `VERCEL_TEAM_ID` | Vercel team ID (fallback `VERCEL_ORG_ID`); optional when embedded in `VERCEL_OIDC_TOKEN` |
+| `VERCEL_PROJECT_ID` | Vercel project ID; optional when embedded in `VERCEL_OIDC_TOKEN` |
+| `AIRGAP_VERCEL_IMAGE` | Optional Vercel Container Registry image (defaults to Vercel's `universal` image) |
+| `AIRGAP_VERCEL_REGION` | Optional Vercel region (for example `iad1`) |
+| `VERCEL_SANDBOX_API_URL` | `https://api.vercel.com` |
 | `AIRGAP_OSV_API_URL` | `https://api.osv.dev`. Base URL for the opt-in OSV.dev advisory query |
 | `AIRGAP_RECEIPT_KEY` | Optional 32-byte ed25519 key, hex or base64, read from the process environment only. Signs every new receipt |
 | `AIRGAP_AUDIT_LOG` | On by default. `0`, `false`, `off` or `no` stops writing `~/.airgap/audit.jsonl`. Read from the process environment only |
-| `AIRGAP_MONTHLY_BUDGET_USD` | Optional cap on estimated AgentBox and E2B spend per UTC month. The lower of this and the policy `monthly_budget_usd` applies |
+| `AIRGAP_MONTHLY_BUDGET_USD` | Optional cap on estimated paid cloud sandbox spend per UTC month. The lower of this and the policy `monthly_budget_usd` applies |
 
 Model identifiers and regions must be available to your account. The requested default model is configurable; availability is not assumed or checked at startup. The MaaS base includes `/v1`, and the client appends `/chat/completions` once.
 
@@ -172,18 +190,22 @@ At most four sandbox jobs and four inference requests run concurrently. Saturate
 | --- | --- | --- | --- |
 | `agentbox` (default) | `GMI_AGENTBOX_API_KEY` | GMI Cloud microVM | Any container image; a template is built once per image |
 | `e2b` | `E2B_API_KEY` | E2B Firecracker microVM | Always `AIRGAP_E2B_TEMPLATE` (default `base`) |
+| `daytona` | `DAYTONA_API_KEY` | Daytona cloud sandbox | Default snapshot or `AIRGAP_DAYTONA_SNAPSHOT` |
+| `runloop` | `RUNLOOP_API_KEY` | Runloop cloud devbox | Default blueprint or `AIRGAP_RUNLOOP_BLUEPRINT` |
+| `blaxel` | `BL_API_KEY` (optional `BL_WORKSPACE`) | Blaxel cloud microVM | Always `AIRGAP_BLAXEL_IMAGE` (default `blaxel/base-image:latest`) |
+| `vercel` | `VERCEL_TOKEN` + `VERCEL_TEAM_ID` + `VERCEL_PROJECT_ID` (or `VERCEL_OIDC_TOKEN`) | Vercel Sandbox cloud microVM | Default `universal` image or `AIRGAP_VERCEL_IMAGE` |
 | `docker` | A running Docker daemon and `docker` on `PATH` | Local container that **shares your kernel** (unless `AIRGAP_DOCKER_RUNTIME` says otherwise) | Any image Docker can pull |
 | `podman` | `podman` on `PATH` (and a running `podman machine` on macOS or Windows) | Local container with the Docker flags; **shares your kernel** unless a runtime is set | Any image Podman can pull |
 | `apple` | macOS with Apple's [`container`](https://github.com/apple/container) CLI and `container system start` | One lightweight VM with its own kernel per container | Any image the CLI can pull |
 | `ssh` | `ssh` on `PATH`, `AIRGAP_SSH_HOST`, key-based login, and Docker on the host for docker mode | docker mode: container on the remote host that shares **that host's** kernel; direct mode: **no isolation** | docker mode: any image; direct mode: whatever the host has installed |
 
-`airgap_sandbox_run` and `airgap_verify_pr` take a `network` policy: `"open"` (the default), `"none"`, or an allowlist such as `{"allow": ["preset:npm", "*.github.com"]}`. Enforcement depends on the backend: GMI AgentBox, `apple` and `ssh` direct mode expose no egress control and reject anything but `"open"`; Docker, Podman and `ssh` docker mode start a `"none"` container with `--network none` and reject allowlists; E2B maps `"none"` to `allow_internet_access: false` and an allowlist to `network.allowOut` with `denyOut: ["0.0.0.0/0"]`. In `"open"` mode E2B also gets `network.denyOut` with the private and metadata IPv4 ranges below. A backend that cannot enforce the requested policy fails the call instead of running with open network, and the error lists the backends that can.
+`airgap_sandbox_run` and `airgap_verify_pr` take a `network` policy: `"open"` (the default), `"none"`, or an allowlist such as `{"allow": ["preset:npm", "*.github.com"]}`. Enforcement depends on the backend: GMI AgentBox, `apple` and `ssh` direct mode expose no egress control and reject anything but `"open"`; Docker, Podman and `ssh` docker mode start a `"none"` container with `--network none` and reject allowlists; E2B, Daytona, Runloop, Blaxel and Vercel enforce `"none"` and allowlists at the provider layer. E2B, Runloop and Vercel accept mixed domain and CIDR allowlists; Daytona enforces either domains or IPv4 CIDRs per sandbox (failing closed on mixed lists or IPv6); Blaxel enforces domains and wildcards only (failing closed on IP/CIDR entries). In `"open"` mode E2B also gets `network.denyOut` with the private and metadata IPv4 ranges below. A backend that cannot enforce the requested policy fails the call instead of running with open network, and the error lists the backends that can.
 
-| Mode | agentbox | e2b | docker / podman | apple | ssh (docker) | ssh (direct) |
-| --- | --- | --- | --- | --- | --- | --- |
-| `"open"` | yes | yes (private and metadata IPv4 ranges denied) | yes | yes | yes | yes |
-| `"none"` | refused | yes | yes | refused | yes | refused |
-| allowlist | refused | yes | refused | refused | refused | refused |
+| Mode | agentbox | e2b | daytona / runloop / blaxel / vercel | docker / podman | apple | ssh (docker) | ssh (direct) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `"open"` | yes | yes (private and metadata IPv4 ranges denied) | yes | yes | yes | yes | yes |
+| `"none"` | refused | yes | yes | yes | refused | yes | refused |
+| allowlist | refused | yes | yes (see backend notes) | refused | refused | refused | refused |
 
 Allowlist entries are hostnames, `*.` wildcard domains, IPv4 or IPv6 addresses, CIDR blocks, or presets, at most 64 after presets expand:
 
@@ -199,6 +221,13 @@ Allowlist entries are hostnames, `*.` wildcard domains, IPv4 or IPv6 addresses, 
 An allowlist entry that is or contains a private, loopback or cloud metadata destination is rejected: `0.0.0.0/8`, `10.0.0.0/8`, `100.100.100.200`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `::`, `::1`, `64:ff9b::/96`, `fc00::/7` (including `fd00:ec2::254`), `fe80::/10`, IPv4-mapped forms of these, and `localhost`, `metadata` and `metadata.google.internal` with their subdomains, so `0.0.0.0/0` and `*.internal` are rejected too. Numeric hostnames such as `2852039166` or `0xa9fea9fe` are rejected as malformed. Set `AIRGAP_ALLOW_PRIVATE_EGRESS=1` in the server's process environment to allow these entries; it also stops E2B `"open"` mode from denying them. Hostnames are checked as written, not resolved, so a public name that resolves to a private address is not caught here. A kept sandbox keeps the policy it was created with; reuse through `sandbox_id` rejects a non-open `network` request, and `image` cannot change.
 
 E2B runs templates, not container images, so the `image` argument and image auto-detection do not apply there. Results then carry a `sandbox_note` naming the template that ran. Build a custom E2B template with the toolchains you need (for example Rust) and set `AIRGAP_E2B_TEMPLATE` to it. Commands run as `root` through envd. Kept sandboxes are created with E2B's 3600-second timeout, which matches the Hobby plan's maximum runtime.
+
+The other four cloud REST backends follow the same model: each runs the provider's configured snapshot, blueprint or image rather than arbitrary Docker Hub images (and reports a `sandbox_note` when an `image` argument is overridden):
+
+- `daytona`: runs the default snapshot or `AIRGAP_DAYTONA_SNAPSHOT`. Enforces `"none"` (`networkBlockAll`), domain allowlists (`domainAllowList`), or IPv4 CIDR allowlists (`networkAllowList`), and rejects mixed domain+IP allowlists or IPv6 entries.
+- `runloop`: runs the default blueprint or `AIRGAP_RUNLOOP_BLUEPRINT`. Creates a per-run network policy for `"none"` or allowlists (domains and CIDRs together) and deletes it on cleanup.
+- `blaxel`: runs `AIRGAP_BLAXEL_IMAGE` (default `blaxel/base-image:latest`) in optional `AIRGAP_BLAXEL_REGION`. Enforces `"none"` and domain/wildcard allowlists through Blaxel's proxy firewall, and rejects IP/CIDR allowlist entries.
+- `vercel`: runs Vercel's `universal` image or `AIRGAP_VERCEL_IMAGE` in optional `AIRGAP_VERCEL_REGION`. Authenticates with `VERCEL_TOKEN` plus `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`, or `VERCEL_OIDC_TOKEN` (whose JWT claims supply team and project IDs). Enforces `"none"` and combined domain + IPv4/IPv6 CIDR allowlists.
 
 The `docker` backend is for trying airgap without a cloud account. Each container is started with `--rm`, no volumes or bind mounts, no host environment variables, `--cap-drop ALL` plus the few capabilities package managers need as root, `no-new-privileges`, 2 CPUs, 4 GiB of memory and 1024 processes. It keeps the default bridge network, so commands have outbound internet unless the call passes `network: "none"`, which starts the container with `--network none`. A container still shares the host kernel and Docker daemon, so a kernel or container escape reaches your machine. Results carry a `sandbox_note` saying so, and `airgap serve` refuses to start with this backend.
 
@@ -274,9 +303,9 @@ airgap usage --month 2026-05
 
 `audit-log verify` checks the chain and prints the entry count and head hash. The chain detects edits and removed lines in the middle, but not removal of the newest lines, so keep the head hash elsewhere if that matters. `audit-log export` verifies first, then writes JSON lines or SARIF 2.1.0 for GitHub code scanning.
 
-Sandbox results and receipts carry `est_cost_usd`, estimated from list prices (GMI AgentBox per started minute by instance size, E2B per second, local Docker $0); it is an estimate, not a bill. `airgap usage` totals runs, sandbox time and estimated cost by backend for a UTC month.
+Sandbox results and receipts carry `est_cost_usd`, estimated from list prices (GMI AgentBox per started minute by instance size; E2B, Daytona, Runloop, Blaxel and Vercel per second; local and SSH backends $0); it is an estimate, not a bill. `airgap usage` totals runs, sandbox time and estimated cost by backend for a UTC month.
 
-`AIRGAP_MONTHLY_BUDGET_USD` or the policy `monthly_budget_usd` caps estimated AgentBox and E2B spend per UTC month. Before each paid run, airgap verifies the audit log and refuses the run when this month's spend has reached the cap, when the log is turned off, or when the chain does not verify. Concurrent runs can overshoot the cap by the cost of the runs already started.
+`AIRGAP_MONTHLY_BUDGET_USD` or the policy `monthly_budget_usd` caps estimated paid cloud backend spend per UTC month. Before each paid run, airgap verifies the audit log and refuses the run when this month's spend has reached the cap, when the log is turned off, or when the chain does not verify. Concurrent runs can overshoot the cap by the cost of the runs already started.
 ## Terminal: `airgap verify-receipt`
 
 ```sh
