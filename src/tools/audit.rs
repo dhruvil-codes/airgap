@@ -22,7 +22,7 @@ pub struct AuditRequest {
     pub image: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Low,
@@ -31,7 +31,7 @@ pub enum Severity {
     Critical,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
     pub title: String,
@@ -44,7 +44,7 @@ pub struct Finding {
     pub remediation: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RejectedHypothesis {
     pub title: String,
@@ -59,7 +59,7 @@ struct Phase {
     rejected_hypotheses: Vec<RejectedHypothesis>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct AuditResult {
     pub report_markdown: String,
     pub confirmed_vulnerabilities: Vec<Finding>,

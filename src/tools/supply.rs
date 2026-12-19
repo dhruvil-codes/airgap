@@ -57,14 +57,14 @@ pub struct SupplyRequest {
     pub reputation: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RiskScore {
     Low,
     High,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SupplyResult {
     pub risk_score: RiskScore,
     pub flagged_scripts: Vec<String>,
@@ -80,7 +80,7 @@ pub struct SupplyResult {
     pub osv_queries: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Advisory {
     pub ecosystem: String,
     pub package: String,

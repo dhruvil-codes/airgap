@@ -187,6 +187,21 @@ async fn initialize_discover_and_call_over_real_stdio() {
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
         assert!(tool["inputSchema"].is_object());
+        let output_schema = tool["outputSchema"]
+            .as_object()
+            .unwrap_or_else(|| panic!("{name} lacks outputSchema"));
+        assert_eq!(
+            output_schema.get("type").and_then(Value::as_str),
+            Some("object"),
+            "{name} outputSchema must have root type object"
+        );
+        assert!(
+            output_schema
+                .get("properties")
+                .and_then(Value::as_object)
+                .is_some_and(|p| !p.is_empty()),
+            "{name} outputSchema must list properties"
+        );
         assert!(
             tool["annotations"]["title"].is_string(),
             "{name} lacks annotations"

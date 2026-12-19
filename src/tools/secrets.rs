@@ -11,7 +11,7 @@ pub struct RedactRequest {
     pub raw_text: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Redaction {
     pub sanitized_text: String,
     pub redacted_items_count: usize,

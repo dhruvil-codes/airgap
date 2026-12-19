@@ -24,8 +24,10 @@ use std::{
 };
 
 use rmcp::{
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, ContentBlock, Extensions, ServerCapabilities, ServerConfig},
+    handler::server::{router::tool::ToolRouter, tool::schema_for_output, wrapper::Parameters},
+    model::{
+        CallToolResult, ContentBlock, Extensions, JsonObject, ServerCapabilities, ServerConfig,
+    },
     service::RequestContext,
     tool, tool_handler, tool_router, RoleServer, ServerHandler,
 };
@@ -103,6 +105,9 @@ impl Airgap {
                     .annotations
                     .as_ref()
                     .and_then(|annotations| annotations.title.clone());
+            }
+            if route.attr.output_schema.is_none() {
+                route.attr.output_schema = output_schema_for_tool(route.attr.name.as_ref());
             }
         }
         Ok(Self {
@@ -708,4 +713,310 @@ fn next_step(message: &str) -> Option<&'static str> {
             return None;
         },
     )
+}
+
+/// JSON Schema (Draft 2020-12, serialize contract) for each tool's `structuredContent` output.
+pub(crate) fn output_schema_for_tool(name: &str) -> Option<Arc<JsonObject>> {
+    Some(match name {
+        "airgap_sandbox_run" => schema_for_output::<sandbox::RunResult>(),
+        "airgap_sandbox_close" => schema_for_output::<sandbox::CloseResult>(),
+        "airgap_verify_patch" => schema_for_output::<sandbox::VerifyResult>(),
+        "airgap_scan_injection" => schema_for_output::<injection::InjectionResult>(),
+        "airgap_redact_secrets" => schema_for_output::<secrets::Redaction>(),
+        "airgap_audit_supply" => schema_for_output::<supply::SupplyResult>(),
+        "airgap_audit_diff" => schema_for_output::<static_scan::DiffScanResult>(),
+        "airgap_configure" => schema_for_output::<config_tool::ConfigureResult>(),
+        "airgap_config_check" => schema_for_output::<config_tool::ConfigCheck>(),
+        "airgap_verify_pr" => schema_for_output::<pr::PrVerifyResult>(),
+        "airgap_audit_repo" => schema_for_output::<audit::AuditResult>(),
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod output_schema_tests {
+    use super::*;
+    use crate::{
+        config::Config,
+        gmi::agentbox::{ExecutionResult, KeptSandbox},
+        receipt::Receipt,
+    };
+
+    fn assert_matches_object_schema(name: &str, schema: &JsonObject, value: &serde_json::Value) {
+        assert_eq!(
+            schema.get("type").and_then(serde_json::Value::as_str),
+            Some("object"),
+            "{name} outputSchema must have root type object: {schema:?}"
+        );
+        let props = schema
+            .get("properties")
+            .and_then(serde_json::Value::as_object)
+            .unwrap_or_else(|| panic!("{name} outputSchema lacks properties: {schema:?}"));
+        assert!(
+            !props.is_empty(),
+            "{name} outputSchema properties must be non-empty"
+        );
+        let obj = value
+            .as_object()
+            .unwrap_or_else(|| panic!("{name} structuredContent must be an object: {value}"));
+        if let Some(required) = schema.get("required").and_then(serde_json::Value::as_array) {
+            for req in required {
+                let key = req.as_str().expect("required key is string");
+                assert!(
+                    obj.contains_key(key),
+                    "{name}: required schema property `{key}` missing from serialized value {obj:?}"
+                );
+            }
+        }
+        for key in obj.keys() {
+            assert!(
+                props.contains_key(key),
+                "{name}: serialized key `{key}` missing from outputSchema properties {:?}",
+                props.keys().collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn every_registered_tool_has_an_object_output_schema() {
+        let server = Airgap::new(Config::from_values(Default::default()).expect("config"))
+            .expect("server builds");
+        let tools = server.tool_router.list_all();
+        assert_eq!(tools.len(), 11);
+        for tool in tools {
+            let schema = tool
+                .output_schema
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} lacks output_schema", tool.name));
+            assert_eq!(
+                schema.get("type").and_then(serde_json::Value::as_str),
+                Some("object"),
+                "{} output_schema must have root type object: {schema:?}",
+                tool.name
+            );
+            let props = schema
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+                .unwrap_or_else(|| panic!("{} output_schema lacks properties", tool.name));
+            assert!(!props.is_empty(), "{} properties empty", tool.name);
+        }
+    }
+
+    #[test]
+    fn serialized_tool_results_conform_to_output_schemas() {
+        let exec = ExecutionResult {
+            exit_code: 0,
+            stdout: "ok".into(),
+            stderr: String::new(),
+            duration_ms: 12,
+            passed: true,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            cleanup_warning: None,
+            sandbox_note: None,
+            est_cost_usd: None,
+        };
+        let manifest = sandbox::SnapshotManifest {
+            snapshot_file_count: 1,
+            snapshot_total_bytes: 10,
+            snapshot_file_paths: vec!["a.txt".into()],
+            snapshot_paths_truncated: false,
+            skipped_binary_count: 0,
+            skipped_binary_files: vec![],
+        };
+        let receipt = Receipt::new(&"in", &"out", 12, None).expect("receipt");
+
+        let run_plain = sandbox::RunResult {
+            execution: exec.clone(),
+            sandbox: None,
+            manifest: sandbox::SnapshotManifest {
+                snapshot_file_count: manifest.snapshot_file_count,
+                snapshot_total_bytes: manifest.snapshot_total_bytes,
+                snapshot_file_paths: manifest.snapshot_file_paths.clone(),
+                snapshot_paths_truncated: manifest.snapshot_paths_truncated,
+                skipped_binary_count: manifest.skipped_binary_count,
+                skipped_binary_files: manifest.skipped_binary_files.clone(),
+            },
+            output_compacted: false,
+            replay_token: None,
+            checks: sandbox::RunChecks::default(),
+        };
+        let run_kept = sandbox::RunResult {
+            execution: exec.clone(),
+            sandbox: Some(KeptSandbox {
+                sandbox_id: "sbx_123".into(),
+                image: "docker.io/library/rust:1-bookworm".into(),
+                keep_alive_secs: 600,
+                lifetime_remaining_secs: 3500,
+            }),
+            manifest,
+            output_compacted: true,
+            replay_token: Some("agv1_abc".into()),
+            checks: sandbox::RunChecks::default(),
+        };
+        let run_schema = output_schema_for_tool("airgap_sandbox_run").unwrap();
+        assert_matches_object_schema(
+            "airgap_sandbox_run(plain)",
+            &run_schema,
+            &serde_json::to_value(&run_plain).unwrap(),
+        );
+        assert_matches_object_schema(
+            "airgap_sandbox_run(kept)",
+            &run_schema,
+            &serde_json::to_value(&run_kept).unwrap(),
+        );
+
+        let close_val = serde_json::to_value(sandbox::CloseResult {
+            closed: true,
+            sandbox_id: "sbx_123".into(),
+        })
+        .unwrap();
+        assert_matches_object_schema(
+            "airgap_sandbox_close",
+            &output_schema_for_tool("airgap_sandbox_close").unwrap(),
+            &close_val,
+        );
+
+        let verify_val = serde_json::to_value(sandbox::VerifyResult {
+            verified: true,
+            command_passed: true,
+            tests_passed: Some(3),
+            tests_failed: Some(0),
+            fallback: None,
+            evidence_receipt: receipt.clone(),
+            execution: exec.clone(),
+            manifest: sandbox::SnapshotManifest {
+                snapshot_file_count: 1,
+                snapshot_total_bytes: 10,
+                snapshot_file_paths: vec!["a.txt".into()],
+                snapshot_paths_truncated: false,
+                skipped_binary_count: 0,
+                skipped_binary_files: vec![],
+            },
+            output_compacted: false,
+            static_findings: vec![],
+            checks: sandbox::RunChecks::default(),
+        })
+        .unwrap();
+        assert_matches_object_schema(
+            "airgap_verify_patch",
+            &output_schema_for_tool("airgap_verify_patch").unwrap(),
+            &verify_val,
+        );
+
+        let inj = injection::scan_local(injection::InjectionRequest {
+            text_content: "hello".into(),
+            source_label: None,
+        })
+        .unwrap();
+        assert_matches_object_schema(
+            "airgap_scan_injection",
+            &output_schema_for_tool("airgap_scan_injection").unwrap(),
+            &serde_json::to_value(&inj).unwrap(),
+        );
+
+        let red = secrets::redact("API_KEY=secret");
+        assert_matches_object_schema(
+            "airgap_redact_secrets",
+            &output_schema_for_tool("airgap_redact_secrets").unwrap(),
+            &serde_json::to_value(&red).unwrap(),
+        );
+
+        let sup = supply::audit(supply::SupplyRequest {
+            manifest_type: supply::ManifestType::Npm,
+            manifest_content: "{}".into(),
+            cargo_build_rs: None,
+            osv: false,
+            reputation: false,
+        })
+        .unwrap();
+        assert_matches_object_schema(
+            "airgap_audit_supply",
+            &output_schema_for_tool("airgap_audit_supply").unwrap(),
+            &serde_json::to_value(&sup).unwrap(),
+        );
+
+        let diff_res = static_scan::scan_diff("diff --git a/a b/a\n@@ -1 +1 @@\n+echo hi\n");
+        assert_matches_object_schema(
+            "airgap_audit_diff",
+            &output_schema_for_tool("airgap_audit_diff").unwrap(),
+            &serde_json::to_value(&diff_res).unwrap(),
+        );
+
+        let mut rt = RuntimeConfig {
+            model: "test/model".into(),
+            timeout_seconds: 60,
+        };
+        let cfg = config_tool::configure(
+            &mut rt,
+            ConfigureRequest {
+                model: None,
+                timeout_seconds: Some(90),
+            },
+        )
+        .unwrap();
+        assert_matches_object_schema(
+            "airgap_configure",
+            &output_schema_for_tool("airgap_configure").unwrap(),
+            &serde_json::to_value(&cfg).unwrap(),
+        );
+
+        let check = config_tool::check(
+            &Config::from_values(Default::default()).expect("config"),
+            &crate::honeypot::Honeytokens::new(vec![], false),
+            &rt,
+        );
+        assert_matches_object_schema(
+            "airgap_config_check",
+            &output_schema_for_tool("airgap_config_check").unwrap(),
+            &serde_json::to_value(&check).unwrap(),
+        );
+
+        let pr_res = pr::PrVerifyResult {
+            status: pr::PrStatus::Verified,
+            verified: true,
+            pr: pr::PrTarget {
+                owner: "o".into(),
+                repo: "r".into(),
+                number: 1,
+            },
+            title: "Fix".into(),
+            head_sha: "abcdef0".into(),
+            base_ref: "main".into(),
+            image: "docker.io/library/rust:1-bookworm".into(),
+            blocked_reason: None,
+            injection_scan: inj,
+            supply_audit: sup,
+            audited_manifests: vec![],
+            diff_scan: diff_res,
+            warnings: vec![],
+            command_passed: Some(true),
+            tests_passed: Some(1),
+            tests_failed: Some(0),
+            execution: Some(exec),
+            evidence_receipt: receipt.clone(),
+            duration_ms: 100,
+            output_compacted: false,
+            failure_id: None,
+            pr_comment_markdown: "ok".into(),
+        };
+        assert_matches_object_schema(
+            "airgap_verify_pr",
+            &output_schema_for_tool("airgap_verify_pr").unwrap(),
+            &serde_json::to_value(&pr_res).unwrap(),
+        );
+
+        let audit_res = audit::AuditResult {
+            report_markdown: "# Report".into(),
+            confirmed_vulnerabilities: vec![],
+            rejected_hypotheses: vec![],
+            evidence_receipt: receipt,
+            validation_level: "static_source_review",
+        };
+        assert_matches_object_schema(
+            "airgap_audit_repo",
+            &output_schema_for_tool("airgap_audit_repo").unwrap(),
+            &serde_json::to_value(&audit_res).unwrap(),
+        );
+    }
 }

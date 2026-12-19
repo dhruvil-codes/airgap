@@ -1,11 +1,12 @@
 //! Fix proof for `airgap_verify_patch`: the tests run before and after the patch's code
 //! changes in one sandbox, and the two results give a verdict.
 
+use rmcp::schemars;
 use serde::Serialize;
 
 use crate::tools::runs::RunOutcome;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Verdict {
     /// The tests failed before the code changes and passed after them.

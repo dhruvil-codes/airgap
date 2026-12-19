@@ -10,6 +10,7 @@ use std::{
 
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{Client, Method};
+use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, Mutex, Semaphore};
@@ -79,7 +80,7 @@ pub struct AgentBox {
     progress: ProgressReporter,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ExecutionResult {
     pub exit_code: i32,
     pub stdout: String,

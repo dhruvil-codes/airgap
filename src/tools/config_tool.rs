@@ -17,7 +17,7 @@ pub struct ConfigureRequest {
     pub timeout_seconds: Option<u64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct ConfigureResult {
     pub status: &'static str,
     pub active_model: String,
@@ -25,7 +25,7 @@ pub struct ConfigureResult {
 }
 
 /// Which credentials are set. Booleans only: values never leave the server.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct KeysPresent {
     pub agentbox: bool,
     pub maas: bool,
@@ -37,7 +37,7 @@ pub struct KeysPresent {
     pub github: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct ConfigCheck {
     pub version: &'static str,
     pub active_backend: &'static str,

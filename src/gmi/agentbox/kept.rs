@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
+use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{oneshot, Mutex, OwnedSemaphorePermit},
@@ -42,7 +43,7 @@ fn validate_keep_alive(seconds: u64) -> Result<()> {
 
 /// A sandbox kept open by `start_kept`, as reported to the caller.
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct KeptSandbox {
     pub sandbox_id: String,
     pub image: String,

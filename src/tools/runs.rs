@@ -8,6 +8,7 @@
 
 use anyhow::{ensure, Result};
 use regex::Regex;
+use rmcp::schemars;
 use serde::Serialize;
 
 use crate::{
@@ -193,7 +194,7 @@ pub fn collect(execution: &mut ExecutionResult, nonce: &str) -> Parsed {
 }
 
 /// One test run as judged from its own output.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct RunOutcome {
     pub label: String,
     pub exit_code: i32,

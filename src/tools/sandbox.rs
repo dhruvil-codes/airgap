@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct SnapshotManifest {
     pub snapshot_file_count: usize,
     pub snapshot_total_bytes: usize,
@@ -86,7 +86,7 @@ pub struct SandboxRequest {
 }
 
 /// Result of `airgap_sandbox_run`; the kept-sandbox fields appear only when the VM stays open.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct RunResult {
     #[serde(flatten)]
     pub execution: ExecutionResult,
@@ -105,7 +105,7 @@ pub struct RunResult {
 }
 
 /// Verification details added to sandbox and patch results; every field is omitted when unset.
-#[derive(Default, Serialize)]
+#[derive(Default, Serialize, schemars::JsonSchema)]
 pub struct RunChecks {
     /// Stable id of a failing run's normalized output; equal ids on a retry mean the same failure.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -371,7 +371,7 @@ pub struct CloseRequest {
     pub sandbox_id: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct CloseResult {
     pub closed: bool,
     pub sandbox_id: String,
@@ -426,7 +426,7 @@ pub struct VerifyRequest {
     pub prove_fix: Option<bool>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct VerifyResult {
     pub verified: bool,
     pub command_passed: bool,

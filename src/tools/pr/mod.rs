@@ -112,7 +112,7 @@ impl Default for PrVerifyRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PrTarget {
     pub owner: String,
     pub repo: String,
@@ -129,7 +129,7 @@ impl PrTarget {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PrStatus {
     Verified,
@@ -137,7 +137,7 @@ pub enum PrStatus {
     Blocked,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct PrVerifyResult {
     pub status: PrStatus,
     pub verified: bool,
