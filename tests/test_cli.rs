@@ -128,7 +128,7 @@ fn hook_denies_host_installs_and_passes_other_commands() {
     let keyless = run("npm install", &["hook", "claude", "--only-with-key"]);
     assert!(keyless.status.success() && keyless.stdout.is_empty());
     let bad = command(cwd.path(), home.path())
-        .args(["hook", "cursor"])
+        .args(["hook", "unknown"])
         .output()
         .unwrap();
     assert!(!bad.status.success() && bad.stdout.is_empty());

@@ -351,7 +351,7 @@ mod tests {
 
         let mut files = Vec::new();
         collect(dir.path(), &mut files);
-        assert_eq!(files, [path.clone()]);
+        assert_eq!(files.as_slice(), std::slice::from_ref(&path));
 
         let dry = scrub_file(&path, true).unwrap();
         assert_eq!((dry.found, dry.backup.is_none()), (1, true));

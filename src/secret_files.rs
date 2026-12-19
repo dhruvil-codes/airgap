@@ -643,12 +643,12 @@ mod tests {
 
     #[test]
     fn reason_names_only_the_base_name() {
-        let reason = reason("/home/dev/.aws/credentials", "Claude Code");
-        assert!(reason.contains("`credentials`"), "{reason}");
-        assert!(!reason.contains("/home/dev"), "{reason}");
-        assert!(reason.contains("airgap_redact_secrets"));
-        assert!(reason.contains("ask the user"));
-        assert!(reason.contains("restart Claude Code with AIRGAP_HOOK_ALLOW_SECRET_READS=1"));
+        let text = reason("/home/dev/.aws/credentials", "Claude Code");
+        assert!(text.contains("`credentials`"), "{text}");
+        assert!(!text.contains("/home/dev"), "{text}");
+        assert!(text.contains("airgap_redact_secrets"));
+        assert!(text.contains("ask the user"));
+        assert!(text.contains("restart Claude Code with AIRGAP_HOOK_ALLOW_SECRET_READS=1"));
         assert!(reason(".env; rm -rf /", "Droid").contains("a secret file"));
     }
 }
