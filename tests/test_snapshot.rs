@@ -561,6 +561,7 @@ fn source_loader_has_no_network_or_provider_dependency() {
             skipped_binary_files: vec![],
         },
         output_compacted: false,
+        checks: Default::default(),
     })
     .unwrap();
     assert_eq!(output["passed"], json!(true));

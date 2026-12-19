@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     gmi::agentbox::{AgentBox, ExecutionResult, Files, KeptSandbox},
     network::NetworkPolicy,
-    receipt::Receipt,
+    receipt::{Outcome, Receipt},
     tools::snapshot::{self, Snapshot},
 };
 
@@ -75,6 +75,16 @@ pub struct RunResult {
     /// True when stdout or stderr was shortened to `max_output_chars`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub output_compacted: bool,
+    #[serde(flatten)]
+    pub checks: RunChecks,
+}
+
+/// Verification details added to sandbox and patch results; every field is omitted when unset.
+#[derive(Default, Serialize)]
+pub struct RunChecks {
+    /// Stable id of a failing run's normalized output; equal ids on a retry mean the same failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_id: Option<String>,
 }
 
 pub const DEFAULT_MAX_OUTPUT_CHARS: usize = 20_000;
@@ -208,12 +218,14 @@ pub async fn run(
         ),
     };
     let mut execution = execution;
+    let failure_id = execution_failure_id(&execution);
     let output_compacted = compact_execution(&mut execution, limit);
     Ok(RunResult {
         execution,
         sandbox,
         manifest,
         output_compacted,
+        checks: RunChecks { failure_id },
     })
 }
 
@@ -280,6 +292,15 @@ pub struct VerifyResult {
     pub manifest: SnapshotManifest,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub output_compacted: bool,
+    #[serde(flatten)]
+    pub checks: RunChecks,
+}
+
+/// Failure id of the full output of a failed run; `None` when it passed.
+pub fn execution_failure_id(execution: &ExecutionResult) -> Option<String> {
+    (!execution.passed).then(|| {
+        crate::tools::failure::failure_id(&format!("{}\n{}", execution.stdout, execution.stderr))
+    })
 }
 
 pub fn resolve(files: Option<Files>, dir: Option<&str>, git_ref: Option<&str>) -> Result<Snapshot> {
@@ -395,7 +416,11 @@ pub async fn verify(
         && !execution.stderr_truncated
         && passed.is_some_and(|n| n > 0)
         && failed == Some(0);
-    let receipt = Receipt::from_input_hash(input_hash, &execution, execution.duration_ms, None)?;
+    let failure_id = execution_failure_id(&execution);
+    let receipt = Receipt::from_input_hash(input_hash, &execution, execution.duration_ms, None)?
+        .with_outcome(Outcome {
+            failure_id: failure_id.clone(),
+        })?;
     let mut execution = execution;
     let output_compacted = pre_compacted || compact_execution(&mut execution, limit);
     Ok(VerifyResult {
@@ -408,6 +433,7 @@ pub async fn verify(
         execution,
         manifest,
         output_compacted,
+        checks: RunChecks { failure_id },
     })
 }
 

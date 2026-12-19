@@ -20,7 +20,7 @@ use crate::{
         response_json,
     },
     network::NetworkPolicy,
-    receipt::Receipt,
+    receipt::{Outcome, Receipt},
     tools::{
         injection::{self, InjectionRequest, InjectionResult, ThreatLevel},
         sandbox,
@@ -147,6 +147,9 @@ pub struct PrVerifyResult {
     pub duration_ms: u64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub output_compacted: bool,
+    /// Stable id of the failing output, also recorded in the receipt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_id: Option<String>,
     /// Markdown summary with the airgap logo and footer, ready to post on the PR.
     pub pr_comment_markdown: String,
 }
@@ -418,6 +421,7 @@ pub async fn verify_pr_with_api_base(
             evidence_receipt: receipt,
             duration_ms,
             output_compacted: false,
+            failure_id: None,
             pr_comment_markdown: String::new(),
         }));
     }
@@ -457,6 +461,7 @@ pub async fn verify_pr_with_api_base(
         PrStatus::Failed
     };
     let duration_ms = started.elapsed().as_millis() as u64;
+    let failure_id = sandbox::execution_failure_id(&execution);
     let receipt = Receipt::from_input_hash(
         input_hash,
         &serde_json::json!({
@@ -468,7 +473,10 @@ pub async fn verify_pr_with_api_base(
         }),
         duration_ms,
         None,
-    )?;
+    )?
+    .with_outcome(Outcome {
+        failure_id: failure_id.clone(),
+    })?;
     let output_compacted = sandbox::compact_execution(&mut execution, output_limit);
 
     Ok(with_comment(PrVerifyResult {
@@ -490,6 +498,7 @@ pub async fn verify_pr_with_api_base(
         evidence_receipt: receipt,
         duration_ms,
         output_compacted,
+        failure_id,
         pr_comment_markdown: String::new(),
     }))
 }

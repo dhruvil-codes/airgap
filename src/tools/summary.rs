@@ -109,6 +109,7 @@ fn sandbox_summary(
             &format!("{stdout}\n{stderr}"),
             stdout_truncated || stderr_truncated,
         ));
+        failure_line(&mut card, value);
     }
     card.cleanup_warning(value);
     card.divider();
@@ -236,6 +237,7 @@ fn verify_summary(
         for reason in &reasons {
             card.bullet(reason);
         }
+        failure_line(&mut card, value);
         let stderr = text_field(execution, "stderr");
         let output = if stderr.trim().is_empty() {
             text_field(execution, "stdout")
@@ -369,6 +371,7 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
                 card.text("DIAGNOSTIC TRACE (last 20 lines)");
                 card.output(&tail, None);
             }
+            failure_line(&mut card, value);
         }
         card.cleanup_warning(execution);
     }
@@ -380,6 +383,14 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
     card.text("🔒 Native Remote Clone + SHA-Pinned Checkout. Zero local files read or modified.");
     card.text("Verified by airgap · https://www.useairgap.dev");
     card.finish()
+}
+
+fn failure_line(card: &mut Card, value: &serde_json::Value) {
+    if let Some(id) = value["failure_id"].as_str() {
+        card.text(&format!(
+            "FAILURE ID {id} (the same id on a retry means the same failure)"
+        ));
+    }
 }
 
 fn receipt_line(receipt: &serde_json::Value) -> Option<String> {
@@ -780,6 +791,28 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("⚠️ CLEANUP remote cleanup failed"), "{text}");
+    }
+
+    #[test]
+    fn failure_ids_appear_on_failed_cards_only() {
+        let failed = json!({"exit_code":1,"stdout":"","stderr":"boom","duration_ms":7,"passed":false,"stdout_truncated":false,"stderr_truncated":false,"failure_id":"fail_0123456789abcdef"});
+        let out = sandbox(&failed);
+        assert_card(&out);
+        assert!(
+            flat(&out).contains(
+                "FAILURE ID fail_0123456789abcdef (the same id on a retry means the same failure)"
+            ),
+            "{out}"
+        );
+        let bad = json!({"verified":false,"command_passed":false,"tests_passed":0,"tests_failed":1,"failure_id":"fail_0123456789abcdef","execution":{"exit_code":1,"stdout":"","stderr":"x","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        let out = verify(&bad);
+        assert_card(&out);
+        assert!(
+            flat(&out).contains("FAILURE ID fail_0123456789abcdef"),
+            "{out}"
+        );
+        let passed = json!({"exit_code":0,"stdout":"ok","stderr":"","duration_ms":7,"passed":true,"stdout_truncated":false,"stderr_truncated":false});
+        assert!(!sandbox(&passed).contains("FAILURE ID"));
     }
 
     #[test]

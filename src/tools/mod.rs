@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod config_tool;
+pub mod failure;
 pub mod injection;
 pub mod pr;
 pub mod sandbox;
