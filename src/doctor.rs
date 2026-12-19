@@ -53,8 +53,7 @@ pub async fn check(config: &Config, client: &Client) -> Report {
     let compute = async {
         match config.backend {
             Backend::AgentBox => agentbox_eligible.await == Some(true),
-            Backend::E2b => backend::e2b::reachable(client, config).await,
-            Backend::Docker => backend::docker::reachable().await,
+            _ => backend::reachable(client, config).await,
         }
     };
     let (models, compute) = tokio::join!(models, compute);
@@ -278,23 +277,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     let paths = setup::configured_paths(&workspace, home.as_deref());
     let model = config.model.rsplit('/').next().unwrap_or(&config.model);
 
-    let (compute_label, compute_detail, compute_remedy) = match config.backend {
-        Backend::AgentBox => (
-            "AgentBox compute",
-            "compute eligibility confirmed",
-            "check GMI_AGENTBOX_API_KEY and that AgentBox is enabled for this account",
-        ),
-        Backend::E2b => (
-            "E2B sandboxes",
-            "E2B API accepted the key",
-            "check E2B_API_KEY and network access to the E2B API",
-        ),
-        Backend::Docker => (
-            "Docker daemon",
-            "running; containers share this machine's kernel",
-            "start Docker and make sure `docker` is on PATH",
-        ),
-    };
+    let (compute_label, compute_detail, compute_remedy) = backend::doctor_labels(config.backend);
     let key = |label: &str, present: bool, required: bool, remedy: &'static str| Check {
         ok: present || !required,
         label: format!("{label} key"),

@@ -66,8 +66,8 @@ impl AgentBox {
                 self.gmi_upload(&sandbox.id, remote_path, file_name, mime, bytes)
                     .await
             }
-            Backend::E2b => {
-                backend::e2b::upload(
+            _ => {
+                backend::upload(
                     &self.client,
                     &self.config,
                     sandbox,
@@ -78,7 +78,6 @@ impl AgentBox {
                 )
                 .await
             }
-            Backend::Docker => backend::docker::upload(sandbox, remote_path, bytes).await,
         }
     }
 

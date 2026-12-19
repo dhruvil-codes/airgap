@@ -231,29 +231,12 @@ impl Config {
 
     /// Fails with setup guidance when the selected backend has no credentials.
     pub fn compute_ready(&self) -> Result<()> {
-        match self.backend {
-            Backend::AgentBox => ensure!(
-                self.agentbox_key.is_some(),
-                "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY"
-            ),
-            Backend::E2b => ensure!(
-                self.e2b_key.is_some(),
-                "set E2B_API_KEY for AIRGAP_SANDBOX_BACKEND=e2b"
-            ),
-            Backend::Docker => {}
-        }
-        Ok(())
+        crate::backend::compute_ready(self)
     }
 
     /// Human description of where a command runs, for CLI progress lines.
     pub fn describe_sandbox(&self, image: &str) -> String {
-        match self.backend {
-            Backend::AgentBox => format!("a fresh {} microVM ({image})", self.instance_type),
-            Backend::E2b => format!("a fresh E2B sandbox (template {})", self.e2b_template),
-            Backend::Docker => {
-                format!("a local Docker container ({image}); it shares this machine's kernel")
-            }
-        }
+        crate::backend::describe(self, image)
     }
 }
 
