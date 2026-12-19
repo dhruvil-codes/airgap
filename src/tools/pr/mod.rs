@@ -24,6 +24,7 @@ use crate::{
     tools::{
         injection::{self, InjectionRequest, InjectionResult, ThreatLevel},
         sandbox,
+        static_scan::{self, DiffScanResult, RiskLevel},
         supply::{self, ManifestType, RiskScore, SupplyRequest, SupplyResult},
     },
 };
@@ -139,6 +140,8 @@ pub struct PrVerifyResult {
     pub injection_scan: InjectionResult,
     pub supply_audit: SupplyResult,
     pub audited_manifests: Vec<String>,
+    /// Static scan of the lines the PR adds, from the GitHub patch of each changed file.
+    pub diff_scan: DiffScanResult,
     pub command_passed: Option<bool>,
     pub tests_passed: Option<u64>,
     pub tests_failed: Option<u64>,
@@ -172,6 +175,22 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
             result.supply_audit.flagged_scripts.len()
         ),
     };
+    let diff_scan = match result.diff_scan.risk_level {
+        RiskLevel::None => "no findings".to_owned(),
+        level => format!(
+            "{} ({} finding{})",
+            serde_json::to_value(level)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+            result.diff_scan.findings.len(),
+            if result.diff_scan.findings.len() == 1 {
+                ""
+            } else {
+                "s"
+            }
+        ),
+    };
     let tests = match (result.tests_passed, result.tests_failed) {
         (Some(passed), Some(failed)) => format!("{passed} passed, {failed} failed"),
         _ => match result.command_passed {
@@ -186,6 +205,7 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
          | Commit | `{short_sha}` |\n\
          | Prompt injection | {injection} |\n\
          | Supply chain | {supply} |\n\
+         | Static diff scan | {diff_scan} |\n\
          | Tests | {tests} |\n\
          | Image | `{}` |\n",
         result.image.replace('`', "'")
@@ -206,6 +226,8 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
 struct ChangedFile {
     filename: String,
     removed: bool,
+    /// Unified diff hunks; GitHub omits them for binary and very large changes.
+    patch: Option<String>,
 }
 
 struct PrMetadata {
@@ -373,13 +395,26 @@ pub async fn verify_pr_with_api_base(
     let (injection_scan, (supply_audit, audited_manifests)) =
         tokio::try_join!(injection_fut, supply_fut)?;
 
+    let diff_scan = scan_pr_patches(&meta.changed_files);
+
     // Step 3: Fail-closed security gates before provisioning compute.
+    let high_static = diff_scan.high_findings().count();
     let blocked_reason = if injection_scan.threat_level == ThreatLevel::Malicious {
         Some("Prompt injection classifier flagged PR description as malicious.".into())
     } else if request.fail_on_supply_risk && matches!(supply_audit.risk_score, RiskScore::High) {
         Some(format!(
             "Supply-chain audit flagged {} high-risk manifest item(s). Review before running.",
             supply_audit.flagged_scripts.len()
+        ))
+    } else if request.fail_on_supply_risk && high_static > 0 {
+        let first: Vec<String> = diff_scan
+            .high_findings()
+            .take(3)
+            .map(|f| format!("{}:{} {}", f.file, f.line, f.rule_id))
+            .collect();
+        Some(format!(
+            "Static diff scan flagged {high_static} high-severity added line(s) ({}). Review before running.",
+            first.join(", ")
         ))
     } else {
         None
@@ -395,6 +430,7 @@ pub async fn verify_pr_with_api_base(
                 "head_sha": meta.head_sha,
                 "injection": injection_scan,
                 "supply": supply_audit,
+                "diff_scan": diff_scan,
             }),
             duration_ms,
             None,
@@ -411,6 +447,7 @@ pub async fn verify_pr_with_api_base(
             injection_scan,
             supply_audit,
             audited_manifests,
+            diff_scan,
             command_passed: None,
             tests_passed: None,
             tests_failed: None,
@@ -483,6 +520,7 @@ pub async fn verify_pr_with_api_base(
         injection_scan,
         supply_audit,
         audited_manifests,
+        diff_scan,
         command_passed: Some(execution.passed),
         tests_passed,
         tests_failed,
@@ -611,6 +649,7 @@ async fn fetch_pr_metadata(
                 out.push(ChangedFile {
                     filename: filename.to_owned(),
                     removed,
+                    patch: item.get("patch").and_then(Value::as_str).map(str::to_owned),
                 });
             }
         }
@@ -775,6 +814,25 @@ async fn audit_pr_manifests(
         },
         audited,
     ))
+}
+
+/// Scans the added lines of every non-removed file whose patch GitHub returned.
+fn scan_pr_patches(changed_files: &[ChangedFile]) -> DiffScanResult {
+    let mut scanner = static_scan::Scanner::default();
+    let mut missing = 0usize;
+    for file in changed_files.iter().filter(|f| !f.removed) {
+        match &file.patch {
+            Some(patch) => scanner.scan_patch(&file.filename, patch),
+            None => missing += 1,
+        }
+    }
+    let mut result = scanner.finish();
+    if missing > 0 {
+        result.limitations.push_str(&format!(
+            " {missing} changed file(s) had no patch text from GitHub (binary or too large) and were not scanned."
+        ));
+    }
+    result
 }
 
 fn detect_pr_image(
