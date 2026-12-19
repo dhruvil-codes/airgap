@@ -13,6 +13,7 @@ pub mod network;
 pub mod policy;
 pub mod receipt;
 pub mod replay;
+pub mod report;
 pub mod scan;
 pub mod scrub;
 pub mod secret_files;
@@ -31,13 +32,18 @@ pub const ACCENT: &str = "\x1b[38;2;255;87;20m";
 pub const PAPER: &str = "\x1b[38;2;243;242;238m";
 pub const RESET: &str = "\x1b[0m";
 
-pub const LOGO: [&str; 6] = [
-    "    ▄▄██▄▄",
-    "▄████████████▄",
-    "  ▀▀██████▀▀",
-    "▄▄    ▀▀    ▄▄",
-    " ▀▀██▄  ▄██▀▀",
-    "     ▀██▀",
+pub const LOGO: [&str; 7] = [
+    "    ▄▄███▄▄",
+    "▄▄███████████▄▄",
+    "  ▀▀███████▀▀",
+    "      ▀▀▀",
+    "█▄▄         ▄▄█",
+    "▀▀███▄▄ ▄▄███▀▀",
+    "    ▀▀███▀▀",
+];
+
+pub const LOGO_COLORS: [u32; LOGO.len()] = [
+    0xff702e, 0xff611d, 0xff5714, 0xff5714, 0xf54b0b, 0xeb4609, 0xe34208,
 ];
 
 pub fn terminal_styles() -> bool {
@@ -47,27 +53,34 @@ pub fn terminal_styles() -> bool {
 
 /// Header for human-readable commands only. Keep escape sequences out of pipes.
 pub fn banner(subtitle: &str) -> String {
-    use std::io::IsTerminal;
+    use tools::card::{clean_line, wrap};
 
     let version = env!("CARGO_PKG_VERSION");
-    if !std::io::stdout().is_terminal() || !terminal_styles() {
+    let subtitle = clean_line(subtitle);
+    let Some(width) = report::width() else {
         return format!("airgap v{version} · {subtitle}\n");
+    };
+    if width < 42 {
+        let subtitle = report::paragraph(&subtitle, Some(width));
+        return format!("  airgap v{version}\n  {subtitle}\n");
     }
 
+    let mut lines = wrap(&subtitle, width - 18).into_iter();
     let mut header = String::from("\n");
-    for (i, row) in LOGO.iter().enumerate() {
-        let color = if i < 3 {
-            ACCENT
-        } else {
-            "\x1b[38;2;215;68;16m"
-        };
-        header.push_str(&format!("  {color}{row:<14}{RESET}"));
-        match i {
-            1 => header.push_str(&format!("   \x1b[1mairgap{RESET}  v{version}")),
-            3 => header.push_str(&format!("   {subtitle}")),
-            _ => {}
+    for (i, (row, color)) in LOGO.iter().zip(LOGO_COLORS).enumerate() {
+        let [_, r, g, b] = color.to_be_bytes();
+        header.push_str(&format!("  \x1b[38;2;{r};{g};{b}m{row:<15}{RESET}"));
+        if i == 2 {
+            header.push_str(&format!("   \x1b[1mairgap{RESET}  v{version}"));
+        } else if i >= 4 {
+            if let Some(line) = lines.next() {
+                header.push_str(&format!("   {line}"));
+            }
         }
         header.push('\n');
+    }
+    for line in lines {
+        header.push_str(&format!("{:20}{line}\n", ""));
     }
     header
 }

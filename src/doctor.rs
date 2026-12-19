@@ -12,6 +12,7 @@ use crate::{
         self,
         agentbox::{AgentBox, Files},
     },
+    report::{self, Table, GREEN, RED},
     setup,
 };
 
@@ -235,10 +236,6 @@ fn client_names(paths: &[(&'static str, std::path::PathBuf)]) -> Vec<&'static st
     names
 }
 
-fn row(label: &str, value: &str) {
-    println!("  \x1b[1m{label:<12}\x1b[0m {value}");
-}
-
 const OK: &str = "\x1b[32m✓\x1b[0m";
 const BAD: &str = "\x1b[31m✗\x1b[0m";
 const DIM: &str = "\x1b[90m";
@@ -399,8 +396,18 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     }
     let failed = checks.iter().filter(|check| !check.ok).count();
 
+    let width = report::width();
+    let mut summary = width.map(|w| Table::new(w, ["Group", "Setting", "Details"], [10, 12]));
+    let mut row = |group: &str, label: &str, value: &str| {
+        if let Some(table) = &mut summary {
+            table.row([group, label, value], "");
+        } else {
+            println!("  \x1b[1m{label:<12}\x1b[0m {value}");
+        }
+    };
     let version = format!("v{}", env!("CARGO_PKG_VERSION"));
     row(
+        "Runtime",
         "Version",
         &match &update {
             Update::UpToDate => format!("{version} · {OK} Up to date"),
@@ -413,6 +420,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     );
     let supported: Vec<_> = Backend::ALL.iter().map(|b| b.name()).collect();
     row(
+        "",
         "Backend",
         &format!(
             "{} {DIM}(active) · supported: {}{RESET}",
@@ -440,12 +448,13 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             }
         })
         .collect();
-    row("Keys", &keys.join("  "));
+    row("Access", "Keys", &keys.join("  "));
     let gateways_ok = report.maas_ok
         && report.compute_ok
         && report.model_available
         && execution.as_ref().is_none_or(Result::is_ok);
     row(
+        "",
         "Gateways",
         &if gateways_ok {
             format!("{OK} {compute_label} & MaaS model access confirmed {DIM}({model}){RESET}")
@@ -456,6 +465,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     let tokens = crate::honeypot::Honeytokens::load().len();
     let honeypot = crate::honeypot::state_label(tokens);
     row(
+        "Protection",
         "Honeytokens",
         &if tokens == 0 {
             format!("\x1b[33m{honeypot}{RESET}")
@@ -465,6 +475,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     );
     let hooks = setup::installed_hooks(home.as_deref());
     row(
+        "",
         "Hooks",
         &if hooks.is_empty() {
             format!("\x1b[33mnone -> run airgap setup{RESET}")
@@ -473,6 +484,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         },
     );
     row(
+        "Editors",
         "Clients",
         &if paths.is_empty() {
             format!("{BAD} none -> run airgap setup --yes")
@@ -484,28 +496,42 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             )
         },
     );
+    if let Some(table) = summary {
+        anstream::print!("{}", table.finish());
+    }
     println!();
-    if verbose {
-        for check in &checks {
-            check_line(check);
+    if verbose || failed > 0 {
+        let mut details =
+            width.map(|w| Table::new(w, ["Check", "Result", "Details and next steps"], [16, 6]));
+        for check in checks.iter().filter(|check| verbose || !check.ok) {
+            if let Some(table) = &mut details {
+                if check.ok {
+                    table.row([&check.label, "OK", &check.detail], GREEN);
+                } else {
+                    let message = format!("{}\n→ {}", check.detail, check.remedy);
+                    table.row([&check.label, "FAIL", &message], RED);
+                }
+            } else {
+                check_line(check);
+            }
         }
-        println!();
-    } else if failed > 0 {
-        for check in checks.iter().filter(|check| !check.ok) {
-            check_line(check);
+        if let Some(table) = details {
+            anstream::print!("{}", table.finish());
         }
         println!();
     }
-    println!("  {}\n", setup::STAR_LINE);
+    println!("  {}\n", report::paragraph(setup::STAR_LINE, width));
+    let hint = if verbose {
+        ""
+    } else if width.is_some_and(|w| w < 64) {
+        "\n  Run airgap doctor --verbose\n  for all checks"
+    } else {
+        "; run airgap doctor --verbose for all checks"
+    };
     ensure!(
         failed == 0,
-        "{failed} check{} failed{}",
+        "{failed} check{} failed{hint}",
         if failed == 1 { "" } else { "s" },
-        if verbose {
-            ""
-        } else {
-            "; run airgap doctor --verbose for all checks"
-        }
     );
     Ok(())
 }

@@ -19,15 +19,33 @@ pub fn config() -> Result<Config> {
 
 /// Fails unless the Docker CLI reaches a running daemon, with advice for what was found.
 pub fn require_runtime(docker_answers: bool, podman_installed: bool) -> Result<()> {
-    match (docker_answers, podman_installed) {
-        (true, _) => Ok(()),
-        (false, true) => bail!(
-            "setup --local: Podman is installed, but airgap's local backend drives the `docker` command and `docker version` did not reach a daemon. Install Podman's Docker-compatible CLI (the podman-docker package, or Docker compatibility in Podman Desktop), check that `docker version` answers, then rerun airgap setup --local. No files were changed."
-        ),
-        (false, false) => bail!(
-            "setup --local: no container runtime answered: `docker version` did not reach a daemon. Install and start Docker Desktop or the Docker daemon, then rerun airgap setup --local. No files were changed."
-        ),
+    use std::io::IsTerminal;
+
+    use crate::report::{self, Table, RED, YELLOW};
+
+    if docker_answers {
+        return Ok(());
     }
+    let (reason, fix) = if podman_installed {
+        (
+            "Podman is installed, but airgap's local backend drives the `docker` command and `docker version` did not reach a daemon.",
+            "Install Podman's Docker-compatible CLI (the podman-docker package, or Docker compatibility in Podman Desktop), check that `docker version` answers",
+        )
+    } else {
+        (
+            "no container runtime answered: `docker version` did not reach a daemon.",
+            "Install and start Docker Desktop or the Docker daemon",
+        )
+    };
+    let retry = format!("{fix}, then rerun airgap setup --local.");
+    if let Some(width) = report::width().filter(|_| std::io::stderr().is_terminal()) {
+        let mut table = Table::new(width, ["Check", "Result", "Details"], [10, 7]);
+        table.row(["Docker", "FAIL", reason], RED);
+        table.row(["Setup", "SKIPPED", "No files were changed."], YELLOW);
+        table.row(["Next step", "RETRY", &retry], crate::ACCENT);
+        bail!("setup --local\n\n{}", table.finish());
+    }
+    bail!("setup --local: {reason} {retry} No files were changed.")
 }
 
 fn podman_installed() -> bool {

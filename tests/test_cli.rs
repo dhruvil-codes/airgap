@@ -36,6 +36,35 @@ fn help_version_and_invalid_args_do_not_start_mcp() {
 }
 
 #[test]
+fn logo_layers_are_symmetric_and_never_touch() {
+    let mut pixels = Vec::new();
+    let width = airgap::LOGO
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap();
+    for row in airgap::LOGO {
+        for half in ['▀', '▄'] {
+            let mut line: Vec<_> = row.chars().map(|c| c == '█' || c == half).collect();
+            line.resize(width, false);
+            assert!(line.iter().eq(line.iter().rev()), "{row}");
+            pixels.push(line);
+        }
+    }
+    let gap = pixels
+        .iter()
+        .position(|line| !line.contains(&true))
+        .expect("missing gap between logo layers");
+    let diamond = &pixels[..gap];
+    assert!(diamond.iter().eq(diamond.iter().rev()));
+    for column in 0..width {
+        let last = diamond.iter().rposition(|line| line[column]).unwrap();
+        let next = pixels[gap..].iter().position(|line| line[column]).unwrap();
+        assert!(gap + next >= last + 3, "layer gap at column {column}");
+    }
+}
+
+#[test]
 fn redirected_cli_output_has_no_terminal_controls() {
     let cwd = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -54,6 +83,7 @@ fn redirected_cli_output_has_no_terminal_controls() {
         assert!(!output.stdout.is_empty(), "{args:?}");
         assert!(!output.stdout.contains(&0x1b), "{args:?} stdout");
         assert!(!output.stderr.contains(&0x1b), "{args:?} stderr");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains('│'));
     }
 }
 

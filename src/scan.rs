@@ -374,10 +374,35 @@ pub fn scan(root: &Path, home: Option<&Path>) -> Result<Report> {
 }
 
 fn print(root: &Path, report: &Report) {
+    use crate::report::{self, Table, GREEN, RED, YELLOW};
+
     println!("{}", crate::banner(&format!("scan · {}", root.display())));
-    let section = |area: Area, label: &str, summary: String| {
+    let width = report::width();
+    let mut summary_table = width.map(|w| Table::new(w, ["Check", "Status", "Coverage"], [16, 6]));
+    let plural = |n| match (width, n) {
+        (None, _) => "(s)",
+        (_, 1) => "",
+        _ => "s",
+    };
+    let mut section = |area: Area, label: &str, files: usize, action: &str, issue: &str| {
+        let mut matches = report.findings.iter().filter(|f| f.area == area);
+        let count = matches.clone().count();
+        let summary = format!("{files} {action}, {count} {issue}{}", plural(count));
+        if let Some(table) = &mut summary_table {
+            let (status, color) = if files == 0 {
+                ("NONE", "")
+            } else if count == 0 {
+                ("CLEAR", GREEN)
+            } else if matches.any(|f| f.high) {
+                ("HIGH", RED)
+            } else {
+                ("NOTE", YELLOW)
+            };
+            table.row([label, status, &summary], color);
+            return;
+        }
         println!("  \x1b[1m{label:<18}\x1b[0m {summary}");
-        for finding in report.findings.iter().filter(|f| f.area == area) {
+        for finding in matches {
             let tag = if finding.high {
                 "\x1b[31mHIGH\x1b[0m"
             } else {
@@ -389,48 +414,71 @@ fn print(root: &Path, report: &Report) {
             println!("    {tag} {}: {detail}", finding.path);
         }
     };
-    let count = |area: Area| report.findings.iter().filter(|f| f.area == area).count();
     section(
         Area::Rules,
         "Agent rule files",
-        format!(
-            "{} scanned, {} injection pattern(s)",
-            report.rule_files,
-            count(Area::Rules)
-        ),
+        report.rule_files,
+        "scanned",
+        "injection pattern",
     );
     section(
         Area::Manifests,
         "Manifests",
-        format!(
-            "{} audited, {} flag(s)",
-            report.manifests,
-            count(Area::Manifests)
-        ),
+        report.manifests,
+        "audited",
+        "flag",
     );
     section(
         Area::Secrets,
         "Secrets",
-        format!(
-            "{} config file(s) checked, {} credential(s)",
-            report.config_files,
-            count(Area::Secrets)
-        ),
+        report.config_files,
+        &format!("config file{} checked", plural(report.config_files)),
+        "credential",
     );
     let clients = if report.clients.is_empty() {
-        "none; run airgap setup --local (no key) or airgap setup".to_owned()
+        "run airgap setup --local (no key) or airgap setup".to_owned()
     } else {
         report.clients.join(", ")
     };
-    println!("  \x1b[1m{:<18}\x1b[0m {clients}", "Clients");
-    let high = report.high();
-    if high == 0 {
-        println!(
-            "\n  No high findings. Local heuristics only: this does not prove the repo is safe.\n"
-        );
+    if let (Some(width), Some(mut table)) = (width, summary_table) {
+        let (status, color) = if report.clients.is_empty() {
+            ("NONE", YELLOW)
+        } else {
+            ("READY", GREEN)
+        };
+        table.row(["Clients", status, &clients], color);
+        println!("{}", table.finish());
+        if !report.findings.is_empty() {
+            let mut findings = Table::new(width, ["File", "Risk", "Finding"], [16, 6]);
+            for finding in &report.findings {
+                let (tag, color) = if finding.high {
+                    ("HIGH", RED)
+                } else {
+                    ("NOTE", YELLOW)
+                };
+                findings.row([&finding.path, tag, &finding.detail], color);
+            }
+            anstream::print!("{}", findings.finish());
+        }
     } else {
-        println!("\n  {high} high finding(s). Review them before an agent works in this repo.\n");
+        let prefix = if report.clients.is_empty() {
+            "none; "
+        } else {
+            ""
+        };
+        println!("  \x1b[1m{:<18}\x1b[0m {prefix}{clients}", "Clients");
     }
+    let high = report.high();
+    let footer = match (width, high) {
+        (_, 0) => "No high findings. Local heuristics only: this does not prove the repo is safe."
+            .to_owned(),
+        (Some(_), 1) => "1 high finding. Review it before an agent works in this repo.".to_owned(),
+        _ => format!(
+            "{high} high finding{}. Review them before an agent works in this repo.",
+            plural(high)
+        ),
+    };
+    println!("\n  {}\n", report::paragraph(&footer, width));
 }
 
 pub fn run(args: &[String]) -> Result<i32> {

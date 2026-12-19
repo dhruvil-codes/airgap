@@ -14,7 +14,7 @@ pub mod static_scan;
 pub mod supply;
 pub mod tasks;
 
-mod card;
+pub(crate) mod card;
 mod icons;
 mod prompts;
 mod resources;

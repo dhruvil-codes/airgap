@@ -22,8 +22,21 @@ pub fn choose() -> anyhow::Result<Option<&'static str>> {
 
 pub fn help() {
     println!("{}", airgap::banner(ABOUT));
-    println!("Usage: airgap <command>");
-    let section = |heading: &str, commands: &[(&str, &str)]| {
+    let width = airgap::report::width();
+    let indent = if width.is_some() { "  " } else { "" };
+    println!("{indent}Usage: airgap <command>");
+    let mut table =
+        width.map(|w| airgap::report::Table::new(w, ["Group", "Command", "Description"], [12, 17]));
+    let mut section = |heading: &str, short: &str, commands: &[(&str, &str)]| {
+        if let Some(table) = &mut table {
+            for (i, (name, description)) in commands.iter().enumerate() {
+                table.row(
+                    [if i == 0 { short } else { "" }, name, description],
+                    airgap::ACCENT,
+                );
+            }
+            return;
+        }
         anstream::println!("\n  \x1b[1m{heading}\x1b[0m");
         for (name, description) in commands {
             anstream::println!(
@@ -33,9 +46,10 @@ pub fn help() {
             );
         }
     };
-    section("Start here · no API key needed", &QUICK[..3]);
-    section("Setup and diagnostics", &QUICK[3..6]);
+    section("Start here · no API key needed", "No key", &QUICK[..3]);
+    section("Setup and diagnostics", "Setup", &QUICK[3..6]);
     section(
+        "Sandboxes",
         "Sandboxes",
         &[
             ("exec", "Run a command or start a warm session"),
@@ -44,6 +58,7 @@ pub fn help() {
         ],
     );
     section(
+        "Security",
         "Security",
         &[
             ("honeypot", "Show or rotate honeytokens"),
@@ -54,6 +69,7 @@ pub fn help() {
     );
     section(
         "Server and options",
+        "Server / CLI",
         &[
             ("serve", "Serve MCP over Streamable HTTP"),
             ("--mcp", "Serve MCP over stdio (default with a pipe)"),
@@ -62,5 +78,9 @@ pub fn help() {
             ("--licenses", "Show OpenTUI and bundled library notices"),
         ],
     );
-    println!("\n  Run airgap <command> --help for options.");
+    if let Some(table) = table {
+        anstream::print!("\n{}", table.finish());
+    }
+    let hint = airgap::report::paragraph("Run airgap <command> --help for options.", width);
+    println!("\n  {hint}");
 }

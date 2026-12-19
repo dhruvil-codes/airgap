@@ -22,11 +22,8 @@ pub(super) fn run() -> anyhow::Result<Option<&'static str>> {
 }
 
 fn build(app: &App) -> Rc<Cell<Option<&'static str>>> {
-    let logo = View::new(app).width(17);
-    for (row, color) in airgap::LOGO
-        .iter()
-        .zip([0xffab77, 0xff803e, 0xff631d, 0xff5714, 0xe5480b, 0xc83a05])
-    {
+    let logo = View::new(app).width(18);
+    for (row, color) in airgap::LOGO.iter().zip(airgap::LOGO_COLORS) {
         logo.add(&Text::new(app, *row).fg(Color::hex(color)));
     }
     let version = concat!("  v", env!("CARGO_PKG_VERSION"));
@@ -68,14 +65,14 @@ fn build(app: &App) -> Rc<Cell<Option<&'static str>>> {
         let preview = preview.clone();
         move |width: u16, height: u16| {
             let wide = width >= 66;
-            let full = width >= 44 && height >= 18;
+            let full = width >= 44 && height >= 19;
             let gap = i32::from(height >= 16);
             panel
                 .width(width.min(66) as i32)
-                .height(height.min(if full { 18 } else { 14 }) as i32)
+                .height(height.min(if full { 19 } else { 14 }) as i32)
                 .gap(gap);
             logo.visible(full);
-            header.visible(height >= 6).height(if full { 6 } else { 1 });
+            header.visible(height >= 6).height(if full { 7 } else { 1 });
             about.visible(full);
             preview.visible(height >= 11);
             keys.set_text(if width >= 42 {

@@ -98,17 +98,21 @@ pub(super) fn render_progress_bar(passed: u64, total: u64, width: usize) -> Stri
 
 /// Approximate terminal column width. A character followed by U+FE0F uses emoji
 /// presentation, which terminals draw two columns wide.
-pub(super) fn display_width(text: &str) -> usize {
-    let mut chars = text.chars().peekable();
-    let mut width = 0;
-    while let Some(c) = chars.next() {
-        width += if chars.peek() == Some(&'\u{FE0F}') {
+pub(crate) fn display_width(text: &str) -> usize {
+    columns(text).map(|(_, _, width)| width).sum()
+}
+
+fn columns(text: &str) -> impl Iterator<Item = (usize, char, usize)> + '_ {
+    let mut chars = text.char_indices().peekable();
+    std::iter::from_fn(move || {
+        let (index, c) = chars.next()?;
+        let width = if matches!(chars.peek(), Some((_, '\u{FE0F}'))) {
             2
         } else {
             char_width(c)
         };
-    }
-    width
+        Some((index, c, width))
+    })
 }
 
 fn char_width(c: char) -> usize {
@@ -155,13 +159,7 @@ pub(super) fn fit(text: &str, width: usize) -> String {
     }
     let mut out = String::new();
     let mut used = 0;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        let w = if chars.peek() == Some(&'\u{FE0F}') {
-            2
-        } else {
-            char_width(c)
-        };
+    for (_, c, w) in columns(text) {
         if used + w > width.saturating_sub(1) {
             break;
         }
@@ -174,7 +172,7 @@ pub(super) fn fit(text: &str, width: usize) -> String {
 
 /// Makes one line of untrusted command output safe to draw inside a card: drops ANSI
 /// escapes and control characters, keeps what a terminal shows after `\r`, expands tabs.
-pub(super) fn clean_line(line: &str) -> String {
+pub(crate) fn clean_line(line: &str) -> String {
     static ANSI: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?")
             .expect("static regex")
@@ -192,24 +190,24 @@ pub(super) fn clean_line(line: &str) -> String {
 }
 
 /// Word-wraps each line of `text` to `width` columns, hard-breaking words that do not fit.
-pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     for raw in text.lines() {
         let line = clean_line(raw);
         let mut rest = line.as_str();
         loop {
-            if display_width(rest) <= width {
-                out.push(rest.trim_end().to_owned());
-                break;
-            }
             let mut used = 0;
             let mut cut = rest.len();
-            for (index, c) in rest.char_indices() {
-                used += char_width(c);
+            for (index, _, w) in columns(rest) {
+                used += w;
                 if used > width {
                     cut = index;
                     break;
                 }
+            }
+            if cut == rest.len() {
+                out.push(rest.trim_end().to_owned());
+                break;
             }
             let space = if rest[cut..].starts_with(' ') {
                 Some(cut)
