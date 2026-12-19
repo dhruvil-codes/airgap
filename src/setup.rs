@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use anstream::{eprintln, println};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Map, Value};
 

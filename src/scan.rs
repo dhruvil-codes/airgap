@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use anstream::println;
 use anyhow::{bail, ensure, Context, Result};
 use ignore::WalkBuilder;
 

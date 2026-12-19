@@ -36,6 +36,28 @@ fn help_version_and_invalid_args_do_not_start_mcp() {
 }
 
 #[test]
+fn redirected_cli_output_has_no_terminal_controls() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        &["--help"][..],
+        &["serve", "--help"],
+        &["selftest"],
+        &["scan"],
+        &["doctor", "--offline"],
+        &["setup", "--yes", "--claude"],
+    ] {
+        let output = command(cwd.path(), home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.stdout.is_empty(), "{args:?}");
+        assert!(!output.stdout.contains(&0x1b), "{args:?} stdout");
+        assert!(!output.stderr.contains(&0x1b), "{args:?} stderr");
+    }
+}
+
+#[test]
 fn setup_clean_directory_writes_all_configs_and_is_byte_identical_on_repeat() {
     let cwd = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();

@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use anstream::println;
 use anyhow::{bail, ensure, Result};
 use reqwest::Client;
 use serde_json::Value;
@@ -196,7 +197,7 @@ async fn with_spinner<F: std::future::Future>(work: F) -> F::Output {
     use std::io::{IsTerminal, Write};
 
     let mut stderr = std::io::stderr();
-    if !stderr.is_terminal() {
+    if !stderr.is_terminal() || !crate::terminal_styles() {
         return work.await;
     }
     tokio::pin!(work);

@@ -3,6 +3,7 @@
 
 use std::time::Instant;
 
+use anstream::println;
 use anyhow::{bail, Result};
 
 use crate::{

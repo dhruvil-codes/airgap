@@ -60,7 +60,11 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - run: cargo check --locked
-      - run: cargo test --locked --all-targets
+      - name: Test with OpenTUI
+        run: |
+          OPENTUI_LIB_DIR="$(python3 scripts/fetch-opentui.py)"
+          export OPENTUI_LIB_DIR
+          cargo test --locked --features tui --all-targets
       - run: cargo build --release --locked
   msrv:
     name: Rust 1.89 MSRV

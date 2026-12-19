@@ -31,22 +31,45 @@ pub const ACCENT: &str = "\x1b[38;2;255;87;20m";
 pub const PAPER: &str = "\x1b[38;2;243;242;238m";
 pub const RESET: &str = "\x1b[0m";
 
-/// Terminal-only header for help, setup and doctor; never sent over MCP.
+pub const LOGO: [&str; 6] = [
+    "    ▄▄██▄▄",
+    "▄████████████▄",
+    "  ▀▀██████▀▀",
+    "▄▄    ▀▀    ▄▄",
+    " ▀▀██▄  ▄██▀▀",
+    "     ▀██▀",
+];
+
+pub fn terminal_styles() -> bool {
+    std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+        && std::env::var_os("TERM").is_none_or(|value| value != "dumb")
+}
+
+/// Header for human-readable commands only. Keep escape sequences out of pipes.
 pub fn banner(subtitle: &str) -> String {
-    // Two stacked chevrons beside the wordmark: the two layers of the favicon.
-    let row0 = format!("{PAPER}▄▀▀▄{RESET}  {ACCENT}▄▀█ █ █▀█ █▀▀ ▄▀█ █▀█{RESET}");
-    let row1 = format!("{ACCENT}▄▀▀▄{RESET}  {ACCENT}█▀█ █ █▀▄ █▄█ █▀█ █▀▀{RESET}");
+    use std::io::IsTerminal;
 
-    let desc = match subtitle {
-        "doctor" => "doctor",
-        "setup" => "setup · client configuration",
-        other => other,
-    };
+    let version = env!("CARGO_PKG_VERSION");
+    if !std::io::stdout().is_terminal() || !terminal_styles() {
+        return format!("airgap v{version} · {subtitle}\n");
+    }
 
-    format!(
-        "\n  {row0}\n  {row1}\n  {PAPER}\x1b[1mairgap{RESET} \x1b[90mv{} · {desc}{RESET}\n",
-        env!("CARGO_PKG_VERSION"),
-    )
+    let mut header = String::from("\n");
+    for (i, row) in LOGO.iter().enumerate() {
+        let color = if i < 3 {
+            ACCENT
+        } else {
+            "\x1b[38;2;215;68;16m"
+        };
+        header.push_str(&format!("  {color}{row:<14}{RESET}"));
+        match i {
+            1 => header.push_str(&format!("   \x1b[1mairgap{RESET}  v{version}")),
+            3 => header.push_str(&format!("   {subtitle}")),
+            _ => {}
+        }
+        header.push('\n');
+    }
+    header
 }
 
 pub const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;

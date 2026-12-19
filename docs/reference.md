@@ -18,7 +18,23 @@ cargo install --path . --locked
 airgap
 ```
 
-`airgap` speaks newline-delimited MCP JSON-RPC on stdin/stdout. It waits for an MCP client, rather than displaying a terminal interface. Diagnostics go to stderr. On Windows the binary is `target/release/airgap.exe`.
+With either stream redirected, `airgap` speaks newline-delimited MCP JSON-RPC on stdin/stdout. `airgap --mcp` always selects this mode. Diagnostics go to stderr. On Windows the binary is `target/release/airgap.exe`.
+
+In a terminal, release builds open a command menu. Use the arrow keys or `j` and `k` to preview a command, Enter to run it, or `q` or Esc to quit. Setup still asks for confirmation. `airgap --help`, `TERM=dumb`, a nonempty `NO_COLOR`, and builds without OpenTUI show the command list instead.
+
+To build the interactive menu from source, use Python 3 to fetch the pinned native library for your platform. The script verifies its checksum before extraction. Python is not needed at runtime.
+
+```sh
+export OPENTUI_LIB_DIR="$(python3 scripts/fetch-opentui.py)"
+cargo run --locked --features tui
+```
+
+```powershell
+$env:OPENTUI_LIB_DIR = python scripts/fetch-opentui.py
+cargo run --locked --features tui
+```
+
+For a cross-build, pass the Rust target triple to `scripts/fetch-opentui.py` and use the same `--target` with Cargo. `airgap --licenses` prints the bundled OpenTUI notices.
 
 Set credentials in the environment that starts the MCP client. AgentBox usually needs a compute-scoped key; an inference-only key may not authorize sandbox operations.
 

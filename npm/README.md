@@ -4,7 +4,7 @@ Run the [airgap](https://www.useairgap.dev) MCP server with `npx`, no separate i
 
 airgap is an open-source Rust MCP server. It runs your AI coding agent's installs, builds and tests in single-use Linux microVMs on GMI Cloud AgentBox v2 instead of on your computer. It scans untrusted text for prompt injection, audits dependency manifests before install, and redacts secrets from the output your agent reads.
 
-This package is a small launcher. On first run it downloads the prebuilt airgap binary for your platform from [GitHub Releases](https://github.com/dhruvil-codes/airgap/releases), checks its SHA-256 checksum and version, and caches it. Then it starts airgap as a stdio MCP server.
+This package is a small launcher. On first run it downloads the prebuilt airgap binary for your platform from [GitHub Releases](https://github.com/dhruvil-codes/airgap/releases), checks its SHA-256 checksum and version, and caches it.
 
 The npm package and airgap binary are versioned separately. This release of the launcher installs airgap 0.3.2, as recorded in `airgapVersion` in `package.json`.
 
@@ -25,7 +25,7 @@ The npm package and airgap binary are versioned separately. This release of the 
 }
 ```
 
-With no arguments the launcher runs `airgap --mcp`. Any arguments are passed to airgap unchanged, so you can run every airgap command through it:
+With no arguments the launcher runs `airgap --mcp` when either stdin or stdout is redirected. In a terminal it starts `airgap` directly so builds with OpenTUI can show the command menu. Explicit arguments pass through unchanged:
 
 ```sh
 npx -y airgap-mcp setup --claude --yes   # register airgap with Claude Code

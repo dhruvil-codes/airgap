@@ -34,8 +34,10 @@ test("parses the release checksum format and refuses anything else", () => {
   assert.throws(() => parseChecksum(`${sum}  ${name}\nextra\n`, name), /Invalid/);
 });
 
-test("defaults to MCP stdio mode and passes other arguments through", () => {
-  assert.deepEqual(argsFor([]), ["--mcp"]);
+test("only opens the menu with an interactive terminal and no arguments", () => {
+  assert.deepEqual(argsFor([], true), []);
+  assert.deepEqual(argsFor([], false), ["--mcp"]);
+  assert.deepEqual(argsFor(["--mcp"], true), ["--mcp"]);
   assert.deepEqual(argsFor(["setup", "--yes"]), ["setup", "--yes"]);
 });
 

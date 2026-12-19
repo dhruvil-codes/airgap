@@ -6,6 +6,7 @@ Changes are recorded here before each release.
 
 ### Added
 
+- Running `airgap` in a terminal opens an OpenTUI menu in release builds. Preview the exact command before pressing Enter. Piped sessions and `--mcp` still start the stdio server. Source builds without the `tui` feature show grouped help instead.
 - `airgap selftest` runs the local injection scanner on a bundled malicious issue, the supply audit on a bundled malicious `package.json`, the secret redactor on a fake environment dump and the honeytoken tripwire on an upload carrying a fresh in-memory token. It needs no API key or network, prints a pass/fail line per detector and exits 0 only when all four fire.
 - `airgap scan [PATH]` checks a repository with no key or network: agent rule files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/`, `.windsurfrules`, `.github/copilot-instructions.md`, including nested ones) for prompt-injection patterns, every `package.json`, `requirements*.txt` and `Cargo.toml` with the supply audit, and config files git does not ignore for credentials (by line and kind, never the value). It lists the clients that have airgap configured and exits 1 on any high finding.
 - `airgap setup --local` configures the clients with `AIRGAP_SANDBOX_BACKEND=docker` and no cloud keys after checking that `docker version` reaches a daemon, and prints the shared-kernel caveat once. When Docker does not answer it changes no files; when only Podman is installed it says to install Podman's Docker-compatible CLI.

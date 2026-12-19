@@ -48,8 +48,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools
-      - name: Build
-        run: cargo build --release --locked --target "$TARGET"
+      - name: Build with OpenTUI
+        run: |
+          OPENTUI_LIB_DIR="$(python3 scripts/fetch-opentui.py "$TARGET")"
+          export OPENTUI_LIB_DIR
+          cargo build --release --locked --features tui --target "$TARGET"
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
       - name: Package executable, licenses, and checksum
