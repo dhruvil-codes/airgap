@@ -32,6 +32,7 @@ pub struct KeysPresent {
     pub e2b: bool,
     pub daytona: bool,
     pub runloop: bool,
+    pub blaxel: bool,
     pub github: bool,
 }
 
@@ -70,6 +71,7 @@ pub fn check(
             e2b: config.e2b_key.is_some(),
             daytona: config.daytona_key.is_some(),
             runloop: config.runloop_key.is_some(),
+            blaxel: config.blaxel_key.is_some(),
             github: config.github_token.is_some(),
         },
         active_model: state.model.clone(),

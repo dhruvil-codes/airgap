@@ -321,6 +321,12 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "set RUNLOOP_API_KEY, then run airgap setup --yes",
         ),
         key(
+            "Blaxel",
+            config.blaxel_key.is_some(),
+            config.backend == Backend::Blaxel,
+            "set BL_API_KEY (or BLAXEL_API_KEY), then run airgap setup --yes",
+        ),
+        key(
             "GitHub",
             config.github_token.is_some(),
             false,
@@ -407,8 +413,17 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             supported.join(", ")
         ),
     );
-    let keys: Vec<String> = checks[..4]
+    let keys: Vec<String> = checks
         .iter()
+        .filter(|check| {
+            check.label.ends_with(" key")
+                && (check.detail == "present"
+                    || !check.ok
+                    || matches!(
+                        check.label.as_str(),
+                        "AgentBox key" | "MaaS key" | "GitHub key"
+                    ))
+        })
         .map(|check| {
             let name = check.label.trim_end_matches(" key");
             match (check.ok, check.detail.as_str()) {

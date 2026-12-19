@@ -17,6 +17,8 @@ pub const DEFAULT_E2B_TEMPLATE: &str = "base";
 pub const DEFAULT_DAYTONA_API_URL: &str = "https://app.daytona.io/api";
 pub const DEFAULT_DAYTONA_TOOLBOX_URL: &str = "https://proxy.app.daytona.io/toolbox";
 pub const DEFAULT_RUNLOOP_API_URL: &str = "https://api.runloop.ai";
+pub const DEFAULT_BLAXEL_API_URL: &str = "https://api.blaxel.ai/v0";
+pub const DEFAULT_BLAXEL_IMAGE: &str = "blaxel/base-image:latest";
 pub const DEFAULT_OSV_API_URL: &str = "https://api.osv.dev";
 
 /// Where sandbox commands run, selected with `AIRGAP_SANDBOX_BACKEND`.
@@ -30,6 +32,8 @@ pub enum Backend {
     Daytona,
     /// Runloop cloud Devboxes.
     Runloop,
+    /// Blaxel cloud sandboxes.
+    Blaxel,
     /// Local Docker containers. They share the host kernel, so this is a weaker boundary.
     Docker,
     /// Local Podman containers with the same flags as Docker.
@@ -41,11 +45,12 @@ pub enum Backend {
 }
 
 impl Backend {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AgentBox,
         Self::E2b,
         Self::Daytona,
         Self::Runloop,
+        Self::Blaxel,
         Self::Docker,
         Self::Podman,
         Self::Apple,
@@ -58,12 +63,13 @@ impl Backend {
             "e2b" => Ok(Self::E2b),
             "daytona" => Ok(Self::Daytona),
             "runloop" => Ok(Self::Runloop),
+            "blaxel" => Ok(Self::Blaxel),
             "docker" => Ok(Self::Docker),
             "podman" => Ok(Self::Podman),
             "apple" => Ok(Self::Apple),
             "ssh" => Ok(Self::Ssh),
             _ => anyhow::bail!(
-                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, daytona, runloop, docker, podman, apple or ssh"
+                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, daytona, runloop, blaxel, docker, podman, apple or ssh"
             ),
         }
     }
@@ -74,6 +80,7 @@ impl Backend {
             Self::E2b => "e2b",
             Self::Daytona => "daytona",
             Self::Runloop => "runloop",
+            Self::Blaxel => "blaxel",
             Self::Docker => "docker",
             Self::Podman => "podman",
             Self::Apple => "apple",
@@ -85,7 +92,7 @@ impl Backend {
     pub fn keyless(self) -> bool {
         !matches!(
             self,
-            Self::AgentBox | Self::E2b | Self::Daytona | Self::Runloop
+            Self::AgentBox | Self::E2b | Self::Daytona | Self::Runloop | Self::Blaxel
         )
     }
 }
@@ -106,6 +113,11 @@ pub struct Config {
     pub runloop_key: Option<String>,
     pub runloop_api_url: String,
     pub runloop_blueprint: Option<String>,
+    pub blaxel_key: Option<String>,
+    pub blaxel_workspace: Option<String>,
+    pub blaxel_api_url: String,
+    pub blaxel_image: String,
+    pub blaxel_region: Option<String>,
     /// OCI runtime passed to Docker or Podman, e.g. `runsc` (gVisor) or `kata-runtime`.
     pub docker_runtime: Option<String>,
     /// `host` or `user@host` for the ssh backend.
@@ -171,6 +183,11 @@ impl Config {
                             | "AIRGAP_DAYTONA_SNAPSHOT"
                             | "RUNLOOP_API_URL"
                             | "AIRGAP_RUNLOOP_BLUEPRINT"
+                            | "BL_WORKSPACE"
+                            | "BLAXEL_WORKSPACE"
+                            | "BLAXEL_API_URL"
+                            | "AIRGAP_BLAXEL_IMAGE"
+                            | "AIRGAP_BLAXEL_REGION"
                             | "AIRGAP_DOCKER_RUNTIME"
                             | "AIRGAP_SSH_HOST"
                             | "AIRGAP_SSH_PORT"
@@ -196,6 +213,9 @@ impl Config {
         }
         if env_has("GH_TOKEN") {
             file_values.remove("GITHUB_TOKEN");
+        }
+        if env_has("BLAXEL_API_KEY") {
+            file_values.remove("BL_API_KEY");
         }
         let receipt_key = environment
             .get("AIRGAP_RECEIPT_KEY")
@@ -269,6 +289,18 @@ impl Config {
                 .trim_end_matches('/')
                 .into(),
             runloop_blueprint: get("AIRGAP_RUNLOOP_BLUEPRINT").map(|b| b.trim().to_owned()),
+            blaxel_key: get("BL_API_KEY").or_else(|| get("BLAXEL_API_KEY")),
+            blaxel_workspace: get("BL_WORKSPACE")
+                .or_else(|| get("BLAXEL_WORKSPACE"))
+                .map(|w| w.trim().to_owned()),
+            blaxel_api_url: get("BLAXEL_API_URL")
+                .unwrap_or_else(|| DEFAULT_BLAXEL_API_URL.into())
+                .trim_end_matches('/')
+                .into(),
+            blaxel_image: get("AIRGAP_BLAXEL_IMAGE")
+                .map(|i| i.trim().to_owned())
+                .unwrap_or_else(|| DEFAULT_BLAXEL_IMAGE.into()),
+            blaxel_region: get("AIRGAP_BLAXEL_REGION").map(|r| r.trim().to_owned()),
             docker_runtime: get("AIRGAP_DOCKER_RUNTIME").map(|r| r.trim().to_owned()),
             ssh_host: get("AIRGAP_SSH_HOST").map(|h| h.trim().to_owned()),
             ssh_port: get("AIRGAP_SSH_PORT")
@@ -319,6 +351,7 @@ impl Config {
             &config.daytona_api_url,
             &config.daytona_toolbox_url,
             &config.runloop_api_url,
+            &config.blaxel_api_url,
             &config.osv_api_url,
         ] {
             let url = reqwest::Url::parse(base)
@@ -389,6 +422,32 @@ impl Config {
                     && blueprint.bytes().all(|b| b.is_ascii_alphanumeric()
                         || matches!(b, b'.' | b'-' | b'_' | b'/' | b':')),
                 "invalid AIRGAP_RUNLOOP_BLUEPRINT"
+            );
+        }
+        if let Some(workspace) = &config.blaxel_workspace {
+            ensure!(
+                !workspace.is_empty()
+                    && workspace.len() <= 128
+                    && workspace
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
+                "invalid BL_WORKSPACE"
+            );
+        }
+        ensure!(
+            !config.blaxel_image.is_empty()
+                && config.blaxel_image.len() <= 256
+                && !config.blaxel_image.chars().any(char::is_control),
+            "invalid AIRGAP_BLAXEL_IMAGE"
+        );
+        if let Some(region) = &config.blaxel_region {
+            ensure!(
+                !region.is_empty()
+                    && region.len() <= 64
+                    && region
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                "invalid AIRGAP_BLAXEL_REGION"
             );
         }
         if let Some(runtime) = &config.docker_runtime {

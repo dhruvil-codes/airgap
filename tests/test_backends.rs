@@ -419,7 +419,10 @@ async fn docker_allowlists_fail_closed_before_any_container_starts() {
             error.contains("cannot enforce an egress allowlist"),
             "{error}"
         );
-        assert!(error.contains("allowlist e2b, daytona, runloop"), "{error}");
+        assert!(
+            error.contains("allowlist e2b, daytona, runloop, blaxel"),
+            "{error}"
+        );
     }
 }
 
@@ -853,5 +856,240 @@ async fn runloop_run_polls_devbox_and_exec_and_cleans_up_network_policy() {
             .await
             .len(),
         1
+    );
+}
+fn blaxel_config(server: &MockServer) -> Config {
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "blaxel".into(),
+    )]))
+    .unwrap();
+    config.blaxel_api_url = server.uri();
+    config.blaxel_key = Some("blaxel-test-key".into());
+    config.blaxel_workspace = Some("acme-ws".into());
+    config
+}
+
+async fn blaxel_provider(server: &MockServer) {
+    let runtime_url = format!("{}/sbx-runtime", server.uri());
+    Mock::given(method("POST"))
+        .and(path("/sandboxes"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            let name = body["metadata"]["name"].as_str().unwrap().to_owned();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "metadata": {"name": name},
+                "status": "DEPLOYING",
+            }))
+        })
+        .mount(server)
+        .await;
+
+    let deploy_polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(r"^/sandboxes/airgap-[^/]+$"))
+        .respond_with(move |request: &Request| {
+            let name = request.url.path().rsplit('/').next().unwrap();
+            if deploy_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "metadata": {"name": name},
+                    "status": "DEPLOYING",
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "metadata": {"name": name, "url": runtime_url},
+                    "status": "DEPLOYED",
+                }))
+            }
+        })
+        .mount(server)
+        .await;
+
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
+    Mock::given(method("PUT"))
+        .and(wiremock::matchers::path_regex(
+            r"^/sbx-runtime/filesystem/.+$",
+        ))
+        .respond_with(move |request: &Request| {
+            if request.url.path().ends_with(COMMAND_ARCHIVE) {
+                let body = &request.body;
+                let marker = b"name=\"file\"";
+                let file_part = body
+                    .windows(marker.len())
+                    .position(|w| w == marker)
+                    .unwrap();
+                let header_end = body[file_part..]
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .unwrap()
+                    + file_part
+                    + 4;
+                let end = body[header_end..]
+                    .windows(4)
+                    .rposition(|w| w == b"\r\n--")
+                    .unwrap()
+                    + header_end;
+                let mut archive =
+                    tar::Archive::new(flate2::read::GzDecoder::new(&body[header_end..end]));
+                let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+                let mut text = String::new();
+                entry.read_to_string(&mut text).unwrap();
+                *recorded.lock().unwrap() = text;
+            }
+            ResponseTemplate::new(200).set_body_json(json!({"message": "ok"}))
+        })
+        .mount(server)
+        .await;
+
+    let last_cmd = Arc::new(Mutex::new(String::new()));
+    let last_cmd_write = last_cmd.clone();
+    let script_for_exec = script.clone();
+    Mock::given(method("POST"))
+        .and(path("/sbx-runtime/process"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            let mut cmd = body["command"].as_str().unwrap().to_owned();
+            if cmd == RUN_COMMAND_SCRIPT {
+                cmd = script_for_exec.lock().unwrap().clone();
+            }
+            *last_cmd_write.lock().unwrap() = cmd.clone();
+            if cmd.contains("tar -xzf") {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "name": "proc-setup",
+                    "status": "completed",
+                    "exitCode": 0,
+                    "stdout": "",
+                    "stderr": "",
+                }))
+            } else if cmd.contains("async-poll") {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "name": "proc-async",
+                    "status": "running",
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "name": "proc-main",
+                    "status": "completed",
+                    "exitCode": 0,
+                    "stdout": "hello from blaxel\n",
+                    "stderr": "blaxel warn",
+                }))
+            }
+        })
+        .mount(server)
+        .await;
+
+    let proc_polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/sbx-runtime/process/proc-async"))
+        .respond_with(move |_req: &Request| {
+            if proc_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "name": "proc-async",
+                    "status": "running",
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "name": "proc-async",
+                    "status": "failed",
+                    "exitCode": 5,
+                    "stdout": "async out\n",
+                    "stderr": "async err",
+                }))
+            }
+        })
+        .mount(server)
+        .await;
+
+    Mock::given(method("DELETE"))
+        .and(wiremock::matchers::path_regex(r"^/sandboxes/airgap-[^/]+$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "DELETING"})))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn blaxel_run_polls_deploy_uploads_executes_and_cleans_up() {
+    let server = MockServer::start().await;
+    blaxel_provider(&server).await;
+    let mut cfg = blaxel_config(&server);
+    cfg.blaxel_image = "blaxel/py-app:latest".into();
+    cfg.blaxel_region = Some("us-pdx-1".into());
+
+    let execution = agentbox(cfg)
+        .with_network(NetworkPolicy::Allow(NetworkAllowlist {
+            allow: vec!["preset:npm".into(), "*.github.com".into()],
+        }))
+        .run("python main.py".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 0);
+    assert!(execution.passed);
+    assert_eq!(execution.stdout, "hello from blaxel\n");
+    assert_eq!(execution.stderr, "blaxel warn");
+    assert!(execution
+        .sandbox_note
+        .as_deref()
+        .unwrap()
+        .contains("blaxel/py-app:latest"));
+
+    let created = requests(&server, "POST", "/sandboxes").await;
+    assert_eq!(created.len(), 1);
+    assert_eq!(
+        header(&created[0], "authorization"),
+        "Bearer blaxel-test-key"
+    );
+    assert_eq!(header(&created[0], "x-blaxel-workspace"), "acme-ws");
+    let body: Value = created[0].body_json().unwrap();
+    assert_eq!(body["spec"]["runtime"]["image"], "blaxel/py-app:latest");
+    assert_eq!(body["spec"]["region"], "us-pdx-1");
+    assert_eq!(
+        body["spec"]["network"]["firewall"]["rulesets"],
+        json!(["proxy"])
+    );
+    assert_eq!(
+        body["spec"]["network"]["allowedDomains"],
+        json!(["registry.npmjs.org", "registry.yarnpkg.com", "*.github.com"])
+    );
+
+    let all = server.received_requests().await.unwrap();
+    assert_eq!(
+        all.iter()
+            .filter(|r| r.method.as_str() == "GET" && r.url.path().starts_with("/sandboxes/"))
+            .count(),
+        2
+    );
+    assert_eq!(
+        all.iter()
+            .filter(|r| r.method.as_str() == "DELETE" && r.url.path().starts_with("/sandboxes/"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn blaxel_network_none_and_async_process_polling() {
+    let server = MockServer::start().await;
+    blaxel_provider(&server).await;
+
+    let execution = agentbox(blaxel_config(&server))
+        .with_network(NetworkPolicy::Mode(NetworkMode::None))
+        .run("async-poll".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 5);
+    assert!(!execution.passed);
+    assert_eq!(execution.stdout, "async out\n");
+    assert_eq!(execution.stderr, "async err");
+
+    let created = requests(&server, "POST", "/sandboxes").await;
+    let body: Value = created[0].body_json().unwrap();
+    assert_eq!(body["spec"]["network"]["forbiddenDomains"], json!(["*"]));
+    assert_eq!(
+        requests(&server, "GET", "/sbx-runtime/process/proc-async")
+            .await
+            .len(),
+        2
     );
 }

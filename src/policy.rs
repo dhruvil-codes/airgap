@@ -120,12 +120,13 @@ impl Policy {
                         "e2b" => Ok(Backend::E2b),
                         "daytona" => Ok(Backend::Daytona),
                         "runloop" => Ok(Backend::Runloop),
+                        "blaxel" => Ok(Backend::Blaxel),
                         "docker" => Ok(Backend::Docker),
                         "podman" => Ok(Backend::Podman),
                         "apple" => Ok(Backend::Apple),
                         "ssh" => Ok(Backend::Ssh),
                         _ => bail!(
-                            "policy {label}: allowed_backends entry {name:?} must be agentbox, e2b, docker, podman, apple or ssh"
+                            "policy {label}: allowed_backends entry {name:?} must be agentbox, e2b, daytona, runloop, blaxel, docker, podman, apple or ssh"
                         ),
                     })
                     .collect::<Result<Vec<_>>>()?,

@@ -6,6 +6,7 @@
 //! `gmi::agentbox` and the async functions here reject `Backend::AgentBox`.
 
 pub mod apple;
+pub mod blaxel;
 pub mod daytona;
 pub mod docker;
 pub mod e2b;
@@ -70,7 +71,7 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
         && !network.is_open()
     {
         bail!(
-            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, runloop, docker, podman, ssh (docker mode); allowlist e2b, daytona, runloop. Use AIRGAP_SSH_MODE=docker or omit network.",
+            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, runloop, blaxel, docker, podman, ssh (docker mode); allowlist e2b, daytona, runloop, blaxel. Use AIRGAP_SSH_MODE=docker or omit network.",
             network.describe()
         );
     }
@@ -99,6 +100,7 @@ pub async fn launch(
         Backend::E2b => e2b::create(client, config, lifetime_secs, network).await,
         Backend::Daytona => daytona::create(client, config, lifetime_secs, network).await,
         Backend::Runloop => runloop::create(client, config, lifetime_secs, network).await,
+        Backend::Blaxel => blaxel::create(client, config, lifetime_secs, network).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.launch(image, lifetime_secs, network).await
         }
@@ -117,6 +119,7 @@ pub async fn wait_ready(
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::Daytona => daytona::wait_ready(client, config, sandbox).await,
         Backend::Runloop => runloop::wait_ready(client, config, sandbox).await,
+        Backend::Blaxel => blaxel::wait_ready(client, config, sandbox).await,
         // These return only once the sandbox runs.
         Backend::E2b | Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => Ok(()),
     }
@@ -142,6 +145,9 @@ pub async fn upload(
         Backend::Runloop => {
             runloop::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
         }
+        Backend::Blaxel => {
+            blaxel::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
+        }
         Backend::Docker | Backend::Podman => {
             engine(config)?.upload(sandbox, remote_path, bytes).await
         }
@@ -163,6 +169,7 @@ pub async fn execute(
         Backend::E2b => e2b::execute(client, config, sandbox, command, seconds).await,
         Backend::Daytona => daytona::execute(client, config, sandbox, command, seconds).await,
         Backend::Runloop => runloop::execute(client, config, sandbox, command, seconds).await,
+        Backend::Blaxel => blaxel::execute(client, config, sandbox, command, seconds).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.execute(sandbox, command, seconds).await
         }
@@ -177,6 +184,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
         Backend::E2b => e2b::delete(client, config, sandbox).await,
         Backend::Daytona => daytona::delete(client, config, sandbox).await,
         Backend::Runloop => runloop::delete(client, config, sandbox).await,
+        Backend::Blaxel => blaxel::delete(client, config, sandbox).await,
         Backend::Docker | Backend::Podman => engine(config)?.delete(sandbox).await,
         Backend::Apple => apple::delete(sandbox).await,
         Backend::Ssh => ssh::delete(config, sandbox).await,
@@ -191,6 +199,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         Backend::E2b => e2b::reachable(client, config).await,
         Backend::Daytona => daytona::reachable(client, config).await,
         Backend::Runloop => runloop::reachable(client, config).await,
+        Backend::Blaxel => blaxel::reachable(client, config).await,
         Backend::Docker | Backend::Podman => match engine(config) {
             Ok(engine) => engine.reachable().await,
             Err(_) => false,
@@ -218,6 +227,10 @@ pub fn compute_ready(config: &Config) -> Result<()> {
         Backend::Runloop => ensure!(
             config.runloop_key.is_some(),
             "set RUNLOOP_API_KEY for AIRGAP_SANDBOX_BACKEND=runloop"
+        ),
+        Backend::Blaxel => ensure!(
+            config.blaxel_key.is_some(),
+            "set BL_API_KEY (or BLAXEL_API_KEY) for AIRGAP_SANDBOX_BACKEND=blaxel"
         ),
         Backend::Docker | Backend::Podman => {}
         Backend::Apple => apple::ready()?,
@@ -253,6 +266,7 @@ pub fn describe(config: &Config, image: &str) -> String {
             Some(blueprint) => format!("a fresh Runloop devbox (blueprint {blueprint})"),
             None => "a fresh Runloop devbox".into(),
         },
+        Backend::Blaxel => format!("a fresh Blaxel sandbox (image {})", config.blaxel_image),
         Backend::Docker => format!(
             "a local Docker container ({image}); it {}",
             local_boundary(config)
@@ -297,6 +311,10 @@ pub fn note(config: &Config) -> Option<String> {
             ),
             None => "ran in a Runloop devbox using the default blueprint; set AIRGAP_RUNLOOP_BLUEPRINT to choose one".into(),
         }),
+        Backend::Blaxel => Some(format!(
+            "ran in a Blaxel sandbox from image {}; set AIRGAP_BLAXEL_IMAGE to choose another Blaxel template",
+            config.blaxel_image
+        )),
         Backend::Docker => Some(format!(
             "ran in a local Docker container, which {}",
             local_boundary(config)
@@ -345,6 +363,11 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
             "Runloop API accepted the key".into(),
             "check RUNLOOP_API_KEY and network access to the Runloop API",
         ),
+        Backend::Blaxel => (
+            "Blaxel sandboxes",
+            "Blaxel API accepted the key".into(),
+            "check BL_API_KEY (and BL_WORKSPACE if needed) and network access to the Blaxel API",
+        ),
         Backend::Docker => (
             "Docker daemon",
             format!("running; each container {}", local_boundary(config)),
@@ -387,9 +410,12 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
 pub fn check_serve(config: &Config) -> Result<()> {
     match config.backend {
         // Apple containers each get their own VM and kernel.
-        Backend::AgentBox | Backend::E2b | Backend::Daytona | Backend::Runloop | Backend::Apple => {
-            Ok(())
-        }
+        Backend::AgentBox
+        | Backend::E2b
+        | Backend::Daytona
+        | Backend::Runloop
+        | Backend::Blaxel
+        | Backend::Apple => Ok(()),
         // A configured OCI runtime is not verified here, so even gVisor or Kata is refused.
         Backend::Docker | Backend::Podman => bail!(
             "AIRGAP_SANDBOX_BACKEND={} runs commands on this machine and is not available under airgap serve; use agentbox or e2b",
