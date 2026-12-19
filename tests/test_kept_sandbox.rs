@@ -4,6 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use airgap::tools::sandbox::{run, SandboxRequest};
 use airgap::{
     config::Config,
     gmi::{
@@ -286,47 +287,121 @@ async fn cli_session_preserves_tripwire_error_and_exit_code_on_close_failure() {
     agent.shutdown().await;
 }
 
+fn dir_request(
+    keep_alive_secs: Option<u64>,
+    sandbox_id: Option<String>,
+    include_binary: Option<bool>,
+) -> SandboxRequest {
+    SandboxRequest {
+        max_output_chars: None,
+        repeat: None,
+        seed: None,
+        command: "cargo test".into(),
+        files: None,
+        dir: Some(".".into()),
+        git_ref: None,
+        image: Some(IMAGE.into()),
+        timeout_secs: Some(60),
+        keep_alive_secs,
+        sandbox_id,
+        network: None,
+        include_binary,
+    }
+}
+
+/// Raw bytes of `name` in each workspace archive upload, in order; `None` when it is missing.
+async fn uploaded_file(server: &MockServer, name: &str) -> Vec<Option<Vec<u8>>> {
+    let requests = server.received_requests().await.unwrap();
+    requests
+        .iter()
+        .filter(|r| {
+            r.method.as_str() == "POST"
+                && r.url.path() == "/tasks/test-box/files"
+                && !is_command_script(r)
+        })
+        .map(|request| {
+            let body = &request.body;
+            let start = body.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let end = body.windows(4).rposition(|w| w == b"\r\n--").unwrap();
+            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&body[start..end]));
+            archive.entries().unwrap().find_map(|entry| {
+                let mut entry = entry.unwrap();
+                let path = entry.path().unwrap().to_string_lossy().into_owned();
+                path.ends_with(name).then(|| {
+                    let mut bytes = Vec::new();
+                    entry.read_to_end(&mut bytes).unwrap();
+                    bytes
+                })
+            })
+        })
+        .collect()
+}
+
 #[tokio::test]
-async fn run_resolves_directory_snapshot_when_starting_kept_sandbox() {
+async fn run_uploads_directory_snapshots_with_binary_files_to_new_kept_and_reused_sandboxes() {
+    const FIXTURE: [u8; 4] = [0, 159, 146, 150];
     let server = MockServer::start().await;
     provider(&server).await;
     let agentbox = agentbox(&server);
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(temp.path().join("fixture.bin"), FIXTURE).unwrap();
     let previous = std::env::current_dir().unwrap();
     std::env::set_current_dir(temp.path()).unwrap();
-    let result = airgap::tools::sandbox::run(
-        &agentbox,
-        airgap::tools::sandbox::SandboxRequest {
-            max_output_chars: None,
-            repeat: None,
-            seed: None,
-            command: "cargo test".into(),
-            files: None,
-            dir: Some(".".into()),
-            git_ref: None,
-            image: Some(IMAGE.into()),
-            timeout_secs: Some(60),
-            keep_alive_secs: Some(120),
-            sandbox_id: None,
-            network: None,
-        },
-        60,
-    )
+    let results = async {
+        let kept = run(&agentbox, dir_request(Some(120), None, None), 60).await?;
+        let id = kept.sandbox.as_ref().unwrap().sandbox_id.clone();
+        let reused = run(&agentbox, dir_request(None, Some(id), None), 60).await?;
+        let skipped = run(&agentbox, dir_request(None, None, Some(false)), 60).await?;
+        anyhow::Ok((kept, reused, skipped))
+    }
     .await;
     std::env::set_current_dir(previous).unwrap();
-    let result = result.unwrap();
-    assert_eq!(result.execution.exit_code, 0);
-    assert!(result.sandbox.is_some());
-    assert_eq!(result.manifest.snapshot_file_count, 1);
-    assert_eq!(result.manifest.snapshot_file_paths, ["main.rs"]);
-    assert_eq!(result.manifest.snapshot_total_bytes, 20);
-    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 0);
+    let (kept, reused, skipped) = results.unwrap();
+    assert_eq!(kept.execution.exit_code, 0);
+    assert!(kept.sandbox.is_some() && reused.sandbox.is_some());
+    assert_eq!(
+        kept.manifest.snapshot_file_paths,
+        ["fixture.bin", "main.rs"]
+    );
+    assert_eq!(
+        kept.manifest.snapshot_total_bytes,
+        20 + "fixture.bin".len() + 4
+    );
+    assert_eq!(kept.manifest.skipped_binary_count, 0);
+    assert_eq!(reused.manifest.snapshot_file_count, 2);
+    assert_eq!(skipped.manifest.snapshot_file_paths, ["main.rs"]);
+    assert_eq!(skipped.manifest.snapshot_total_bytes, 20);
+    assert_eq!(skipped.manifest.skipped_binary_files, ["fixture.bin"]);
+    assert_eq!(
+        uploaded_file(&server, "fixture.bin").await,
+        [Some(FIXTURE.to_vec()), Some(FIXTURE.to_vec()), None]
+    );
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
     agentbox
-        .close_kept(&result.sandbox.unwrap().sandbox_id)
+        .close_kept(&kept.sandbox.unwrap().sandbox_id)
         .await
         .unwrap();
     agentbox.shutdown().await;
+}
+
+#[tokio::test]
+async fn include_binary_is_rejected_for_inline_files_and_empty_runs() {
+    let server = MockServer::start().await;
+    let agentbox = agentbox(&server);
+    for files in [Some(files("a.txt")), None] {
+        let request = SandboxRequest {
+            dir: None,
+            files,
+            ..dir_request(None, None, Some(true))
+        };
+        let error = run(&agentbox, request, 60).await.err().unwrap().to_string();
+        assert!(
+            error.contains("include_binary applies only to dir and git_ref"),
+            "{error}"
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 fn files(path: &str) -> Files {

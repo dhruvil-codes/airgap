@@ -71,6 +71,10 @@ pub struct SandboxRequest {
     pub repeat: Option<u8>,
     /// Exported as AIRGAP_SEED and PYTHONHASHSEED for every run; the command itself is not changed.
     pub seed: Option<u32>,
+    /// Upload non-UTF-8 files from `dir` or `git_ref` with their original bytes, under the same
+    /// exclusions and limits. Defaults to true for those sources; false skips them and lists
+    /// them in `skipped_binary_files`. Inline `files` are always UTF-8 text.
+    pub include_binary: Option<bool>,
 }
 
 /// Result of `airgap_sandbox_run`; the kept-sandbox fields appear only when the VM stays open.
@@ -253,35 +257,32 @@ pub async fn run(
         Some(wrapper) => wrapper.finish(request.seed),
         None => request.command,
     };
-    let snapshot = if request.files.is_none() && request.dir.is_none() && request.git_ref.is_none()
-    {
-        Snapshot::new(Default::default())?
-    } else {
-        resolve(
-            request.files.clone(),
-            request.dir.as_deref(),
-            request.git_ref.as_deref(),
-        )?
-    };
+    let snapshot = resolve_run_snapshot(
+        request.files,
+        request.dir.as_deref(),
+        request.git_ref.as_deref(),
+        request.include_binary,
+    )?;
     let manifest = snapshot.manifest();
-    let files = snapshot.files;
     let timeout = request.timeout_secs.unwrap_or(default_timeout);
     let limit = output_limit(request.max_output_chars)?;
     let (execution, sandbox) = match (request.sandbox_id, request.keep_alive_secs) {
         (Some(id), keep_alive) => {
             let (execution, kept) = agentbox
-                .reuse_kept(&id, command, files, request.image, timeout, keep_alive)
+                .reuse_snapshot(&id, command, snapshot, request.image, timeout, keep_alive)
                 .await?;
             (execution, Some(kept))
         }
         (None, Some(keep_alive)) => {
             let (execution, kept) = agentbox
-                .start_kept(command, files, request.image, timeout, keep_alive)
+                .start_snapshot(command, snapshot, request.image, timeout, keep_alive)
                 .await?;
             (execution, Some(kept))
         }
         (None, None) => (
-            agentbox.run(command, files, request.image, timeout).await?,
+            agentbox
+                .run_snapshot(command, snapshot, request.image, timeout)
+                .await?,
             None,
         ),
     };
@@ -388,6 +389,36 @@ pub fn execution_failure_id(execution: &ExecutionResult) -> Option<String> {
     (!execution.passed).then(|| {
         crate::tools::failure::failure_id(&format!("{}\n{}", execution.stdout, execution.stderr))
     })
+}
+
+/// The `airgap_sandbox_run` snapshot: nothing, explicit text files, or a discovered source that
+/// keeps binary files unless `include_binary` is false.
+pub fn resolve_run_snapshot(
+    files: Option<Files>,
+    dir: Option<&str>,
+    git_ref: Option<&str>,
+    include_binary: Option<bool>,
+) -> Result<Snapshot> {
+    let discovered = dir.is_some() || git_ref.is_some();
+    ensure!(
+        discovered || include_binary != Some(true),
+        "include_binary applies only to dir and git_ref snapshots; inline files are UTF-8 text"
+    );
+    if files.is_none() && !discovered {
+        return Snapshot::new(Default::default());
+    }
+    snapshot::validate_source(files.as_ref(), dir, git_ref)?;
+    let include_binary = include_binary != Some(false);
+    match (files, dir, git_ref) {
+        (Some(files), None, None) => Snapshot::new(files),
+        (None, Some(dir), None) => {
+            snapshot::discover(snapshot::Source::Directory(dir), include_binary)
+        }
+        (None, None, Some(git_ref)) => {
+            snapshot::discover(snapshot::Source::GitRef(git_ref), include_binary)
+        }
+        _ => unreachable!("source count checked above"),
+    }
 }
 
 pub fn resolve(files: Option<Files>, dir: Option<&str>, git_ref: Option<&str>) -> Result<Snapshot> {
@@ -510,6 +541,7 @@ pub async fn verify(
                     max_output_chars: Some(1_000_000),
                     repeat: None,
                     seed: None,
+                    include_binary: None,
                 },
                 default_timeout,
             )

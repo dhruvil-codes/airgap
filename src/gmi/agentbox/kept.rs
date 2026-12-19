@@ -24,8 +24,7 @@ use crate::{
 use super::{
     detached::is_unstopped,
     upload::{
-        detect_image, pack_files, validate_command, validate_files, validate_image, Files,
-        WORKSPACE_SETUP,
+        detect_image, validate_command, validate_files, validate_image, Files, WORKSPACE_SETUP,
     },
     AgentBox, ExecutionResult,
 };
@@ -243,6 +242,27 @@ impl AgentBox {
         timeout_seconds: u64,
         keep_alive_secs: Option<u64>,
     ) -> Result<(ExecutionResult, KeptSandbox)> {
+        self.reuse_snapshot(
+            sandbox_id,
+            command,
+            crate::tools::snapshot::Snapshot::new(files)?,
+            image,
+            timeout_seconds,
+            keep_alive_secs,
+        )
+        .await
+    }
+
+    pub(crate) async fn reuse_snapshot(
+        &self,
+        sandbox_id: &str,
+        command: String,
+        snapshot: crate::tools::snapshot::Snapshot,
+        image: Option<String>,
+        timeout_seconds: u64,
+        keep_alive_secs: Option<u64>,
+    ) -> Result<(ExecutionResult, KeptSandbox)> {
+        let files = snapshot.files;
         validate_timeout(timeout_seconds)?;
         if let Some(seconds) = keep_alive_secs {
             validate_keep_alive(seconds)?;
@@ -295,7 +315,7 @@ impl AgentBox {
         let archive = if files.is_empty() {
             None
         } else {
-            Some(pack_files(&files)?)
+            Some(self.pack_snapshot(&files, &snapshot.binary)?)
         };
         let this = self.with_config(config);
         let id = sandbox_id.to_owned();

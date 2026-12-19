@@ -151,6 +151,7 @@ fn sandbox_request(repeat: Option<u8>, seed: Option<u32>) -> SandboxRequest {
         max_output_chars: None,
         repeat,
         seed,
+        include_binary: None,
     }
 }
 
