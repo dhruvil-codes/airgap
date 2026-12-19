@@ -67,7 +67,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
 
 pub const STAR_LINE: &str = "⭐ Star airgap: github.com/dhruvil-codes/airgap";
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--yolo-safe] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--codex] [--gemini] [--opencode] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare the default five if none are detected.\nSelected editors receive workspace configuration and user configuration where supported\n(Cursor, Claude Code, Factory Droid, Antigravity, Codex CLI, Gemini CLI, OpenCode).\nClaude Code is registered in ~/.claude.json only, and OpenCode in ~/.config/opencode/opencode.json.\nA keyless project file (.mcp.json or opencode.json) would override user-scope keys, so setup creates\none only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--yolo-safe is a preset that turns on hooks, the secret-file deny list, PostToolUse secret redaction\nand honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI)\nand prints every protection and file changed. Cannot be combined with --no-hook, --no-honeypot or --rules-only.\nHooks are installed by default (opt out with --no-hook; bypass a session with AIRGAP_HOOK_ALLOW=1):\n- Claude Code: ~/.claude/settings.json (PreToolUse + PostToolUse)\n- Factory Droid: ~/.factory/hooks.json (PreToolUse + PostToolUse)\n- Cursor: ~/.cursor/hooks.json (beforeShellExecution + beforeReadFile)\n- Codex CLI: ~/.codex/hooks.json (PreToolUse + PostToolUse)\n- Gemini CLI: ~/.gemini/settings.json (BeforeTool + AfterTool)\nHooks block host installs, builds, tests, canary reads and secret-file reads (.env, ~/.aws, ~/.ssh,\n*.pem, *.key and more; AIRGAP_HOOK_ALLOW_SECRET_READS=1 allows them), and redact honeytokens and\nhigh-confidence secrets from tool results. --claude-hook still selects Claude Code and its hooks.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--local] [--yolo-safe] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--codex] [--gemini] [--opencode] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare the default five if none are detected.\nSelected editors receive workspace configuration and user configuration where supported\n(Cursor, Claude Code, Factory Droid, Antigravity, Codex CLI, Gemini CLI, OpenCode).\nClaude Code is registered in ~/.claude.json only, and OpenCode in ~/.config/opencode/opencode.json.\nA keyless project file (.mcp.json or opencode.json) would override user-scope keys, so setup creates\none only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--local needs no API key: it checks that `docker version` reaches a daemon, then sets\nAIRGAP_SANDBOX_BACKEND=docker and writes no cloud keys. Containers share this machine's kernel.\n--yolo-safe is a preset that turns on hooks, the secret-file deny list, PostToolUse secret redaction\nand honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI)\nand prints every protection and file changed. Cannot be combined with --no-hook, --no-honeypot or --rules-only.\nHooks are installed by default (opt out with --no-hook; bypass a session with AIRGAP_HOOK_ALLOW=1):\n- Claude Code: ~/.claude/settings.json (PreToolUse + PostToolUse)\n- Factory Droid: ~/.factory/hooks.json (PreToolUse + PostToolUse)\n- Cursor: ~/.cursor/hooks.json (beforeShellExecution + beforeReadFile)\n- Codex CLI: ~/.codex/hooks.json (PreToolUse + PostToolUse)\n- Gemini CLI: ~/.gemini/settings.json (BeforeTool + AfterTool)\nHooks block host installs, builds, tests, canary reads and secret-file reads (.env, ~/.aws, ~/.ssh,\n*.pem, *.key and more; AIRGAP_HOOK_ALLOW_SECRET_READS=1 allows them), and redact honeytokens and\nhigh-confidence secrets from tool results. --claude-hook still selects Claude Code and its hooks.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -116,6 +116,8 @@ pub struct Options {
     pub honeypot: bool,
     /// Enable the full unattended-session safety preset (hooks, secret-file deny list, redaction, honeytokens).
     pub yolo_safe: bool,
+    /// Configure the keyless Docker backend (`--local`).
+    pub local: bool,
     pub editors: BTreeSet<Editor>,
 }
 
@@ -129,6 +131,7 @@ impl Default for Options {
             claude_hook: true,
             honeypot: true,
             yolo_safe: false,
+            local: false,
             editors: BTreeSet::new(),
         }
     }
@@ -151,6 +154,7 @@ impl Options {
                 }
                 "--no-hook" => options.claude_hook = false,
                 "--no-honeypot" => options.honeypot = false,
+                "--local" => options.local = true,
                 "--cursor" => {
                     options.editors.insert(Editor::Cursor);
                 }
@@ -181,6 +185,10 @@ impl Options {
         ensure!(
             !(options.rules_only && explicit_hook),
             "--claude-hook cannot be combined with --rules-only"
+        );
+        ensure!(
+            !(options.rules_only && options.local),
+            "--local cannot be combined with --rules-only"
         );
         ensure!(
             options.claude_hook || !explicit_hook,
@@ -1371,6 +1379,9 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let config = if options.rules_only {
         Config::from_values(Default::default())?
+    } else if options.local {
+        crate::local::ensure_runtime()?;
+        crate::local::config()?
     } else {
         Config::discover()?
     };
@@ -1389,7 +1400,9 @@ pub fn run(args: &[String]) -> Result<()> {
     if written.is_empty() {
         println!("  \x1b[90mairgap is already configured; no files changed.\x1b[0m");
     }
-    if !options.rules_only {
+    if options.local {
+        eprintln!("\n  \x1b[33m[!]\x1b[0m {}", crate::local::CAVEAT);
+    } else if !options.rules_only {
         if config.compute_ready().is_err() || config.maas_key.is_none() {
             eprintln!("\n  \x1b[33m[!]\x1b[0m Keys were not fully discovered. Set GMI_MAAS_API_KEY and the key for your sandbox backend (GMI_AGENTBOX_API_KEY, or E2B_API_KEY with AIRGAP_SANDBOX_BACKEND=e2b), then rerun setup. Existing editor credentials were preserved.");
         } else {

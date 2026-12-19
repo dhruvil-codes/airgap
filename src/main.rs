@@ -3,6 +3,12 @@ use rmcp::{transport::io::stdio_pipes, ServiceExt};
 
 const HELP: &str = "Usage: airgap <command>
 
+Start here, no API key needed:
+  selftest   Show the local detectors firing on bundled malicious samples
+  scan       Check a repo's agent rules, manifests and secrets
+  setup --local  Register airgap with local Docker sandboxes
+
+Commands:
   setup      Register airgap with Claude Code, Cursor, VS Code and Droid
   doctor     Check version, backend, keys, honeytokens and clients
   exec       Run a command or a warm session in a fresh sandbox
@@ -30,6 +36,8 @@ fn main() -> anyhow::Result<()> {
         Some("usage") => return airgap::audit_log::usage(&args[1..]),
         Some("exec") => std::process::exit(exec::run(&args[1..])?),
         Some("replay") => std::process::exit(airgap::replay::run(&args[1..])?),
+        Some("scan") => std::process::exit(airgap::scan::run(&args[1..])?),
+        Some("selftest") => std::process::exit(airgap::selftest::run(&args[1..])?),
         Some("verify-pr") => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
