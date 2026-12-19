@@ -8,6 +8,8 @@ use std::{
 
 use rmcp::{
     model::{ProgressNotificationParam, ProgressToken, RequestMetaObject},
+    service::RequestContext,
+    task_manager::TaskContext,
     Peer, RoleServer,
 };
 use tokio::{sync::mpsc, task::JoinHandle};
@@ -22,12 +24,28 @@ pub struct ProgressUpdate {
     pub message: String,
 }
 
+/// Request extension installed when a tool runs inside a SEP-2663 task so stage updates
+/// and elapsed heartbeats stream into `task.statusMessage` for `tasks/get` pollers.
+#[derive(Clone)]
+pub struct TaskStatusSink(TaskContext);
+
+impl TaskStatusSink {
+    pub fn new(context: TaskContext) -> Self {
+        Self(context)
+    }
+
+    pub fn set_status_message(&self, message: impl Into<String>) {
+        self.0.set_status_message(message);
+    }
+}
+
 #[derive(Clone)]
 enum Sink {
     Peer {
         peer: Peer<RoleServer>,
         token: ProgressToken,
     },
+    Task(TaskStatusSink),
     Channel(mpsc::UnboundedSender<ProgressUpdate>),
 }
 
@@ -37,8 +55,8 @@ struct Inner {
     step: Arc<AtomicU64>,
 }
 
-/// Optional MCP `notifications/progress` emitter. Clones cheaply and is a no-op when
-/// the client did not supply a `progressToken`.
+/// Optional MCP `notifications/progress` or SEP-2663 task status emitter. Clones cheaply
+/// and is a no-op when neither a `progressToken` nor a [`TaskStatusSink`] is active.
 #[derive(Clone, Default)]
 pub struct ProgressReporter {
     inner: Option<Inner>,
@@ -58,6 +76,22 @@ impl Drop for HeartbeatGuard {
 impl ProgressReporter {
     pub fn noop() -> Self {
         Self { inner: None }
+    }
+
+    pub fn from_request(context: &RequestContext<RoleServer>) -> Self {
+        if let Some(sink) = context.extensions.get::<TaskStatusSink>() {
+            return Self::from_task_sink(sink.clone());
+        }
+        Self::from_context(context.peer.clone(), &context.meta)
+    }
+
+    pub fn from_task_sink(sink: TaskStatusSink) -> Self {
+        Self {
+            inner: Some(Inner {
+                sink: Sink::Task(sink),
+                step: Arc::new(AtomicU64::new(0)),
+            }),
+        }
     }
 
     pub fn from_context(peer: Peer<RoleServer>, meta: &RequestMetaObject) -> Self {
@@ -99,6 +133,9 @@ impl ProgressReporter {
                     .with_message(message);
                 // Progress delivery is best-effort; never fail a sandbox run if the client closed.
                 let _ = peer.notify_progress(param).await;
+            }
+            Sink::Task(sink) => {
+                sink.set_status_message(message);
             }
             Sink::Channel(tx) => {
                 let _ = tx.send(ProgressUpdate {
@@ -180,5 +217,34 @@ mod tests {
         assert!(reporter
             .spawn_heartbeat("ignored", Duration::from_millis(10))
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn task_status_sink_updates_task_status_message() {
+        let manager = rmcp::task_manager::TaskManager::new();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let task = manager.spawn(rmcp::task_manager::TaskOptions::default(), move |ctx| {
+            Box::pin(async move {
+                let reporter = ProgressReporter::from_task_sink(TaskStatusSink::new(ctx));
+                reporter.report("Provisioning sandbox").await;
+                let _ = rx.await;
+                Ok(rmcp::model::CallToolResult::success(vec![]))
+            })
+        });
+
+        for _ in 0..50 {
+            let detailed = manager.get_task(&task.task_id).unwrap();
+            if detailed.task.status_message.as_deref() == Some("Provisioning sandbox") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let detailed = manager.get_task(&task.task_id).unwrap();
+        assert_eq!(
+            detailed.task.status_message.as_deref(),
+            Some("Provisioning sandbox")
+        );
+        let _ = tx.send(());
+        manager.shutdown();
     }
 }

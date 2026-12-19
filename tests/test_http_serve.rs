@@ -61,13 +61,24 @@ impl TestHttpServer {
         bearer: Option<&str>,
         extra_headers: &[(&str, &str)],
     ) -> (String, Value) {
+        self.initialize_with_capabilities(bearer, extra_headers, "2025-03-26", json!({}))
+            .await
+    }
+
+    async fn initialize_with_capabilities(
+        &self,
+        bearer: Option<&str>,
+        extra_headers: &[(&str, &str)],
+        protocol_version: &str,
+        capabilities: Value,
+    ) -> (String, Value) {
         let body = json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
             "params": {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
+                "protocolVersion": protocol_version,
+                "capabilities": capabilities,
                 "clientInfo": {"name": "airgap-http-test", "version": "1.0"}
             }
         });
@@ -1046,6 +1057,292 @@ async fn http_cloud_byok_header_validation_and_policy_enforcement() {
     }
 
     srv.stop().await;
+}
+
+#[tokio::test]
+async fn http_tasks_lifecycle_tenant_isolation_and_cooperative_cancellation() {
+    let mock_agentbox = MockServer::start().await;
+
+    // Shared warm template list + creation for the mock AgentBox backend.
+    Mock::given(method("GET"))
+        .and(path("/deployments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&mock_agentbox)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug": "test-agent", "template_build_status": "ready"})),
+        )
+        .mount(&mock_agentbox)
+        .await;
+
+    // First sandbox completes cleanly; second sandbox stays running until cancelled.
+    let task_counter = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter_clone = task_counter.clone();
+    Mock::given(method("POST"))
+        .and(path("/deployments/test-agent/tasks"))
+        .respond_with(move |_req: &wiremock::Request| {
+            let n = counter_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let id = if n == 0 { "box-fast" } else { "box-slow" };
+            ResponseTemplate::new(200).set_body_json(json!({"task_id": id}))
+        })
+        .mount(&mock_agentbox)
+        .await;
+
+    for id in ["box-fast", "box-slow"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/tasks/{id}")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"task_status": "running"})),
+            )
+            .mount(&mock_agentbox)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/tasks/{id}/files")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&mock_agentbox)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!("/tasks/{id}/executions")))
+            .respond_with(|req: &wiremock::Request| {
+                let body: Value = req.body_json().unwrap();
+                let exec_id = if body["command"]
+                    .as_str()
+                    .unwrap_or("")
+                    .starts_with("mkdir -p")
+                {
+                    "setup"
+                } else {
+                    "run"
+                };
+                ResponseTemplate::new(202)
+                    .set_body_json(json!({"execution_id": exec_id, "status": "running"}))
+            })
+            .mount(&mock_agentbox)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/tasks/{id}/executions/setup")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"status": "completed", "exit_code": 0})),
+            )
+            .mount(&mock_agentbox)
+            .await;
+    }
+
+    Mock::given(method("GET"))
+        .and(path("/tasks/box-fast/executions/run"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(80))
+                .set_body_json(json!({
+                    "status": "completed",
+                    "exit_code": 0,
+                    "stdout": "task-ok\n",
+                    "stderr": ""
+                })),
+        )
+        .mount(&mock_agentbox)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/box-fast"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&mock_agentbox)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/tasks/box-slow/executions/run"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "running"})))
+        .mount(&mock_agentbox)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/box-slow"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&mock_agentbox)
+        .await;
+
+    let mut cfg = test_config();
+    cfg.agentbox_base_url = mock_agentbox.uri();
+    cfg.agentbox_key = Some("test-compute-key".into());
+
+    let options = ServeOptions {
+        auth_keys: vec!["tenant-a".into(), "tenant-b".into()],
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(cfg, options).await;
+
+    let task_caps = json!({
+        "extensions": {
+            "io.modelcontextprotocol/tasks": {}
+        }
+    });
+    let (sid_a, init_a) = srv
+        .initialize_with_capabilities(Some("tenant-a"), &[], "2026-07-28", task_caps.clone())
+        .await;
+    let (sid_b, _) = srv
+        .initialize_with_capabilities(Some("tenant-b"), &[], "2026-07-28", task_caps)
+        .await;
+    assert_eq!(
+        init_a["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/tasks"],
+        json!({})
+    );
+
+    // 1. Successful async airgap_sandbox_run task over HTTP.
+    let created = srv
+        .rpc(
+            &sid_a,
+            Some("tenant-a"),
+            &[],
+            2,
+            "tools/call",
+            json!({
+                "name": "airgap_sandbox_run",
+                "arguments": {
+                    "command": "echo task-ok",
+                    "image": "docker.io/library/rust:1-bookworm",
+                    "files": {"hello.txt": "hi"}
+                }
+            }),
+        )
+        .await;
+    assert_eq!(created["result"]["resultType"], "task", "{created}");
+    let fast_id = created["result"]["taskId"].as_str().unwrap().to_owned();
+
+    let mut completed = Value::Null;
+    for poll in 0..80u64 {
+        let got = srv
+            .rpc(
+                &sid_a,
+                Some("tenant-a"),
+                &[],
+                10 + poll,
+                "tasks/get",
+                json!({"taskId": &fast_id}),
+            )
+            .await;
+        if got["result"]["status"] != "working" {
+            completed = got;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(completed["result"]["status"], "completed", "{completed}");
+    assert_eq!(
+        completed["result"]["result"]["isError"], false,
+        "{completed}"
+    );
+    assert_eq!(
+        completed["result"]["result"]["structuredContent"]["stdout"],
+        "task-ok\n"
+    );
+
+    // 2. Slow task: verify multi-tenant isolation + cooperative cancellation + VM cleanup.
+    let slow = srv
+        .rpc(
+            &sid_a,
+            Some("tenant-a"),
+            &[],
+            100,
+            "tools/call",
+            json!({
+                "name": "airgap_sandbox_run",
+                "arguments": {
+                    "command": "sleep 60",
+                    "image": "docker.io/library/rust:1-bookworm",
+                    "files": {"hello.txt": "hi"}
+                }
+            }),
+        )
+        .await;
+    assert_eq!(slow["result"]["resultType"], "task", "{slow}");
+    let slow_id = slow["result"]["taskId"].as_str().unwrap().to_owned();
+
+    // Wait until the background task advances to running the command inside box-slow.
+    for poll in 0..60u64 {
+        let got = srv
+            .rpc(
+                &sid_a,
+                Some("tenant-a"),
+                &[],
+                110 + poll,
+                "tasks/get",
+                json!({"taskId": &slow_id}),
+            )
+            .await;
+        assert_eq!(got["result"]["status"], "working", "{got}");
+        if got["result"]["statusMessage"]
+            .as_str()
+            .is_some_and(|m| m.contains("Running command"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // Tenant B must NOT be able to inspect, update, or cancel Tenant A's task.
+    let b_get = srv
+        .rpc(
+            &sid_b,
+            Some("tenant-b"),
+            &[],
+            200,
+            "tasks/get",
+            json!({"taskId": &slow_id}),
+        )
+        .await;
+    assert_eq!(b_get["error"]["code"], -32602, "{b_get}");
+
+    let b_cancel = srv
+        .rpc(
+            &sid_b,
+            Some("tenant-b"),
+            &[],
+            201,
+            "tasks/cancel",
+            json!({"taskId": &slow_id}),
+        )
+        .await;
+    assert_eq!(b_cancel["error"]["code"], -32602, "{b_cancel}");
+
+    // Tenant A cancels its own task and sees it settle as "cancelled" cleanly.
+    let a_cancel = srv
+        .rpc(
+            &sid_a,
+            Some("tenant-a"),
+            &[],
+            202,
+            "tasks/cancel",
+            json!({"taskId": &slow_id}),
+        )
+        .await;
+    assert!(a_cancel.get("error").is_none(), "{a_cancel}");
+
+    let mut cancelled = Value::Null;
+    for poll in 0..80u64 {
+        let got = srv
+            .rpc(
+                &sid_a,
+                Some("tenant-a"),
+                &[],
+                210 + poll,
+                "tasks/get",
+                json!({"taskId": &slow_id}),
+            )
+            .await;
+        if got["result"]["status"] != "working" {
+            cancelled = got;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(cancelled["result"]["status"], "cancelled", "{cancelled}");
+
+    srv.stop().await;
+    // Dropping mock_agentbox verifies DELETE /tasks/box-fast and DELETE /tasks/box-slow ran.
 }
 
 #[tokio::test]

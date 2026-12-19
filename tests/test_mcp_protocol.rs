@@ -525,3 +525,147 @@ async fn resources_and_prompts_list_read_and_validate_over_stdio() {
 
     client.close().await;
 }
+
+#[tokio::test]
+async fn sep_2663_tasks_capability_fallback_and_lifecycle_over_stdio() {
+    // 1. Client without tasks capability sees server advertisement, keeps synchronous
+    //    tools/call responses, and gets -32021 if it calls tasks/get anyway.
+    let mut legacy = Client::new().await;
+    let init = legacy
+        .request(
+            1,
+            "initialize",
+            json!({
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "legacy-client", "version": "1"}
+            }),
+        )
+        .await;
+    assert_eq!(
+        init["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/tasks"],
+        json!({}),
+        "server must advertise SEP-2663 tasks extension: {init}"
+    );
+    legacy
+        .send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .await;
+
+    let sync_sandbox = legacy
+        .request(
+            2,
+            "tools/call",
+            json!({"name": "airgap_sandbox_run", "arguments": {"command": "echo hi"}}),
+        )
+        .await;
+    assert_eq!(sync_sandbox["result"]["isError"], true, "{sync_sandbox}");
+    assert!(
+        sync_sandbox["result"].get("taskId").is_none(),
+        "legacy client must not receive a task handle: {sync_sandbox}"
+    );
+
+    let missing_cap = legacy
+        .request(3, "tasks/get", json!({"taskId": "no-such-task"}))
+        .await;
+    assert_eq!(missing_cap["error"]["code"], -32021, "{missing_cap}");
+    legacy.close().await;
+
+    // 2. Client declaring io.modelcontextprotocol/tasks gets synchronous results for fast
+    //    tools and async SEP-2663 task handles for long-running task-eligible tools.
+    let mut client = Client::new().await;
+    let init = client
+        .request(
+            1,
+            "initialize",
+            json!({
+                "protocolVersion": "2026-07-28",
+                "capabilities": {
+                    "extensions": {
+                        "io.modelcontextprotocol/tasks": {}
+                    }
+                },
+                "clientInfo": {"name": "task-client", "version": "1"}
+            }),
+        )
+        .await;
+    assert_eq!(
+        init["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/tasks"],
+        json!({}),
+        "{init}"
+    );
+    client
+        .send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        .await;
+
+    // Fast non-task tool stays synchronous.
+    let fast = client
+        .request(
+            2,
+            "tools/call",
+            json!({
+                "name": "airgap_redact_secrets",
+                "arguments": {"raw_text": "TOKEN=supersecret"}
+            }),
+        )
+        .await;
+    assert_eq!(
+        fast["result"]["structuredContent"]["sanitized_text"],
+        "TOKEN=[REDACTED]"
+    );
+    assert!(fast["result"].get("taskId").is_none(), "{fast}");
+
+    // Long-running task-eligible tool materializes a SEP-2663 task immediately.
+    let created = client
+        .request(
+            3,
+            "tools/call",
+            json!({
+                "name": "airgap_sandbox_run",
+                "arguments": {"command": "echo hi", "timeout_secs": 30}
+            }),
+        )
+        .await;
+    assert_eq!(created["result"]["resultType"], "task", "{created}");
+    assert_eq!(created["result"]["status"], "working", "{created}");
+    let task_id = created["result"]["taskId"]
+        .as_str()
+        .expect("taskId string")
+        .to_owned();
+    assert!(created["result"]["ttlMs"].as_u64().unwrap() >= 300_000);
+    assert_eq!(created["result"]["pollIntervalMs"], 1_000);
+
+    // Poll tasks/get until completed (tool error with isError: true settles as status: completed).
+    let mut final_task = Value::Null;
+    for poll in 0..40u64 {
+        let got = client
+            .request(10 + poll, "tasks/get", json!({"taskId": &task_id}))
+            .await;
+        assert_eq!(got["result"]["taskId"], task_id, "{got}");
+        if got["result"]["status"] != "working" {
+            final_task = got;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(final_task["result"]["status"], "completed", "{final_task}");
+    assert_eq!(
+        final_task["result"]["resultType"], "complete",
+        "{final_task}"
+    );
+    assert_eq!(
+        final_task["result"]["result"]["isError"], true,
+        "{final_task}"
+    );
+    assert!(final_task["result"]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("")
+        .contains("GMI_AGENTBOX_API_KEY"));
+
+    // Cancelling an unknown task returns INVALID_PARAMS (-32602).
+    let unknown = client
+        .request(99, "tasks/cancel", json!({"taskId": "does-not-exist"}))
+        .await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+
+    client.close().await;
+}
