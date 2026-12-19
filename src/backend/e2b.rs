@@ -75,7 +75,7 @@ pub async fn create(
         NetworkPolicy::Mode(NetworkMode::None) => body["allow_internet_access"] = json!(false),
         NetworkPolicy::Allow(list) => {
             body["network"] = json!({
-                "allowOut": list.allow,
+                "allowOut": list.destinations()?,
                 "denyOut": ["0.0.0.0/0"],
             });
         }
