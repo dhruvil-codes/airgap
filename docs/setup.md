@@ -27,6 +27,9 @@ Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interact
 | VS Code | `.vscode/mcp.json`, under `servers`, plus portable `.mcp.json` | None |
 | Factory Droid | `.factory/mcp.json`, under `mcpServers` | `~/.factory/mcp.json`, under `mcpServers` |
 | Antigravity | None | `~/.gemini/config/mcp_config.json` under `mcpServers`, or the existing `~/.gemini/antigravity/mcp_config.json` if the current file is absent |
+| Codex CLI | None | `~/.codex/config.toml`, under `[mcp_servers.airgap]` (managed `# airgap:begin`..`# airgap:end` block) |
+| Gemini CLI | None | `~/.gemini/settings.json`, under `mcpServers` |
+| OpenCode | `opencode.json`, under `mcp.servers`, only with `--project` or when it already exists | `~/.config/opencode/opencode.json`, under `mcp.servers` |
 
 Entries are named `airgap`, use stdio, and run the installed executable by absolute path with `--mcp`. The VS Code portable file supports the current Copilot harness; the `servers` file supports editor-managed compatibility configurations. Client versions and trust settings affect which source is active.
 
@@ -63,6 +66,17 @@ When `airgap setup` configures Factory Droid (`--droid`/`--factory`, or `~/.fact
 
 The Read and PostToolUse groups fail open, so a missing binary cannot block every tool. Rerunning setup replaces the airgap entries in place and keeps other hooks. Project `.factory/hooks.json` never gets the hook. `AIRGAP_HOOK_ALLOW=1` in Droid's environment disables it for a session. Droid 1.25 does not run `PostToolUse` for tool calls made inside its `Script` tool; 1.26.0 and later do.
 
+### Cursor, Codex CLI and Gemini CLI hooks
+
+When `airgap setup` configures Cursor (`--cursor`), Codex CLI (`--codex`) or Gemini CLI (`--gemini`), it installs user-level hooks unless you pass `--no-hook`:
+
+- **Cursor** (`~/.cursor/hooks.json`): `beforeShellExecution` and `beforeReadFile`, running `"<airgap path>" hook cursor`. `beforeReadFile` also checks the file contents Cursor sends and denies high-confidence secrets before the read reaches the model.
+- **Codex CLI** (`~/.codex/hooks.json`): `PreToolUse` and `PostToolUse` with the same matchers as Claude Code, running `"<airgap path>" hook codex`.
+- **Gemini CLI** (`~/.gemini/settings.json`): `BeforeTool` and `AfterTool` (matcher `*`, timeout `30000` ms), running `"<airgap path>" hook gemini`, merged atomically with `mcpServers.airgap`.
+
+### `--yolo-safe` preset
+
+`airgap setup --yolo-safe` enables hooks, the secret-file deny list, `PostToolUse` high-confidence secret redaction and honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI) and prints every active protection and changed file. It refuses `--no-hook`, `--no-honeypot`, `--rules-only`, or a selection with no hook-capable client.
 See the [VS Code reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), [Cursor guide](https://cursor.com/guides/coding-agent-mcp), and [Claude Code scopes](https://code.claude.com/docs/en/mcp).
 
 Setup updates owned launch fields and discovered environment values. It retains unrelated root keys, other servers, custom airgap fields, and unrelated environment variables. Existing editor credentials survive when no replacement is discovered. Identical entries retain their original bytes and formatting.
