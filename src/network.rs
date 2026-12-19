@@ -2,9 +2,11 @@
 
 use std::net::IpAddr;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
+
+use crate::config::Backend;
 
 /// Network access for one sandbox run: `"open"` (default), `"none"`, or
 /// `{"allow": ["preset:npm", "*.github.com"]}`. A backend that cannot enforce the
@@ -183,6 +185,28 @@ impl NetworkPolicy {
             list.destinations()?;
         }
         Ok(())
+    }
+
+    /// Fails unless `backend` can enforce this policy, naming the backends that can.
+    pub fn ensure_enforceable(&self, backend: Backend) -> Result<()> {
+        let enforced = match self {
+            Self::Mode(NetworkMode::Open) => true,
+            Self::Mode(NetworkMode::None) => matches!(backend, Backend::E2b | Backend::Docker),
+            Self::Allow(_) => backend == Backend::E2b,
+        };
+        if enforced {
+            return Ok(());
+        }
+        let reason = match backend {
+            Backend::AgentBox => "GMI AgentBox does not expose egress control",
+            Backend::Docker => "the Docker backend cannot enforce an egress allowlist",
+            Backend::E2b => "the E2B backend cannot enforce this policy",
+        };
+        bail!(
+            "{reason}, so network {} was refused (backend {}). Backends that enforce each mode: \"open\" agentbox, e2b, docker; \"none\" e2b, docker; allowlist e2b only. Set AIRGAP_SANDBOX_BACKEND to one of them, or omit network to run with open egress.",
+            self.describe(),
+            backend.name()
+        )
     }
 }
 
@@ -492,6 +516,42 @@ mod tests {
             assert!(
                 matches!(parse_destination(range), Some(Destination::Network { .. })),
                 "{range}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_backend_enforces_only_the_modes_it_can() {
+        let none = NetworkPolicy::Mode(NetworkMode::None);
+        let list = NetworkPolicy::Allow(allow(&["preset:npm"]));
+        for backend in Backend::ALL {
+            assert!(NetworkPolicy::default().ensure_enforceable(backend).is_ok());
+        }
+        assert!(none.ensure_enforceable(Backend::E2b).is_ok());
+        assert!(none.ensure_enforceable(Backend::Docker).is_ok());
+        assert!(list.ensure_enforceable(Backend::E2b).is_ok());
+        for (policy, backend, reason) in [
+            (
+                &none,
+                Backend::AgentBox,
+                "GMI AgentBox does not expose egress control",
+            ),
+            (
+                &list,
+                Backend::AgentBox,
+                "GMI AgentBox does not expose egress control",
+            ),
+            (&list, Backend::Docker, "cannot enforce an egress allowlist"),
+        ] {
+            let error = policy.ensure_enforceable(backend).unwrap_err().to_string();
+            assert!(error.contains(reason), "{error}");
+            assert!(
+                error.contains(&format!("(backend {})", backend.name())),
+                "{error}"
+            );
+            assert!(
+                error.contains("\"none\" e2b, docker; allowlist e2b only"),
+                "{error}"
             );
         }
     }

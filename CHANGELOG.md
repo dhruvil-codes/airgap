@@ -17,6 +17,7 @@ Changes are recorded here before each release.
 
 - Network allowlists reject entries that are or contain private, loopback or cloud metadata destinations (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `169.254.0.0/16`, `100.100.100.200`, `::1`, `fc00::/7`, `fd00:ec2::254`, `metadata.google.internal`, `localhost` and others, including IPv4-mapped forms and covering ranges such as `0.0.0.0/0`), and numeric hostnames such as `0xa9fea9fe`. Set `AIRGAP_ALLOW_PRIVATE_EGRESS=1` in the server environment to allow them. Allowlists that named `10.0.0.0/8` now fail.
 - E2B sandboxes in `"open"` network mode are created with `network.denyOut` listing the private and metadata IPv4 ranges, unless `AIRGAP_ALLOW_PRIVATE_EGRESS=1` is set.
+- A network policy the backend cannot enforce now fails with an error that names the backend and lists which backends enforce `"open"`, `"none"` and allowlists.
 - Narrowed the agent rule block (`src/setup.rs`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `rules/airgap-security.mdc`) so Airgap triggers for explicit sandbox requests and untrusted/external code instead of intercepting ordinary local edits, builds, or tests.
 - Provider errors include support IDs (`cf-ray`, `request_id`, `trace_id`) and say when Cloudflare blocked the request, without echoing remote text.
 - The verify_patch result card says `FALLBACK: ran via sandbox_run fallback` when a provider execution error made it fall back.
