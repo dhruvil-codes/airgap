@@ -343,6 +343,10 @@ impl AgentBox {
         self.config.cache_base_url.as_deref()
     }
 
+    pub fn osv_api_url(&self) -> &str {
+        &self.config.osv_api_url
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn run_job(
         &self,

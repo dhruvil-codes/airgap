@@ -210,13 +210,14 @@ fn malformed_model_output_is_never_accepted_as_clean() {
 
 #[test]
 fn npm_scripts_and_remote_sources_are_flagged() {
-    let output = audit(SupplyRequest { manifest_type: ManifestType::Npm, osv: false, cargo_build_rs: None, manifest_content: r#"{"scripts":{"postinstall":"node install.js"},"dependencies":{"x":"https://example.invalid/x.tgz"}}"#.into() }).unwrap();
+    let output = audit(SupplyRequest { manifest_type: ManifestType::Npm, osv: false, cargo_build_rs: None, reputation: false, manifest_content: r#"{"scripts":{"postinstall":"node install.js"},"dependencies":{"x":"https://example.invalid/x.tgz"}}"#.into() }).unwrap();
     assert!(matches!(output.risk_score, RiskScore::High));
     assert_eq!(output.flagged_scripts.len(), 2);
     assert!(audit(SupplyRequest {
         manifest_type: ManifestType::Npm,
         osv: false,
         cargo_build_rs: None,
+        reputation: false,
         manifest_content: "bad json".into()
     })
     .is_err());
@@ -224,9 +225,9 @@ fn npm_scripts_and_remote_sources_are_flagged() {
 
 #[test]
 fn cargo_build_hooks_and_python_indexes_require_review() {
-    let output = audit(SupplyRequest { manifest_type: ManifestType::Cargo, osv: false, cargo_build_rs: None, manifest_content: "[package]\nbuild='build.rs'\n[target.'cfg(unix)'.dependencies]\nx={git='https://example.invalid/x'}\n".into() }).unwrap();
+    let output = audit(SupplyRequest { manifest_type: ManifestType::Cargo, osv: false, cargo_build_rs: None, reputation: false, manifest_content: "[package]\nbuild='build.rs'\n[target.'cfg(unix)'.dependencies]\nx={git='https://example.invalid/x'}\n".into() }).unwrap();
     assert_eq!(output.flagged_scripts.len(), 2);
-    let output = audit(SupplyRequest { manifest_type: ManifestType::Python, osv: false, cargo_build_rs: None, manifest_content: "# comment\nrequests==2.32.0\n--extra-index-url https://example.invalid/simple\n-r private.txt".into() }).unwrap();
+    let output = audit(SupplyRequest { manifest_type: ManifestType::Python, osv: false, cargo_build_rs: None, reputation: false, manifest_content: "# comment\nrequests==2.32.0\n--extra-index-url https://example.invalid/simple\n-r private.txt".into() }).unwrap();
     assert_eq!(output.flagged_scripts.len(), 2);
 }
 
@@ -362,6 +363,7 @@ fn pr_target_parsing_rejects_non_github_and_traversal() {
         fail_on_supply_risk: true,
         allow_install_scripts: false,
         network: None,
+        osv: true,
     };
     let target = parse_pr_target(&req).unwrap();
     assert_eq!(target.owner, "Nano-Collective");
