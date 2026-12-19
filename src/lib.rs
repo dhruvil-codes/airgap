@@ -9,6 +9,8 @@ pub mod hook;
 pub mod network;
 pub mod receipt;
 pub mod replay;
+pub mod scrub;
+pub mod secret_files;
 pub mod serve;
 pub mod setup;
 pub mod tenant;

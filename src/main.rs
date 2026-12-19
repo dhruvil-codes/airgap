@@ -9,6 +9,7 @@ const HELP: &str = "Usage: airgap <command>
   replay     Decode a sandbox replay token and rerun it in a fresh VM
   verify-pr  Verify a GitHub pull request and comment the result card
   honeypot   Show or rotate the honeytoken tripwire
+  scrub-transcripts  Redact secrets in Claude Code and Droid session transcripts
   verify-receipt  Check a receipt file's digest and ed25519 signature
   serve      Serve MCP over Streamable HTTP for remote hosting
   --mcp      Serve MCP over stdio (the default with no command)
@@ -21,6 +22,7 @@ fn main() -> anyhow::Result<()> {
         Some("init" | "setup") => return setup::run(&args[1..]),
         Some("hook") => return hook::run(&args[1..]),
         Some("honeypot") => return airgap::honeypot::run(&args[1..]),
+        Some("scrub-transcripts") => return airgap::scrub::run(&args[1..]),
         Some("verify-receipt") => return airgap::receipt::run(&args[1..]),
         Some("exec") => std::process::exit(exec::run(&args[1..])?),
         Some("replay") => std::process::exit(airgap::replay::run(&args[1..])?),
