@@ -419,7 +419,7 @@ async fn docker_allowlists_fail_closed_before_any_container_starts() {
             error.contains("cannot enforce an egress allowlist"),
             "{error}"
         );
-        assert!(error.contains("allowlist e2b, daytona"), "{error}");
+        assert!(error.contains("allowlist e2b, daytona, runloop"), "{error}");
     }
 }
 
@@ -631,4 +631,227 @@ async fn daytona_network_policies_and_nonzero_exit_work() {
         let body: Value = created[0].body_json().unwrap();
         assert_eq!(body[expected_key], expected_val, "{expected_key}");
     }
+}
+
+fn runloop_config(server: &MockServer) -> Config {
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "runloop".into(),
+    )]))
+    .unwrap();
+    config.runloop_api_url = server.uri();
+    config.runloop_key = Some("runloop-test-key".into());
+    config
+}
+
+async fn runloop_provider(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/v1/network-policies"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "npol-1"})))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/network-policies/npol-1/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "npol-1"})))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/devboxes"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "dbx-1",
+            "status": "provisioning",
+        })))
+        .mount(server)
+        .await;
+    let devbox_polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/v1/devboxes/dbx-1"))
+        .respond_with(move |_req: &Request| {
+            if devbox_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id": "dbx-1", "status": "initializing"}))
+            } else {
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id": "dbx-1", "status": "running"}))
+            }
+        })
+        .mount(server)
+        .await;
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
+    Mock::given(method("POST"))
+        .and(path("/v1/devboxes/dbx-1/upload_file"))
+        .respond_with(move |request: &Request| {
+            let body = &request.body;
+            let body_str = String::from_utf8_lossy(body);
+            if body_str.contains(COMMAND_ARCHIVE) {
+                let marker = b"name=\"file\"";
+                let file_part = body
+                    .windows(marker.len())
+                    .position(|w| w == marker)
+                    .unwrap();
+                let header_end = body[file_part..]
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .unwrap()
+                    + file_part
+                    + 4;
+                let end = body[header_end..]
+                    .windows(4)
+                    .rposition(|w| w == b"\r\n--")
+                    .unwrap()
+                    + header_end;
+                let mut archive =
+                    tar::Archive::new(flate2::read::GzDecoder::new(&body[header_end..end]));
+                let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+                let mut text = String::new();
+                entry.read_to_string(&mut text).unwrap();
+                *recorded.lock().unwrap() = text;
+            }
+            ResponseTemplate::new(200).set_body_json(json!({"ok": true}))
+        })
+        .mount(server)
+        .await;
+    let last_cmd = Arc::new(Mutex::new(String::new()));
+    let last_cmd_write = last_cmd.clone();
+    let script_for_exec = script.clone();
+    Mock::given(method("POST"))
+        .and(path("/v1/devboxes/dbx-1/execute_async"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            let mut cmd = body["command"].as_str().unwrap().to_owned();
+            if cmd == RUN_COMMAND_SCRIPT {
+                cmd = script_for_exec.lock().unwrap().clone();
+            }
+            *last_cmd_write.lock().unwrap() = cmd.clone();
+            if cmd.contains("tar -xzf") {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "devbox_id": "dbx-1",
+                    "execution_id": "exec-setup",
+                    "status": "completed",
+                    "stdout": "",
+                    "stderr": "",
+                    "exit_status": 0,
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "devbox_id": "dbx-1",
+                    "execution_id": "exec-main",
+                    "status": "running",
+                }))
+            }
+        })
+        .mount(server)
+        .await;
+    let exec_polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/v1/devboxes/dbx-1/executions/exec-main"))
+        .respond_with(move |_req: &Request| {
+            if exec_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "devbox_id": "dbx-1",
+                    "execution_id": "exec-main",
+                    "status": "running",
+                }))
+            } else if last_cmd.lock().unwrap().contains("fail-run") {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "devbox_id": "dbx-1",
+                    "execution_id": "exec-main",
+                    "status": "completed",
+                    "stdout": "runloop out\n",
+                    "stderr": "runloop err",
+                    "exit_status": 4,
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "devbox_id": "dbx-1",
+                    "execution_id": "exec-main",
+                    "status": "completed",
+                    "stdout": "hello from runloop\n",
+                    "stderr": "warn",
+                    "exit_status": 0,
+                }))
+            }
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/devboxes/dbx-1/shutdown"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"id": "dbx-1", "status": "shutdown"})),
+        )
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn runloop_run_polls_devbox_and_exec_and_cleans_up_network_policy() {
+    let server = MockServer::start().await;
+    runloop_provider(&server).await;
+    let mut cfg = runloop_config(&server);
+    cfg.runloop_blueprint = Some("bpt_custom".into());
+
+    let execution = agentbox(cfg)
+        .with_network(NetworkPolicy::Allow(NetworkAllowlist {
+            allow: vec!["preset:cargo".into(), "1.1.1.1".into()],
+        }))
+        .run("python main.py".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 0);
+    assert!(execution.passed);
+    assert_eq!(execution.stdout, "hello from runloop\n");
+    assert_eq!(execution.stderr, "warn");
+    assert!(execution
+        .sandbox_note
+        .as_deref()
+        .unwrap()
+        .contains("blueprint bpt_custom"));
+
+    let policies = requests(&server, "POST", "/v1/network-policies").await;
+    assert_eq!(policies.len(), 1);
+    let pbody: Value = policies[0].body_json().unwrap();
+    assert_eq!(pbody["allow_all"], false);
+    assert_eq!(
+        pbody["allowed_hostnames"],
+        json!(["crates.io", "index.crates.io", "static.crates.io"])
+    );
+    assert_eq!(pbody["allowed_cidrs"], json!([{"cidr": "1.1.1.1/32"}]));
+
+    let created = requests(&server, "POST", "/v1/devboxes").await;
+    assert_eq!(created.len(), 1);
+    assert_eq!(
+        header(&created[0], "authorization"),
+        "Bearer runloop-test-key"
+    );
+    let body: Value = created[0].body_json().unwrap();
+    assert_eq!(body["blueprint_id"], "bpt_custom");
+    assert_eq!(body["launch_parameters"]["network_policy_id"], "npol-1");
+    assert_eq!(
+        body["launch_parameters"]["user_parameters"]["username"],
+        "root"
+    );
+
+    assert_eq!(
+        requests(&server, "GET", "/v1/devboxes/dbx-1").await.len(),
+        2
+    );
+    assert_eq!(
+        requests(&server, "GET", "/v1/devboxes/dbx-1/executions/exec-main")
+            .await
+            .len(),
+        2
+    );
+    assert_eq!(
+        requests(&server, "POST", "/v1/devboxes/dbx-1/shutdown")
+            .await
+            .len(),
+        1
+    );
+    assert_eq!(
+        requests(&server, "POST", "/v1/network-policies/npol-1/delete")
+            .await
+            .len(),
+        1
+    );
 }

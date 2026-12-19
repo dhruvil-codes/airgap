@@ -193,9 +193,14 @@ impl NetworkPolicy {
             Self::Mode(NetworkMode::Open) => true,
             Self::Mode(NetworkMode::None) => matches!(
                 backend,
-                Backend::E2b | Backend::Daytona | Backend::Docker | Backend::Podman | Backend::Ssh
+                Backend::E2b
+                    | Backend::Daytona
+                    | Backend::Runloop
+                    | Backend::Docker
+                    | Backend::Podman
+                    | Backend::Ssh
             ),
-            Self::Allow(_) => matches!(backend, Backend::E2b | Backend::Daytona),
+            Self::Allow(_) => matches!(backend, Backend::E2b | Backend::Daytona | Backend::Runloop),
         };
         if enforced {
             return Ok(());
@@ -208,9 +213,10 @@ impl NetworkPolicy {
             Backend::Ssh => "the ssh backend cannot enforce an egress allowlist",
             Backend::E2b => "the E2B backend cannot enforce this policy",
             Backend::Daytona => "the Daytona backend cannot enforce this policy",
+            Backend::Runloop => "the Runloop backend cannot enforce this policy",
         };
         bail!(
-            "{reason}, so network {} was refused (backend {}). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, docker, podman, ssh; allowlist e2b, daytona. Set AIRGAP_SANDBOX_BACKEND to one of them, or omit network to run with open egress.",
+            "{reason}, so network {} was refused (backend {}). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, runloop, docker, podman, ssh; allowlist e2b, daytona, runloop. Set AIRGAP_SANDBOX_BACKEND to one of them, or omit network to run with open egress.",
             self.describe(),
             backend.name()
         )
@@ -536,9 +542,11 @@ mod tests {
         }
         assert!(none.ensure_enforceable(Backend::E2b).is_ok());
         assert!(none.ensure_enforceable(Backend::Daytona).is_ok());
+        assert!(none.ensure_enforceable(Backend::Runloop).is_ok());
         assert!(none.ensure_enforceable(Backend::Docker).is_ok());
         assert!(list.ensure_enforceable(Backend::E2b).is_ok());
         assert!(list.ensure_enforceable(Backend::Daytona).is_ok());
+        assert!(list.ensure_enforceable(Backend::Runloop).is_ok());
         for (policy, backend, reason) in [
             (
                 &none,
@@ -560,7 +568,9 @@ mod tests {
             );
             assert!(
                 error
-                    .contains("\"none\" e2b, daytona, docker, podman, ssh; allowlist e2b, daytona"),
+                    .contains(
+                        "\"none\" e2b, daytona, runloop, docker, podman, ssh; allowlist e2b, daytona, runloop"
+                    ),
                 "{error}"
             );
         }

@@ -9,6 +9,7 @@ pub mod apple;
 pub mod daytona;
 pub mod docker;
 pub mod e2b;
+pub mod runloop;
 pub mod ssh;
 
 use anyhow::{bail, ensure, Result};
@@ -69,7 +70,7 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
         && !network.is_open()
     {
         bail!(
-            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, docker, podman, ssh (docker mode); allowlist e2b, daytona. Use AIRGAP_SSH_MODE=docker or omit network.",
+            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, runloop, docker, podman, ssh (docker mode); allowlist e2b, daytona, runloop. Use AIRGAP_SSH_MODE=docker or omit network.",
             network.describe()
         );
     }
@@ -97,6 +98,7 @@ pub async fn launch(
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::create(client, config, lifetime_secs, network).await,
         Backend::Daytona => daytona::create(client, config, lifetime_secs, network).await,
+        Backend::Runloop => runloop::create(client, config, lifetime_secs, network).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.launch(image, lifetime_secs, network).await
         }
@@ -114,6 +116,7 @@ pub async fn wait_ready(
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::Daytona => daytona::wait_ready(client, config, sandbox).await,
+        Backend::Runloop => runloop::wait_ready(client, config, sandbox).await,
         // These return only once the sandbox runs.
         Backend::E2b | Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => Ok(()),
     }
@@ -136,6 +139,9 @@ pub async fn upload(
         Backend::Daytona => {
             daytona::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
         }
+        Backend::Runloop => {
+            runloop::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
+        }
         Backend::Docker | Backend::Podman => {
             engine(config)?.upload(sandbox, remote_path, bytes).await
         }
@@ -156,6 +162,7 @@ pub async fn execute(
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::execute(client, config, sandbox, command, seconds).await,
         Backend::Daytona => daytona::execute(client, config, sandbox, command, seconds).await,
+        Backend::Runloop => runloop::execute(client, config, sandbox, command, seconds).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.execute(sandbox, command, seconds).await
         }
@@ -169,6 +176,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::delete(client, config, sandbox).await,
         Backend::Daytona => daytona::delete(client, config, sandbox).await,
+        Backend::Runloop => runloop::delete(client, config, sandbox).await,
         Backend::Docker | Backend::Podman => engine(config)?.delete(sandbox).await,
         Backend::Apple => apple::delete(sandbox).await,
         Backend::Ssh => ssh::delete(config, sandbox).await,
@@ -182,6 +190,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         Backend::AgentBox => false,
         Backend::E2b => e2b::reachable(client, config).await,
         Backend::Daytona => daytona::reachable(client, config).await,
+        Backend::Runloop => runloop::reachable(client, config).await,
         Backend::Docker | Backend::Podman => match engine(config) {
             Ok(engine) => engine.reachable().await,
             Err(_) => false,
@@ -205,6 +214,10 @@ pub fn compute_ready(config: &Config) -> Result<()> {
         Backend::Daytona => ensure!(
             config.daytona_key.is_some(),
             "set DAYTONA_API_KEY for AIRGAP_SANDBOX_BACKEND=daytona"
+        ),
+        Backend::Runloop => ensure!(
+            config.runloop_key.is_some(),
+            "set RUNLOOP_API_KEY for AIRGAP_SANDBOX_BACKEND=runloop"
         ),
         Backend::Docker | Backend::Podman => {}
         Backend::Apple => apple::ready()?,
@@ -235,6 +248,10 @@ pub fn describe(config: &Config, image: &str) -> String {
         Backend::Daytona => match &config.daytona_snapshot {
             Some(snapshot) => format!("a fresh Daytona sandbox (snapshot {snapshot})"),
             None => "a fresh Daytona sandbox".into(),
+        },
+        Backend::Runloop => match &config.runloop_blueprint {
+            Some(blueprint) => format!("a fresh Runloop devbox (blueprint {blueprint})"),
+            None => "a fresh Runloop devbox".into(),
         },
         Backend::Docker => format!(
             "a local Docker container ({image}); it {}",
@@ -273,6 +290,12 @@ pub fn note(config: &Config) -> Option<String> {
                 "ran in a Daytona sandbox from snapshot {snapshot}; the image setting applies only to the agentbox and container backends"
             ),
             None => "ran in a Daytona sandbox using the default snapshot; set AIRGAP_DAYTONA_SNAPSHOT to choose one".into(),
+        }),
+        Backend::Runloop => Some(match &config.runloop_blueprint {
+            Some(blueprint) => format!(
+                "ran in a Runloop devbox from blueprint {blueprint}; the image setting applies only to the agentbox and container backends"
+            ),
+            None => "ran in a Runloop devbox using the default blueprint; set AIRGAP_RUNLOOP_BLUEPRINT to choose one".into(),
         }),
         Backend::Docker => Some(format!(
             "ran in a local Docker container, which {}",
@@ -317,6 +340,11 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
             "Daytona API accepted the key".into(),
             "check DAYTONA_API_KEY and network access to the Daytona API",
         ),
+        Backend::Runloop => (
+            "Runloop devboxes",
+            "Runloop API accepted the key".into(),
+            "check RUNLOOP_API_KEY and network access to the Runloop API",
+        ),
         Backend::Docker => (
             "Docker daemon",
             format!("running; each container {}", local_boundary(config)),
@@ -359,7 +387,9 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
 pub fn check_serve(config: &Config) -> Result<()> {
     match config.backend {
         // Apple containers each get their own VM and kernel.
-        Backend::AgentBox | Backend::E2b | Backend::Daytona | Backend::Apple => Ok(()),
+        Backend::AgentBox | Backend::E2b | Backend::Daytona | Backend::Runloop | Backend::Apple => {
+            Ok(())
+        }
         // A configured OCI runtime is not verified here, so even gVisor or Kata is refused.
         Backend::Docker | Backend::Podman => bail!(
             "AIRGAP_SANDBOX_BACKEND={} runs commands on this machine and is not available under airgap serve; use agentbox or e2b",

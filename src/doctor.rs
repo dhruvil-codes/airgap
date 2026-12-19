@@ -315,6 +315,12 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "set DAYTONA_API_KEY, then run airgap setup --yes",
         ),
         key(
+            "Runloop",
+            config.runloop_key.is_some(),
+            config.backend == Backend::Runloop,
+            "set RUNLOOP_API_KEY, then run airgap setup --yes",
+        ),
+        key(
             "GitHub",
             config.github_token.is_some(),
             false,

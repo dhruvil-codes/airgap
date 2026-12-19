@@ -119,6 +119,7 @@ impl Policy {
                         "agentbox" | "gmi" => Ok(Backend::AgentBox),
                         "e2b" => Ok(Backend::E2b),
                         "daytona" => Ok(Backend::Daytona),
+                        "runloop" => Ok(Backend::Runloop),
                         "docker" => Ok(Backend::Docker),
                         "podman" => Ok(Backend::Podman),
                         "apple" => Ok(Backend::Apple),

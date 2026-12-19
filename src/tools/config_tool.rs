@@ -31,6 +31,7 @@ pub struct KeysPresent {
     pub maas: bool,
     pub e2b: bool,
     pub daytona: bool,
+    pub runloop: bool,
     pub github: bool,
 }
 
@@ -68,6 +69,7 @@ pub fn check(
             maas: config.maas_key.is_some(),
             e2b: config.e2b_key.is_some(),
             daytona: config.daytona_key.is_some(),
+            runloop: config.runloop_key.is_some(),
             github: config.github_token.is_some(),
         },
         active_model: state.model.clone(),
