@@ -75,10 +75,10 @@ pub struct PrVerifyRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_chars: Option<usize>,
     /// Egress policy for the verification microVM: "open" (default), "none", or
-    /// {"allow": ["registry.npmjs.org"]}. The clone and package installs need network, so "none"
-    /// usually fails. GMI AgentBox, Apple and SSH direct mode support only "open"; Docker, Podman
-    /// and SSH docker mode support "open" and "none"; E2B supports all three. A backend that
-    /// cannot enforce it fails the call.
+    /// {"allow": ["preset:github", "preset:npm"]}. The clone and package installs need network,
+    /// so "none" usually fails. GMI AgentBox, Apple and SSH direct mode support only "open";
+    /// Docker, Podman and SSH docker mode support "open" and "none"; E2B supports all three.
+    /// A backend that cannot enforce it fails the call.
     pub network: Option<NetworkPolicy>,
 }
 

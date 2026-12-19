@@ -178,7 +178,12 @@ async fn e2b_run_uploads_executes_as_root_and_deletes() {
     let body: Value = created[0].body_json().unwrap();
     assert_eq!(body["templateID"], "base");
     assert_eq!(body["timeout"], 210);
-    assert!(body.get("network").is_none() && body.get("allow_internet_access").is_none());
+    assert!(body.get("allow_internet_access").is_none());
+    assert!(body["network"].get("allowOut").is_none());
+    let denied = body["network"]["denyOut"].as_array().unwrap();
+    for range in ["169.254.0.0/16", "100.100.100.200/32", "10.0.0.0/8"] {
+        assert!(denied.contains(&json!(range)), "{range}");
+    }
 
     let uploads = requests(&server, "POST", "/files").await;
     assert_eq!(uploads.len(), 2, "archive, then the command script");
@@ -379,6 +384,43 @@ fn docker_containers_get_no_mounts_and_capped_resources() {
         allow: vec!["registry.npmjs.org".into()],
     });
     assert!(docker::run_args("alpine", 60, &allowlist).is_err());
+}
+
+#[tokio::test]
+async fn docker_allowlists_fail_closed_before_any_container_starts() {
+    for allow in [
+        vec!["registry.npmjs.org".to_owned()],
+        vec!["preset:npm".to_owned(), "preset:github".to_owned()],
+        vec!["203.0.113.0/24".to_owned()],
+    ] {
+        let policy = NetworkPolicy::Allow(NetworkAllowlist { allow });
+        let error = docker::run_args("alpine", 60, &policy)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cannot enforce an egress allowlist"),
+            "{error}"
+        );
+
+        let config = Config::from_values(BTreeMap::from([(
+            "AIRGAP_SANDBOX_BACKEND".into(),
+            "docker".into(),
+        )]))
+        .unwrap();
+        // The policy check runs before `docker run`, so this fails the same way with or
+        // without a Docker daemon on the test machine.
+        let error = agentbox(config)
+            .with_network(policy)
+            .run("true".into(), files(), None, 30)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cannot enforce an egress allowlist"),
+            "{error}"
+        );
+        assert!(error.contains("allowlist e2b only"), "{error}");
+    }
 }
 
 #[tokio::test]

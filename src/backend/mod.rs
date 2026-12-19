@@ -51,26 +51,16 @@ pub(crate) fn push_capped(buffer: &mut Vec<u8>, truncated: &mut bool, data: &[u8
 /// Fails when the configured backend cannot enforce `network`, so no sandbox starts with
 /// more egress than the caller asked for.
 pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
-    match (config.backend, network) {
-        (_, NetworkPolicy::Mode(NetworkMode::Open)) => Ok(()),
-        (Backend::AgentBox, _) => bail!(
-            "GMI AgentBox does not expose egress control; set AIRGAP_SANDBOX_BACKEND=e2b or docker, or omit network"
-        ),
-        (Backend::Docker | Backend::Podman, NetworkPolicy::Allow(_)) => bail!(
-            "the {} backend cannot enforce an egress allowlist; use network \"none\" or the E2B backend",
-            config.backend.name()
-        ),
-        (Backend::Apple, _) => bail!(
-            "the apple backend cannot enforce a network policy; use network \"open\" or the E2B backend"
-        ),
-        (Backend::Ssh, _) if config.ssh_mode == ssh::SshMode::Direct => bail!(
-            "AIRGAP_SSH_MODE=direct cannot enforce a network policy; use AIRGAP_SSH_MODE=docker or omit network"
-        ),
-        (Backend::Ssh, NetworkPolicy::Allow(_)) => bail!(
-            "the ssh backend cannot enforce an egress allowlist; use network \"none\" or the E2B backend"
-        ),
-        (Backend::E2b | Backend::Docker | Backend::Podman | Backend::Ssh, _) => Ok(()),
+    if config.backend == Backend::Ssh
+        && config.ssh_mode == ssh::SshMode::Direct
+        && !network.is_open()
+    {
+        bail!(
+            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" agentbox, e2b, docker, podman, apple, ssh; \"none\" e2b, docker, podman, ssh (docker mode); allowlist e2b only. Use AIRGAP_SSH_MODE=docker or omit network.",
+            network.describe()
+        );
     }
+    network.ensure_enforceable(config.backend)
 }
 
 fn engine(config: &Config) -> Result<docker::Engine> {
