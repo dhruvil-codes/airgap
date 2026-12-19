@@ -62,7 +62,8 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 
 | Tool | Inputs | Behavior |
 | --- | --- | --- |
-| `airgap_sandbox_run` | `command`; one optional source from `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `keep_alive_secs`, `sandbox_id`, `network`, `repeat`, `seed`, `include_binary`, `replay` | Reuses a ready template, uploads an in-memory tar.gz, executes remotely and redacts output. Returns execution evidence and a bounded snapshot manifest. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). `network` sets the egress policy where the backend enforces it. `repeat` (2 to 5) runs the command that many times in the same sandbox, lists each run in `runs` and sets `flaky` when they disagree; `seed` is exported as `AIRGAP_SEED` and `PYTHONHASHSEED`. `replay: true` returns a `replay_token` (agv1_) recording the run's inputs and snapshot digest for the [`airgap replay`](#terminal-airgap-replay) CLI; a secret-looking command, source or image never gets a token. |
+| `airgap_sandbox_run` | `command`; one optional source from `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `keep_alive_secs`, `sandbox_id`, `network`, `setup_command`, `lock_network_after_setup`, `repeat`, `seed`, `include_binary`, `replay` | Reuses a ready template, uploads an in-memory tar.gz, executes remotely and redacts output. Returns execution evidence and a bounded snapshot manifest. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). `network` sets the egress policy where the backend enforces it; `setup_command` with `lock_network_after_setup: true` runs setup under `network` and then locks egress to `"none"` before running `command`. `repeat` (2 to 5) runs the command that many times in the same sandbox, lists each run in `runs` and sets `flaky` when they disagree; `seed` is exported as `AIRGAP_SEED` and `PYTHONHASHSEED`. `replay: true` returns a `replay_token` (agv1_) recording the run's inputs and snapshot digest for the [`airgap replay`](#terminal-airgap-replay) CLI; a secret-looking command, source or image never gets a token. |
+| `airgap_sandbox_read` | `sandbox_id`; optional `mode` (`"file"`, `"list"`, `"diff"`), `path`, `max_bytes`, `max_entries`, `timeout_secs` | Reads a regular file (UTF-8 or base64 for binary), lists directory entries or returns a unified `git diff` plus untracked paths from a kept sandbox under `/workspace`. Enforces path checks, byte caps (1024 to 524288, default 131072), entry caps (1 to 2000, default 500), honeytoken screening and secret redaction. |
 | `airgap_sandbox_close` | `sandbox_id` | Deletes a sandbox kept open by `airgap_sandbox_run`. Returns `closed: true`. |
 | `airgap_verify_patch` | `diff`, `test_command`; exactly one of `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `repeat`, `seed`, `prove_fix` | Applies a diff to the selected base snapshot using `git apply --check` and `git apply`, then runs tests (`repeat` times when set; disagreeing runs are `flaky` and never verified). With `prove_fix: true` the tests also run first with only the patch's test files applied, and `verdict` reports `PROVEN_FIX`, `VACUOUS_PASS`, `STILL_FAILING`, `REGRESSION`, `PATCH_NOT_APPLIED` or `INCONCLUSIVE`. Returns execution evidence, the bounded snapshot manifest and a SHA-256 receipt, signed when `AIRGAP_RECEIPT_KEY` is set. |
 | `airgap_scan_injection` | `text_content`; optional `source_label` | MaaS classification into clean, suspicious, or malicious, plus local pattern heuristics reported in `heuristic_findings`. Invalid, truncated or refused output is an error, never a clean verdict, and any heuristic hit upgrades clean to suspicious. Without `GMI_MAAS_API_KEY` only the heuristics run: `model_scanned` is false and the verdict is `suspicious` or `unknown`. |
@@ -206,6 +207,9 @@ At most four sandbox jobs and four inference requests run concurrently. Saturate
 | `"open"` | yes | yes (private and metadata IPv4 ranges denied) | yes | yes | yes | yes | yes |
 | `"none"` | refused | yes | yes | yes | refused | yes | refused |
 | allowlist | refused | yes | yes (see backend notes) | refused | refused | refused | refused |
+| two-phase lock | refused | yes | daytona, vercel (runloop, blaxel refused) | docker, podman (netavark) | refused | yes | refused |
+
+Two-phase network lock lets you install dependencies with network access, then cut outbound internet to `"none"` before untrusted tests or commands run. Pass `setup_command` with `lock_network_after_setup: true` to `airgap_sandbox_run`, or `lock_network_for_tests: true` to `airgap_verify_pr`. Backends that cannot lock an existing sandbox in place fail closed before starting Phase 1.
 
 Allowlist entries are hostnames, `*.` wildcard domains, IPv4 or IPv6 addresses, CIDR blocks, or presets, at most 64 after presets expand:
 
@@ -248,7 +252,7 @@ The SSH settings and `AIRGAP_DOCKER_RUNTIME` are read only from the process envi
 
 ### Kept sandboxes
 
-`airgap_sandbox_run` with `keep_alive_secs` (60 to 1800) keeps the microVM open after the command and returns `sandbox_id`, `image`, `keep_alive_secs` and `lifetime_remaining_secs`. Pass `sandbox_id` on later calls to run in the same VM: files, installed packages and build output carry over, and any `files` you pass are extracted over `/workspace` first. `image` cannot change, and passing `keep_alive_secs` again replaces the idle timeout. `airgap_sandbox_close` deletes the VM, even while a command is running in it.
+`airgap_sandbox_run` with `keep_alive_secs` (60 to 1800) keeps the microVM open after the command and returns `sandbox_id`, `image`, `keep_alive_secs` and `lifetime_remaining_secs`. Pass `sandbox_id` on later calls to run in the same VM: files, installed packages and build output carry over, and any `files` you pass are extracted over `/workspace` first. `image` cannot change, and passing `keep_alive_secs` again replaces the idle timeout. Use `airgap_sandbox_read` to inspect generated files, directory listings or `git diff` output without shell-scraping stdout. `airgap_sandbox_close` deletes the VM, even while a command is running in it.
 
 A kept VM is deleted when any of these happens:
 
@@ -313,6 +317,14 @@ airgap verify-receipt --file receipt.json --public-key <hex-or-base64-key>
 ```
 
 Checks a receipt file's digest and, when present, its ed25519 signature. `--public-key` is the base64 or hex ed25519 public key to require (a signed receipt's `signer`), not the private seed in `AIRGAP_RECEIPT_KEY`; omit it to verify against the key embedded in the receipt. An unsigned receipt passes the digest check and prints `Signature unsigned`. The command exits non-zero when the digest or signature does not verify.
+
+## MCP protocol capabilities
+
+- **Output schemas.** All 12 tools publish a Draft 2020-12 `outputSchema` that matches their `structuredContent` JSON object, along with a top-level `title` and dark/light SVG and 64x64 PNG icons.
+- **Progress and cancellation.** When a client supplies `_meta.progressToken`, long-running tools emit monotonic `notifications/progress` updates per stage plus 10-second elapsed heartbeats. Sending `notifications/cancelled` stops in-flight execution and tears down the microVM.
+- **Read-only resources.** `resources/list` and `resources/read` return JSON snapshots for `airgap://status` (runtime config and readiness), `airgap://sandboxes` (caller's active kept sandboxes), `airgap://policy` (effective policy limits) and `airgap://audit/recent` (last 20 audit log entries, local stdio only).
+- **Workflow prompts.** `prompts/list` and `prompts/get` provide four reusable templates: `verify-pr`, `security-audit`, `sandbox-repro` and `triage-issue`.
+- **Async tasks (SEP-2663).** The server advertises `io.modelcontextprotocol/tasks`. When a client also declares that extension, `airgap_sandbox_run`, `airgap_verify_pr`, `airgap_verify_patch` and `airgap_audit_repo` return a `CreateTaskResult` handle immediately. Clients poll `tasks/get` (stage progress and 10-second heartbeats appear in `statusMessage`) and can cancel cooperatively via `tasks/cancel`, which stops execution and deletes the sandbox. Tasks are isolated per owner (32 active tasks per tenant; TTL scales with `timeout_secs` plus 120 seconds, minimum 300 seconds). Fast tools and clients without the tasks extension stay synchronous.
 
 ## Verification
 

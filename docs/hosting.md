@@ -39,6 +39,7 @@ airgap serve --host 0.0.0.0 --port 8080 --require-byok
 Endpoints:
 - `POST /mcp`, `GET /mcp`, `DELETE /mcp`: MCP Streamable HTTP / SSE transport (16 MiB body limit).
 - `GET /healthz`: unauthenticated JSON health check (`{"status":"ok","service":"airgap","version":"0.3.2"}`).
+- `GET /mcp/server-card` and `GET /.well-known/mcp/server-card.json`: unauthenticated CORS-enabled MCP Server Card (`application/mcp-server-card+json`) listing server metadata, remotes and dark/light icons.
 
 ### Deploying to Fly.io
 
@@ -72,8 +73,8 @@ fly deploy
 | Control | How `airgap serve` enforces it |
 | :--- | :--- |
 | **Fail-closed auth** | Binding to a non-loopback address (`0.0.0.0`) refuses to start unless `AIRGAP_AUTH_KEY` / `AIRGAP_AUTH_KEYS` / `--auth-key` is configured (or `--allow-unauthenticated` is explicitly passed). Bearer tokens are compared in constant time via SHA-256 digests. |
-| **Credential segregation (BYOK)** | Callers can pass `X-GMI-AgentBox-Key`, `X-GMI-MaaS-Key`, `X-GMI-API-Key`, and `X-GitHub-Token` per request. With `--require-byok` (`AIRGAP_REQUIRE_BYOK=1`), server credentials are never used as a fallback. BYOK keys are scoped strictly to the request, scrubbed from sandbox output, and never logged or written to disk. |
-| **Per-tenant slot & config isolation** | Concurrency semaphores (`--max-slots-per-tenant`, default `4` each for AgentBox and MaaS) and `airgap_configure` state are isolated per tenant ID (derived from authenticated bearer token and/or BYOK key hash). One tenant saturating its slots or changing its model never affects other tenants. |
+| **Credential segregation (BYOK)** | Callers can select any cloud backend with `X-Airgap-Backend` (`agentbox`, `e2b`, `daytona`, `runloop`, `blaxel`, `vercel`) and pass provider credentials per request: `X-GMI-AgentBox-Key`, `X-GMI-MaaS-Key`, `X-GMI-API-Key`, `X-E2B-API-Key`, `X-Daytona-API-Key`, `X-Runloop-API-Key`, `X-Blaxel-API-Key`, `X-Blaxel-Workspace`, `X-Vercel-Token`, `X-Vercel-Team-Id`, `X-Vercel-Project-Id` and `X-GitHub-Token`. Sending a single provider's key infers that backend; multiple provider keys without `X-Airgap-Backend` or non-cloud backends return HTTP 400, and backends excluded by policy `allowed_backends` return HTTP 403. Switching backends or setting `--require-byok` (`AIRGAP_REQUIRE_BYOK=1`) clears all managed server compute credentials so requests never fall back to host keys. BYOK keys are scoped to the request, scrubbed from sandbox output, and never logged or written to disk. |
+| **Per-tenant slot, task & config isolation** | Concurrency semaphores (`--max-slots-per-tenant`, default `4` each for AgentBox and MaaS), kept sandboxes, SEP-2663 async tasks (up to 32 active tasks per tenant), and `airgap_configure` state are isolated per tenant ID (derived from authenticated bearer token and/or BYOK key hash). Remote tenants cannot read local host files or `airgap://audit/recent`. |
 | **Template lock isolation** | BYOK tenants get independent GMI template build locks keyed by their compute key hash so cold builds in one GMI account never stall another account. |
 | **Host & CORS / Origin protection** | Inbound `Host` headers are validated against an allowlist (preventing DNS rebinding). Browser `Origin` headers are rejected by default (`403 Forbidden`) unless explicitly listed via `--allowed-origins` / `AIRGAP_ALLOWED_ORIGINS`. Non-browser MCP clients without an `Origin` header pass cleanly. |
 
