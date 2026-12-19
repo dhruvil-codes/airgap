@@ -531,6 +531,88 @@ pub fn verify_chain(raw: &[u8]) -> Result<Chain> {
     Ok(chain)
 }
 
+/// Bounded tail read window for `airgap://audit/recent`.
+const RECENT_TAIL_BYTES: u64 = 256 * 1024;
+
+/// Recent redacted audit log entries for `airgap://audit/recent`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecentAudit {
+    pub enabled: bool,
+    pub exists: bool,
+    pub returned: usize,
+    pub entries: Vec<Entry>,
+}
+
+/// Reads up to `limit` most recent entries from the default local audit log.
+pub fn recent_entries(limit: usize) -> Result<RecentAudit> {
+    let Some(path) = log_path() else {
+        return Ok(RecentAudit {
+            enabled: false,
+            exists: false,
+            returned: 0,
+            entries: Vec::new(),
+        });
+    };
+    recent_entries_at(&path, limit)
+}
+
+/// Reads up to `limit` most recent entries from `path` using a bounded tail window.
+pub fn recent_entries_at(path: &Path, limit: usize) -> Result<RecentAudit> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(RecentAudit {
+                enabled: true,
+                exists: false,
+                returned: 0,
+                entries: Vec::new(),
+            });
+        }
+        Err(_) => bail!("cannot read the audit log {}", path.display()),
+    };
+    let len = file
+        .metadata()
+        .context("cannot inspect the audit log")?
+        .len();
+    if len == 0 || limit == 0 {
+        return Ok(RecentAudit {
+            enabled: true,
+            exists: true,
+            returned: 0,
+            entries: Vec::new(),
+        });
+    }
+    let start = len.saturating_sub(RECENT_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start))
+        .context("cannot seek the audit log")?;
+    let mut buf = Vec::with_capacity((len - start) as usize);
+    file.read_to_end(&mut buf)
+        .context("cannot read the audit log")?;
+    let slice = if start > 0 {
+        match buf.iter().position(|b| *b == b'\n') {
+            Some(pos) => &buf[pos + 1..],
+            None => &[][..],
+        }
+    } else {
+        &buf[..]
+    };
+    let mut parsed: Vec<Entry> = slice
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| serde_json::from_slice::<Entry>(line).ok())
+        .collect();
+    if parsed.len() > limit {
+        parsed = parsed.split_off(parsed.len() - limit);
+    }
+    let returned = parsed.len();
+    Ok(RecentAudit {
+        enabled: true,
+        exists: true,
+        returned,
+        entries: parsed,
+    })
+}
+
 fn read_log(path: &Path) -> Result<Vec<u8>> {
     match std::fs::read(path) {
         Ok(raw) => Ok(raw),
@@ -951,6 +1033,15 @@ mod tests {
         let last_line = raw[..raw.len() - 1].rsplit(|b| *b == b'\n').next().unwrap();
         assert_eq!(chain.head, hash_line(last_line));
         assert_eq!(verify_chain(b"").unwrap().head, GENESIS);
+
+        let missing = recent_entries_at(&temp.path().join("nope.jsonl"), 10).unwrap();
+        assert!(missing.enabled && !missing.exists && missing.entries.is_empty());
+
+        let recent = recent_entries_at(&path, 2).unwrap();
+        assert!(recent.enabled && recent.exists);
+        assert_eq!(recent.returned, 2);
+        assert_eq!(recent.entries[0].seq, 1);
+        assert_eq!(recent.entries[1].seq, 2);
     }
 
     #[test]

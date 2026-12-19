@@ -479,7 +479,14 @@ async fn kept_sandbox_survives_runs_is_owner_scoped_and_closes() {
         .await
         .unwrap_err();
     assert!(image_change.to_string().contains("keeps the image"));
+    let owner_list = agentbox.list_kept();
+    assert_eq!(owner_list.len(), 1);
+    assert_eq!(owner_list[0].sandbox_id, id);
+    assert_eq!(owner_list[0].image, IMAGE);
+    assert!(!owner_list[0].busy);
+
     let stranger = agentbox.clone().with_owner("other-tenant");
+    assert!(stranger.list_kept().is_empty());
     for error in [
         stranger
             .reuse_kept(&id, "ls".into(), Files::new(), None, 60, None)
@@ -492,6 +499,7 @@ async fn kept_sandbox_survives_runs_is_owner_scoped_and_closes() {
     assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 0);
 
     agentbox.close_kept(&id).await.unwrap();
+    assert!(agentbox.list_kept().is_empty());
     assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
     assert!(agentbox
         .reuse_kept(&id, "ls".into(), Files::new(), None, 60, None)

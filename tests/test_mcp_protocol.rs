@@ -398,3 +398,121 @@ async fn tool_call_with_progress_token_emits_progress_notifications() {
     );
     client.close().await;
 }
+
+#[tokio::test]
+async fn resources_and_prompts_list_read_and_validate_over_stdio() {
+    let mut client = Client::new().await;
+    let init = client
+        .request(
+            1,
+            "initialize",
+            json!({"protocolVersion":"2025-03-26", "capabilities":{}, "clientInfo":{"name":"airgap-test","version":"1"}}),
+        )
+        .await;
+    let caps = &init["result"]["capabilities"];
+    assert!(
+        caps.get("tools").is_some(),
+        "missing tools capability: {caps}"
+    );
+    assert!(
+        caps.get("resources").is_some(),
+        "missing resources capability: {caps}"
+    );
+    assert!(
+        caps.get("prompts").is_some(),
+        "missing prompts capability: {caps}"
+    );
+    client
+        .send(json!({"jsonrpc":"2.0", "method":"notifications/initialized"}))
+        .await;
+
+    let res_list = client.request(2, "resources/list", json!({})).await;
+    let uris: Vec<&str> = res_list["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        uris,
+        vec![
+            "airgap://status",
+            "airgap://sandboxes",
+            "airgap://policy",
+            "airgap://audit/recent",
+        ]
+    );
+
+    for (id, uri) in [
+        (3, "airgap://status"),
+        (4, "airgap://sandboxes"),
+        (5, "airgap://policy"),
+        (6, "airgap://audit/recent"),
+    ] {
+        let read = client
+            .request(id, "resources/read", json!({"uri": uri}))
+            .await;
+        let item = &read["result"]["contents"][0];
+        assert_eq!(item["uri"], uri);
+        assert_eq!(item["mimeType"], "application/json");
+        let parsed: Value = serde_json::from_str(item["text"].as_str().unwrap()).unwrap();
+        assert!(parsed.is_object(), "{uri}: {parsed}");
+    }
+
+    let missing_res = client
+        .request(7, "resources/read", json!({"uri": "airgap://nope"}))
+        .await;
+    assert_eq!(missing_res["error"]["code"], -32002, "{missing_res}");
+
+    let prompt_list = client.request(8, "prompts/list", json!({})).await;
+    let prompt_names: Vec<&str> = prompt_list["result"]["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        prompt_names,
+        vec![
+            "verify-pr",
+            "security-audit",
+            "sandbox-repro",
+            "triage-issue"
+        ]
+    );
+
+    let prompt = client
+        .request(
+            9,
+            "prompts/get",
+            json!({
+                "name": "verify-pr",
+                "arguments": {
+                    "pr_url": "https://github.com/org/repo/pull/9",
+                    "lock_network": "true"
+                }
+            }),
+        )
+        .await;
+    let msg_text = prompt["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(msg_text.contains("airgap_verify_pr"));
+    assert!(msg_text.contains("lock_network_for_tests: true"));
+
+    let bad_prompt = client
+        .request(
+            10,
+            "prompts/get",
+            json!({"name": "verify-pr", "arguments": {}}),
+        )
+        .await;
+    assert_eq!(bad_prompt["error"]["code"], -32602, "{bad_prompt}");
+
+    let unknown_prompt = client
+        .request(11, "prompts/get", json!({"name": "nonexistent"}))
+        .await;
+    assert_eq!(unknown_prompt["error"]["code"], -32602, "{unknown_prompt}");
+
+    client.close().await;
+}

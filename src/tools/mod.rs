@@ -14,6 +14,8 @@ pub mod supply;
 
 mod card;
 mod icons;
+mod prompts;
+mod resources;
 mod summary;
 
 pub use icons::server_info;
@@ -26,10 +28,12 @@ use std::{
 use rmcp::{
     handler::server::{router::tool::ToolRouter, tool::schema_for_output, wrapper::Parameters},
     model::{
-        CallToolResult, ContentBlock, Extensions, JsonObject, ServerCapabilities, ServerConfig,
+        CallToolResult, ContentBlock, Extensions, GetPromptRequestParams, GetPromptResponse,
+        JsonObject, ListPromptsResult, ListResourcesResult, PaginatedRequestParams,
+        ReadResourceRequestParams, ReadResourceResponse, ServerCapabilities, ServerConfig,
     },
     service::RequestContext,
-    tool, tool_handler, tool_router, RoleServer, ServerHandler,
+    tool, tool_handler, tool_router, ErrorData as McpError, RoleServer, ServerHandler,
 };
 use serde::Serialize;
 
@@ -593,9 +597,49 @@ pub const INSTRUCTIONS: &str = concat!(
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Airgap {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(server_info())
-            .with_instructions(INSTRUCTIONS)
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .enable_prompts()
+                .build(),
+        )
+        .with_server_info(server_info())
+        .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        let scope = self.scope(&context.extensions);
+        Ok(resources::list(scope.allow_local_snapshots))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        let scope = self.scope(&context.extensions);
+        resources::read(&request.uri, &scope)
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, McpError> {
+        Ok(prompts::list())
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, McpError> {
+        prompts::get(request)
     }
 }
 

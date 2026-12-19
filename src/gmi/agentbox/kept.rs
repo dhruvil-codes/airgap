@@ -51,6 +51,18 @@ pub struct KeptSandbox {
     pub lifetime_remaining_secs: u64,
 }
 
+/// Read-only view of an active kept sandbox for `airgap://sandboxes`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeptSandboxSummary {
+    pub sandbox_id: String,
+    pub image: String,
+    pub network: crate::network::NetworkPolicy,
+    pub keep_alive_secs: u64,
+    pub idle_remaining_secs: u64,
+    pub lifetime_remaining_secs: u64,
+    pub busy: bool,
+}
+
 struct Kept {
     owner: Arc<str>,
     sandbox: SandboxHandle,
@@ -428,6 +440,35 @@ impl AgentBox {
         let result = receiver.await.context("sandbox worker stopped")?;
         guard.disarm();
         result
+    }
+
+    /// Lists non-expired kept sandboxes owned by the current caller, sorted by `sandbox_id`.
+    pub fn list_kept(&self) -> Vec<KeptSandboxSummary> {
+        let now = Instant::now();
+        let state = self.kept.lock();
+        let mut items: Vec<KeptSandboxSummary> = state
+            .sandboxes
+            .iter()
+            .filter(|(_, kept)| kept.owner == self.owner && !kept.expired(now))
+            .map(|(id, kept)| {
+                let busy = kept.busy.try_lock().is_err();
+                let idle_elapsed = now.saturating_duration_since(kept.last_used);
+                let idle_remaining_secs = kept.keep_alive.saturating_sub(idle_elapsed).as_secs();
+                let lifetime_remaining_secs = KEPT_LIFETIME_SECS
+                    .saturating_sub(now.saturating_duration_since(kept.created).as_secs());
+                KeptSandboxSummary {
+                    sandbox_id: id.clone(),
+                    image: kept.image.clone(),
+                    network: kept.network.clone(),
+                    keep_alive_secs: kept.keep_alive.as_secs(),
+                    idle_remaining_secs,
+                    lifetime_remaining_secs,
+                    busy,
+                }
+            })
+            .collect();
+        items.sort_by(|a, b| a.sandbox_id.cmp(&b.sandbox_id));
+        items
     }
 
     /// Deletes a sandbox kept open by `start_kept`, even while a command is running in it.

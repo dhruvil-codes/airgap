@@ -35,7 +35,8 @@ use templates::{identifier, TemplateCache};
 use upload::{validate_command, validate_image, workspace_script, WORKSPACE_SETUP};
 
 pub use kept::{
-    KeptSandbox, KEPT_LIFETIME_SECS, MAX_KEEP_ALIVE_SECS, MAX_KEPT_PER_OWNER, MIN_KEEP_ALIVE_SECS,
+    KeptSandbox, KeptSandboxSummary, KEPT_LIFETIME_SECS, MAX_KEEP_ALIVE_SECS, MAX_KEPT_PER_OWNER,
+    MIN_KEEP_ALIVE_SECS,
 };
 pub use templates::template_title;
 pub use upload::{

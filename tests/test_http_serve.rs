@@ -730,3 +730,79 @@ async fn server_card_is_unauthenticated_and_lists_themed_icons() {
 
     srv.stop().await;
 }
+
+#[tokio::test]
+async fn http_resources_hide_local_audit_log_and_expose_prompts() {
+    let options = ServeOptions {
+        auth_keys: vec!["tenant-token".into()],
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(test_config(), options).await;
+    let (sid, init) = srv.initialize(Some("tenant-token"), &[]).await;
+    assert!(init["result"]["capabilities"].get("resources").is_some());
+    assert!(init["result"]["capabilities"].get("prompts").is_some());
+
+    let listed = srv
+        .rpc(
+            &sid,
+            Some("tenant-token"),
+            &[],
+            2,
+            "resources/list",
+            json!({}),
+        )
+        .await;
+    let uris: Vec<&str> = listed["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        uris,
+        vec!["airgap://status", "airgap://sandboxes", "airgap://policy"]
+    );
+
+    let audit_denied = srv
+        .rpc(
+            &sid,
+            Some("tenant-token"),
+            &[],
+            3,
+            "resources/read",
+            json!({"uri": "airgap://audit/recent"}),
+        )
+        .await;
+    assert_eq!(audit_denied["error"]["code"], -32602, "{audit_denied}");
+
+    let policy = srv
+        .rpc(
+            &sid,
+            Some("tenant-token"),
+            &[],
+            4,
+            "resources/read",
+            json!({"uri": "airgap://policy"}),
+        )
+        .await;
+    let parsed: Value =
+        serde_json::from_str(policy["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(
+        parsed.get("sources").is_none(),
+        "remote policy leaked sources: {parsed}"
+    );
+
+    let prompts = srv
+        .rpc(
+            &sid,
+            Some("tenant-token"),
+            &[],
+            5,
+            "prompts/list",
+            json!({}),
+        )
+        .await;
+    assert_eq!(prompts["result"]["prompts"].as_array().unwrap().len(), 4);
+
+    srv.stop().await;
+}
