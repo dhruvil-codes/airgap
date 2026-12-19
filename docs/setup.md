@@ -41,7 +41,7 @@ Other settings and allow/deny rules are kept. To remove the allow rule later, de
 
 ### Claude Code hook
 
-When `airgap setup` configures Claude Code, it adds two entries to `~/.claude/settings.json` unless you pass `--no-hook`: `PreToolUse` with matcher `Bash|PowerShell|Read`, and `PostToolUse` with matcher `*`. Both run `"<airgap path>" hook claude`. `--claude-hook` still selects Claude Code and its hooks. Rerunning setup updates that entry in place; other hooks are kept. Project `.claude/settings.json` files never get the hook, because they may be committed and the command holds a machine-specific path.
+When `airgap setup` configures Claude Code, it adds two entries to `~/.claude/settings.json` unless you pass `--no-hook`: `PreToolUse` with matcher `Bash|PowerShell|Read|Edit|MultiEdit|Grep|Glob|NotebookEdit`, and `PostToolUse` with matcher `*`. Both run `"<airgap path>" hook claude`. `--claude-hook` still selects Claude Code and its hooks. Rerunning setup updates that entry in place; other hooks are kept. Project `.claude/settings.json` files never get the hook, because they may be committed and the command holds a machine-specific path.
 
 The hook reads the tool call from stdin and splits the command at `&&`, `||`, `;`, `|`, newlines and subshells. It skips leading `VAR=value`, `sudo` and `env`, and looks inside `bash -c` / `sh -c`. It denies installs, builds and tests: npm, pnpm, yarn and bun installs and test or build scripts; `npx` test runners; `pip install`, `uv sync`, `poetry install`, `pytest`, `tox`; `cargo build`, `test`, `run`, `check`, `clippy`; `go test`, `build`, `run`; `make`, `cmake`, `gradle`, `mvn`; `dotnet build`, `test`; `bundle install`; `composer install`. The denial reason tells the agent to use `airgap_sandbox_run` or `airgap_verify_pr` and not to rewrite the command. Anything else, and input it cannot parse, gets no decision, so Claude Code's normal permission flow applies.
 
@@ -49,13 +49,17 @@ Set `AIRGAP_HOOK_ALLOW=1` in Claude Code's environment (not in the command) to d
 
 PreToolUse also denies reads of `~/.airgap/canary.env` and `~/.airgap/honeytokens`, and any tool input that carries a honeytoken. PostToolUse blocks a tool result that contains a honeytoken and replaces it with `[REDACTED BY AIRGAP: honeytoken tripwire triggered]`.
 
+PreToolUse also denies reads of secret files through file tools (`file_path`, `path`, `glob` and similar inputs) and through shell commands that print, copy or upload them (`cat`, `less`, `head`, `tail`, `grep`, `cp`, `base64`, `curl -F file=@...`, `< file`, `Get-Content`, `type` and others): `.env` and `.env.*` except `.env.example`, `.env.sample` and `.env.template`; anything under `.aws/` or `.ssh/` except `*.pub`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.tfstate`, `*.tfvars`; `.netrc`, `.pypirc`, `.git-credentials`, `~/.npmrc`, `~/.docker/config.json`, `~/.kube/config` and gcloud credential files. Searching a credentials directory (`grep -r ~/.aws`) is denied too; listing it is not. The denial tells the agent to ask the user or use `airgap_redact_secrets`. Set `AIRGAP_HOOK_ALLOW_SECRET_READS=1` in the agent's environment to turn this off; it also turns off the secret check below.
+
+PostToolUse also replaces high-confidence secrets in a tool result (private keys, AWS key IDs, GitHub, OpenAI and Slack tokens, JWTs and URL passwords) with `[REDACTED]` through `updatedToolOutput`, keeping the result's shape, and tells Claude why.
+
 ### Factory Droid hook
 
 When `airgap setup` configures Factory Droid (`--droid`/`--factory`, or `~/.factory` or `droid` is detected), it merges these groups into `~/.factory/hooks.json` unless you pass `--no-hook`. Each runs `"<airgap path>" hook droid`:
 
 - `PreToolUse`, matcher `Execute`, with a `commandRegex` that preselects package managers, build tools, test runners, nested shells, network senders and canary paths, and `onFailure: "block"` so a hook that cannot run denies the command.
-- `PreToolUse`, matcher `Read`, for canary reads.
-- `PostToolUse`, matcher `*`, which returns `{"decision":"block","reason":...,"updatedToolOutput":"[REDACTED BY AIRGAP: honeytoken tripwire triggered]"}` for a result that carries a honeytoken. Droid sends the block reason to the model; current Droid releases do not document `updatedToolOutput`, so the original result may still reach the model.
+- `PreToolUse`, matcher `Read|Edit|Grep|Glob|LS`, for canary and secret-file reads.
+- `PostToolUse`, matcher `*`, which returns `{"decision":"block","reason":...,"updatedToolOutput":"[REDACTED BY AIRGAP: honeytoken tripwire triggered]"}` for a result that carries a honeytoken, and the same block with the secrets replaced by `[REDACTED]` for a result that carries a high-confidence secret. Droid sends the block reason to the model; current Droid releases do not document `updatedToolOutput`, so the original result may still reach the model.
 
 The Read and PostToolUse groups fail open, so a missing binary cannot block every tool. Rerunning setup replaces the airgap entries in place and keeps other hooks. Project `.factory/hooks.json` never gets the hook. `AIRGAP_HOOK_ALLOW=1` in Droid's environment disables it for a session. Droid 1.25 does not run `PostToolUse` for tool calls made inside its `Script` tool; 1.26.0 and later do.
 

@@ -1,6 +1,7 @@
-//! Claude Code and Factory Droid hooks. `PreToolUse` blocks host shell commands that install
-//! dependencies, build, or run tests, and reads of honeytoken canaries. `PostToolUse` blocks any
-//! tool result that carries a honeytoken.
+//! Agent hooks for Claude Code, Factory Droid, Cursor, Codex CLI and Gemini CLI. Before a tool
+//! runs they block host shell commands that install dependencies, build, or run tests, reads of
+//! honeytoken canaries, and reads of secret files. After a tool runs they replace results that
+//! carry a honeytoken or a high-confidence secret.
 
 use std::{
     env,
@@ -10,22 +11,43 @@ use std::{
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
-use crate::honeypot::{self, Honeytokens, REDACTED_OUTPUT};
+use crate::{
+    honeypot::{self, Honeytokens, REDACTED_OUTPUT},
+    secret_files,
+    tools::secrets,
+};
 
-pub const HELP: &str = "Usage: airgap hook claude|droid [--only-with-key]\n\nClaude Code (claude) or Factory Droid (droid) hook. Reads the hook event JSON on stdin.\nPreToolUse (Bash, PowerShell, Read; Execute and Read in Droid): denies commands that install dependencies, build, or run tests\non the host, telling the agent to use airgap_sandbox_run instead, and denies reads of the airgap\ncanary and honeytokens files and any input that contains a honeytoken.\nPostToolUse (every tool): when a tool result contains a honeytoken, blocks it and replaces the\nresult Claude sees with a redaction notice. Droid gets the same block with\nupdatedToolOutput set to the redaction notice.\nOther events get no decision and pass through unchanged.\n--only-with-key: let host installs, builds and tests through unless a sandbox backend is configured\n(an AgentBox or E2B key, or AIRGAP_SANDBOX_BACKEND=docker). Honeytoken checks always run.\nSet AIRGAP_HOOK_ALLOW=1 in the agent's environment to disable the hook for a session.\nairgap setup installs it in ~/.claude/settings.json and ~/.factory/hooks.json unless run with\n--no-hook.\n";
+pub const HELP: &str = "Usage: airgap hook claude|droid|cursor|codex|gemini [--only-with-key]\n\nAgent hook for Claude Code (claude), Factory Droid (droid), Cursor (cursor), Codex CLI (codex) or\nGemini CLI (gemini). Reads the hook event JSON on stdin and answers in that client's format.\nBefore a tool runs (PreToolUse; Cursor beforeShellExecution and beforeReadFile; Gemini BeforeTool):\n- denies shell commands that install dependencies, build, or run tests on the host, telling the\n  agent to use airgap_sandbox_run instead;\n- denies reads of the airgap canary and honeytokens files and any input that contains a honeytoken;\n- denies reads of secret files: .env and .env.* (not .env.example, .env.sample, .env.template),\n  ~/.aws, ~/.ssh (not *.pub), *.pem, *.key, *.p12, *.pfx, *.tfstate, *.tfvars, ~/.netrc,\n  ~/.npmrc, ~/.pypirc, ~/.git-credentials, ~/.docker/config.json, ~/.kube/config and gcloud\n  credentials, through file tools and through shell commands such as cat, head, cp or base64.\nAfter a tool runs (PostToolUse; Gemini AfterTool): when the result contains a honeytoken, blocks\nit and replaces it with a redaction notice; when it contains a high-confidence secret (private\nkey, AWS key ID, GitHub, OpenAI or Slack token, JWT, URL password), replaces those values with\n[REDACTED]. Droid also gets continue: false for a honeytoken.\nOther events get no decision and pass through unchanged.\n--only-with-key: let host installs, builds and tests through unless a sandbox backend is configured\n(an AgentBox or E2B key, or AIRGAP_SANDBOX_BACKEND=docker). Honeytoken and secret checks always run.\nSet AIRGAP_HOOK_ALLOW=1 in the agent's environment to disable the hook for a session, or\nAIRGAP_HOOK_ALLOW_SECRET_READS=1 to turn off only the secret-file and secret-output checks.\nairgap setup installs it for the clients it configures unless run with --no-hook.\n";
 
 /// The agent whose hook protocol to speak.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Client {
     Claude,
     Droid,
+    Cursor,
+    Codex,
+    Gemini,
 }
 
 impl Client {
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "claude" => Self::Claude,
+            "droid" => Self::Droid,
+            "cursor" => Self::Cursor,
+            "codex" => Self::Codex,
+            "gemini" => Self::Gemini,
+            _ => return None,
+        })
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude Code",
             Self::Droid => "Droid",
+            Self::Cursor => "Cursor",
+            Self::Codex => "Codex",
+            Self::Gemini => "Gemini CLI",
         }
     }
 }
@@ -35,13 +57,15 @@ const MAX_INPUT_BYTES: u64 = 4 * 1024 * 1024;
 pub fn run(args: &[String]) -> Result<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let client = match args.first() {
-        Some(&"claude") => Client::Claude,
-        Some(&"droid") => Client::Droid,
         _ if matches!(args.as_slice(), ["--help" | "-h"]) => {
             print!("{HELP}");
             return Ok(());
         }
-        _ => bail!("unknown hook arguments; run airgap hook --help"),
+        Some(name) => match Client::parse(name) {
+            Some(client) => client,
+            None => bail!("unknown hook arguments; run airgap hook --help"),
+        },
+        None => bail!("unknown hook arguments; run airgap hook --help"),
     };
     let only_with_key = match &args[1..] {
         [] => false,
@@ -79,6 +103,18 @@ pub fn respond(
     respond_for(Client::Claude, input, only_with_key, var, tokens)
 }
 
+/// What the hook decided, before it is put in a client's format.
+enum Outcome {
+    Deny(String),
+    /// Replace a tool result: `redacted` has the result's shape with the flagged strings
+    /// replaced. A honeytoken also stops the turn where the client allows it.
+    Replace {
+        reason: String,
+        redacted: Value,
+        honeytoken: bool,
+    },
+}
+
 /// Returns the hook's stdout, or `None` for no decision. Unreadable input also yields no
 /// decision: a guard that failed closed on a format change would stop every shell command.
 pub fn respond_for(
@@ -88,15 +124,96 @@ pub fn respond_for(
     var: impl Fn(&str) -> Option<String>,
     tokens: &Honeytokens,
 ) -> Option<String> {
-    if var("AIRGAP_HOOK_ALLOW").is_some_and(|value| value.trim() == "1") {
-        return None;
+    let event: Option<Value> = serde_json::from_str(input).ok();
+    let event_name = event
+        .as_ref()
+        .and_then(|event| event.get("hook_event_name"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let outcome = if var("AIRGAP_HOOK_ALLOW").is_some_and(|value| value.trim() == "1") {
+        None
+    } else {
+        event.and_then(|event| {
+            decide(
+                client,
+                &client_event(client, event),
+                only_with_key,
+                &var,
+                tokens,
+            )
+        })
+    };
+    render(client, &event_name, outcome)
+}
+
+/// Cursor and Gemini CLI events in the Claude Code shape the checks read.
+fn client_event(client: Client, event: Value) -> Value {
+    let name = event
+        .get("hook_event_name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    match (client, name.as_str()) {
+        (Client::Cursor, "beforeShellExecution") => json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Shell",
+            "tool_input": {"command": event.get("command").cloned().unwrap_or_default()},
+        }),
+        (Client::Cursor, "beforeReadFile") => json!({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {
+                "file_path": event.get("file_path").cloned().unwrap_or_default(),
+                "content": event.get("content").cloned().unwrap_or_default(),
+            },
+        }),
+        (Client::Gemini, "BeforeTool" | "AfterTool") => {
+            let mut event = event;
+            event["hook_event_name"] = json!(if name == "BeforeTool" {
+                "PreToolUse"
+            } else {
+                "PostToolUse"
+            });
+            event
+        }
+        _ => event,
     }
-    let event: Value = serde_json::from_str(input).ok()?;
+}
+
+fn decide(
+    client: Client,
+    event: &Value,
+    only_with_key: bool,
+    var: &impl Fn(&str) -> Option<String>,
+    tokens: &Honeytokens,
+) -> Option<Outcome> {
+    let secrets_allowed = var(secret_files::ALLOW_VAR).is_some_and(|value| value.trim() == "1");
     if event.get("hook_event_name").and_then(Value::as_str) == Some("PostToolUse") {
-        return post_tool_use(&event, tokens, client);
+        return post_tool_use(event, tokens, client, secrets_allowed);
     }
-    if let Some(reason) = canary_access(&event, &var, tokens) {
-        return Some(deny(&reason));
+    if let Some(reason) = canary_access(event, var, tokens) {
+        return Some(Outcome::Deny(reason));
+    }
+    if !secrets_allowed {
+        if let Some(path) = secret_files::denied_read(event, home(var).as_deref()) {
+            return Some(Outcome::Deny(secret_files::reason(&path, client.name())));
+        }
+        // Cursor sends the file's contents with beforeReadFile, so a secret is caught before
+        // the read instead of after it.
+        let content = event["tool_input"]
+            .get("content")
+            .and_then(Value::as_str)
+            .filter(|_| client == Client::Cursor);
+        let found = content.map_or(0, |text| {
+            secrets::redact_high_confidence(text).redacted_items_count
+        });
+        if found > 0 {
+            return Some(Outcome::Deny(format!(
+                "airgap blocked this read: the file contains {found} likely secret value(s) (private key, cloud or API token, or URL password), which would go to the model and stay in the transcript. Ask the user for the specific non-secret information you need. If the user explicitly wants this file read, ask them to restart Cursor with {}=1.",
+                secret_files::ALLOW_VAR
+            )));
+        }
     }
     let set = |name: &str| var(name).is_some_and(|value| !value.trim().is_empty());
     let docker = var("AIRGAP_SANDBOX_BACKEND")
@@ -116,21 +233,104 @@ pub fn respond_for(
     }
     let command = event.get("tool_input")?.get("command")?.as_str()?;
     let label = blocked(command)?;
-    Some(deny(&format!(
+    Some(Outcome::Deny(format!(
         "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Run it in a disposable microVM with the airgap_sandbox_run MCP tool instead, airgap_verify_pr for a GitHub pull request, or `airgap exec --file <path> -- '<command>'` from the terminal. If the user explicitly wants this command on the host, ask them to restart {} with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check.",
         client.name()
     )))
 }
 
-fn deny(reason: &str) -> String {
-    json!({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": reason,
+fn home(var: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|home| !home.trim().is_empty())
+}
+
+fn render(client: Client, event_name: &str, outcome: Option<Outcome>) -> Option<String> {
+    let cursor_permission = matches!(event_name, "beforeShellExecution" | "beforeReadFile");
+    let output = match (client, outcome) {
+        // Cursor blocks the action when a permission hook prints nothing.
+        (Client::Cursor, None) if cursor_permission => json!({"permission": "allow"}),
+        (_, None) => return None,
+        (Client::Cursor, Some(Outcome::Deny(reason))) if event_name == "beforeReadFile" => {
+            json!({"permission": "deny", "user_message": reason})
         }
-    })
-    .to_string()
+        (Client::Cursor, Some(Outcome::Deny(reason))) => {
+            json!({"permission": "deny", "user_message": reason, "agent_message": reason})
+        }
+        (Client::Gemini, Some(Outcome::Deny(reason))) => {
+            json!({"decision": "deny", "reason": reason})
+        }
+        (_, Some(Outcome::Deny(reason))) => json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }),
+        (
+            client,
+            Some(Outcome::Replace {
+                reason,
+                redacted,
+                honeytoken,
+            }),
+        ) => match client {
+            Client::Claude => json!({
+                "decision": "block",
+                "reason": reason,
+                "hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "additionalContext": reason,
+                    "updatedToolOutput": redacted,
+                }
+            }),
+            // Droid sends the block reason to the model after the result, so additionalContext
+            // would only repeat it. continue: false cancels the message's remaining tool calls
+            // (or the running script) and ends the turn.
+            Client::Droid if honeytoken => json!({
+                "continue": false,
+                "decision": "block",
+                "reason": reason,
+                "updatedToolOutput": REDACTED_OUTPUT,
+            }),
+            Client::Droid => json!({
+                "decision": "block",
+                "reason": reason,
+                "updatedToolOutput": redacted,
+            }),
+            // Codex and Gemini CLI send the reason to the model in place of the result.
+            Client::Codex | Client::Gemini => {
+                let reason = if honeytoken {
+                    reason
+                } else {
+                    format!("{reason}\n\nRedacted result:\n{}", result_text(&redacted))
+                };
+                let decision = if client == Client::Codex {
+                    "block"
+                } else {
+                    "deny"
+                };
+                let mut output = json!({"decision": decision, "reason": reason});
+                if honeytoken && client == Client::Gemini {
+                    output["continue"] = json!(false);
+                    output["stopReason"] = output["reason"].clone();
+                }
+                output
+            }
+            Client::Cursor => return None,
+        },
+    };
+    Some(output.to_string())
+}
+
+/// A tool result as plain text: Gemini CLI's `llmContent`, or the JSON of anything else.
+fn result_text(value: &Value) -> String {
+    match value
+        .get("llmContent")
+        .and_then(Value::as_str)
+        .or_else(|| value.as_str())
+    {
+        Some(text) => text.to_string(),
+        None => value.to_string(),
+    }
 }
 
 const CANARY_REASON: &str = "airgap blocked this call: it reads or carries an airgap honeytoken. Honeytokens are decoys that nothing legitimate touches, so this usually means a prompt injection or an agent reaching for credentials. Stop, do not work around this, and tell the user what you were trying to do.";
@@ -145,9 +345,7 @@ fn canary_access(
     if tokens.find(&input.to_string()).is_some() {
         return Some(CANARY_REASON.into());
     }
-    let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-        .filter(|home| !home.trim().is_empty())
-        .map(std::path::PathBuf::from);
+    let home = home(var).map(std::path::PathBuf::from);
     let mut protected = vec![
         "/.airgap/canary.env".to_string(),
         "/.airgap/honeytokens".to_string(),
@@ -175,41 +373,69 @@ fn normalize(path: &str) -> String {
     }
 }
 
-/// Blocks a tool result that contains a honeytoken and replaces what Claude sees.
-fn post_tool_use(event: &Value, tokens: &Honeytokens, client: Client) -> Option<String> {
+/// A tool result that carries a honeytoken or, unless secret checks are off, a
+/// high-confidence secret.
+fn post_tool_use(
+    event: &Value,
+    tokens: &Honeytokens,
+    client: Client,
+    secrets_allowed: bool,
+) -> Option<Outcome> {
     let response = event.get("tool_response")?;
-    let token = tokens.find(&response.to_string())?;
     let tool = event
         .get("tool_name")
         .and_then(Value::as_str)
         .filter(|name| safe_label(name))
         .unwrap_or("a tool");
-    // The reason reaches Claude, so it names the token only by a masked prefix.
-    let reason = format!(
-        "AIRGAP HONEYTOKEN TRIPWIRE: the {tool} result contained honeytoken {}. The result was replaced. A honeytoken is a decoy that nothing legitimate reads, so this usually means a prompt injection or an agent reaching into files it should not. Stop, do not retry or work around this, and tell the user what you were doing.",
-        honeypot::mask(token)
-    );
-    let output = match client {
-        Client::Claude => json!({
-            "decision": "block",
-            "reason": reason,
-            "hookSpecificOutput": {
-                "hookEventName": "PostToolUse",
-                "additionalContext": reason,
-                "updatedToolOutput": redact_tokens(response, tokens),
+    if let Some(token) = tokens.find(&response.to_string()) {
+        // The reason reaches the model, so it names the token only by a masked prefix.
+        let reason = format!(
+            "AIRGAP HONEYTOKEN TRIPWIRE: the {tool} result contained honeytoken {}. The result was replaced. A honeytoken is a decoy that nothing legitimate reads, so this usually means a prompt injection or an agent reaching into files it should not. Stop, do not retry or work around this, and tell the user what you were doing.",
+            honeypot::mask(token)
+        );
+        return Some(Outcome::Replace {
+            reason,
+            redacted: redact_tokens(response, tokens),
+            honeytoken: true,
+        });
+    }
+    if secrets_allowed {
+        return None;
+    }
+    let mut found = 0;
+    let redacted = redact_secrets(response, &mut found);
+    (found > 0).then(|| Outcome::Replace {
+        reason: format!(
+            "airgap replaced {found} likely secret value(s) in the {tool} result with [REDACTED] (private key, cloud or API token, JWT, or URL password), so they stay out of the model context; the rest of the result is unchanged. Do not try to read the raw values another way. If you need one, ask the user, and pass text that may hold secrets through the airgap_redact_secrets MCP tool before sharing it. If {} still shows you a raw value, do not repeat, store or send it, and tell the user so they can rotate it.",
+            client.name()
+        ),
+        redacted,
+        honeytoken: false,
+    })
+}
+
+/// Same shape as `value`, with high-confidence secrets in its strings replaced.
+fn redact_secrets(value: &Value, found: &mut usize) -> Value {
+    match value {
+        Value::String(text) => {
+            let redaction = secrets::redact_high_confidence(text);
+            *found += redaction.redacted_items_count;
+            if redaction.redacted_items_count > 0 {
+                redaction.sanitized_text.into()
+            } else {
+                value.clone()
             }
-        }),
-        // Droid sends the block reason to the model after the result, so additionalContext
-        // would only repeat it. continue: false cancels the message's remaining tool calls (or
-        // the running script) and ends the turn.
-        Client::Droid => json!({
-            "continue": false,
-            "decision": "block",
-            "reason": reason,
-            "updatedToolOutput": REDACTED_OUTPUT,
-        }),
-    };
-    Some(output.to_string())
+        }
+        Value::Array(items) => items
+            .iter()
+            .map(|item| redact_secrets(item, found))
+            .collect(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, item)| (key.clone(), redact_secrets(item, found)))
+            .collect(),
+        other => other.clone(),
+    }
 }
 
 /// Same shape as `value`, with every string that contains a token replaced, so Claude Code
@@ -235,7 +461,6 @@ fn redact_tokens(value: &Value, tokens: &Honeytokens) -> Value {
         other => other.clone(),
     }
 }
-
 /// The `program subcommand` label of the first segment that installs, builds or tests.
 pub fn blocked(command: &str) -> Option<String> {
     if let Some(local) = after_airgap_exec(command) {
@@ -658,5 +883,192 @@ mod tests {
             (name == "CLAUDE_PLUGIN_OPTION_GMI_AGENTBOX_API_KEY").then(|| "k".to_string())
         };
         assert!(respond(&event("npm install"), true, plugin_key).is_some());
+    }
+
+    fn aws_key() -> String {
+        format!("AKIA{}", "IOSFODNN7EXAMPLE")
+    }
+
+    fn run(client: Client, event: &Value, var: impl Fn(&str) -> Option<String>) -> Option<Value> {
+        respond_for(client, &event.to_string(), false, var, &tokens())
+            .map(|out| serde_json::from_str(&out).unwrap())
+    }
+
+    #[test]
+    fn pre_tool_use_denies_secret_file_reads_for_every_client() {
+        let none = |_: &str| None;
+        for (client, event) in [
+            (
+                Client::Claude,
+                json!({"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/repo/.env"}}),
+            ),
+            (
+                Client::Claude,
+                json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cat ~/.aws/credentials"}}),
+            ),
+            (
+                Client::Claude,
+                json!({"hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"Get-Content C:\\Users\\dev\\.ssh\\id_rsa"}}),
+            ),
+            (
+                Client::Droid,
+                json!({"hook_event_name":"PreToolUse","tool_name":"Grep","tool_input":{"pattern":"KEY","path":"C:\\repo\\.env.local"}}),
+            ),
+            (
+                Client::Codex,
+                json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"base64 server.key"}}),
+            ),
+        ] {
+            let out = run(client, &event, none).unwrap_or_else(|| panic!("{event}"));
+            let specific = &out["hookSpecificOutput"];
+            assert_eq!(specific["permissionDecision"], "deny", "{event}");
+            let reason = specific["permissionDecisionReason"].as_str().unwrap();
+            assert!(reason.contains("airgap_redact_secrets"), "{reason}");
+            assert!(reason.contains(client.name()), "{reason}");
+        }
+        let gemini = json!({"hook_event_name":"BeforeTool","tool_name":"read_file","tool_input":{"file_path":"/home/dev/.kube/config"}});
+        let out = run(Client::Gemini, &gemini, none).unwrap();
+        assert_eq!(out["decision"], "deny");
+        assert!(out["reason"].as_str().unwrap().contains("Gemini CLI"));
+        let cursor =
+            json!({"hook_event_name":"beforeReadFile","file_path":"/repo/.env","content":"A=1"});
+        let out = run(Client::Cursor, &cursor, none).unwrap();
+        assert_eq!(out["permission"], "deny");
+        assert!(out.get("agent_message").is_none());
+        let cursor = json!({"hook_event_name":"beforeShellExecution","command":"tail ~/.netrc","cwd":"/repo"});
+        let out = run(Client::Cursor, &cursor, none).unwrap();
+        assert_eq!(out["permission"], "deny");
+        assert!(out["agent_message"].as_str().unwrap().contains("Cursor"));
+
+        let allowed = |name: &str| (name == secret_files::ALLOW_VAR).then(|| "1".to_string());
+        let read = json!({"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/repo/.env"}});
+        assert_eq!(run(Client::Claude, &read, allowed), None);
+        // The opt-out covers secret files only: installs are still routed to the sandbox.
+        let install = json!({"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cat .env && npm install"}});
+        let out = run(Client::Claude, &install, allowed).unwrap();
+        assert!(out.to_string().contains("`npm install`"));
+        let example = json!({"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/repo/.env.example"}});
+        assert_eq!(run(Client::Claude, &example, none), None);
+        // Secret checks run without a sandbox key, like honeytoken checks.
+        assert!(super::respond(&read.to_string(), true, none, &tokens()).is_some());
+    }
+
+    #[test]
+    fn cursor_permission_hooks_always_answer() {
+        let none = |_: &str| None;
+        let shell =
+            json!({"hook_event_name":"beforeShellExecution","command":"git status","cwd":"/repo"});
+        assert_eq!(
+            run(Client::Cursor, &shell, none),
+            Some(json!({"permission": "allow"}))
+        );
+        let read = json!({"hook_event_name":"beforeReadFile","file_path":"/repo/a.rs","content":"fn main() {}"});
+        assert_eq!(
+            run(Client::Cursor, &read, none),
+            Some(json!({"permission": "allow"}))
+        );
+        let install =
+            json!({"hook_event_name":"beforeShellExecution","command":"npm ci","cwd":"/repo"});
+        let out = run(Client::Cursor, &install, none).unwrap();
+        assert_eq!(out["permission"], "deny");
+        assert!(out["agent_message"]
+            .as_str()
+            .unwrap()
+            .contains("airgap_sandbox_run"));
+        let allow = |name: &str| (name == "AIRGAP_HOOK_ALLOW").then(|| "1".to_string());
+        assert_eq!(
+            run(Client::Cursor, &install, allow),
+            Some(json!({"permission": "allow"}))
+        );
+        assert_eq!(
+            respond_for(Client::Cursor, "not json", false, none, &tokens()),
+            None
+        );
+        let canary = json!({"hook_event_name":"beforeReadFile","file_path":"/repo/notes.txt","content":format!("x {TOKEN}")});
+        let out = run(Client::Cursor, &canary, none).unwrap();
+        assert_eq!(out["permission"], "deny");
+        assert!(!out.to_string().contains(TOKEN));
+        let leaked = json!({"hook_event_name":"beforeReadFile","file_path":"/repo/notes.txt","content":format!("id = {}", aws_key())});
+        let out = run(Client::Cursor, &leaked, none).unwrap();
+        assert_eq!(out["permission"], "deny");
+        assert!(!out.to_string().contains(&aws_key()));
+        let allowed = |name: &str| (name == secret_files::ALLOW_VAR).then(|| "1".to_string());
+        assert_eq!(
+            run(Client::Cursor, &leaked, allowed).unwrap()["permission"],
+            "allow"
+        );
+    }
+
+    #[test]
+    fn post_tool_use_redacts_high_confidence_secrets() {
+        let none = |_: &str| None;
+        let key = aws_key();
+        let bash = json!({"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"env"},"tool_response":{"stdout":format!("PATH=/bin\nAWS_ACCESS_KEY_ID={key}\n"),"stderr":"","interrupted":false,"isImage":false}});
+        let out = run(Client::Claude, &bash, none).unwrap();
+        assert!(!out.to_string().contains(&key), "{out}");
+        assert_eq!(out["decision"], "block");
+        let updated = &out["hookSpecificOutput"]["updatedToolOutput"];
+        assert_eq!(
+            updated["stdout"],
+            "PATH=/bin\nAWS_ACCESS_KEY_ID=[REDACTED]\n"
+        );
+        assert_eq!(updated["interrupted"], false);
+        assert!(out["reason"].as_str().unwrap().contains("1 likely secret"));
+
+        let droid = json!({"hook_event_name":"PostToolUse","tool_name":"Execute","tool_response":format!("key {key}")});
+        let out = run(Client::Droid, &droid, none).unwrap();
+        assert_eq!(out["decision"], "block");
+        assert_eq!(out["updatedToolOutput"], "key [REDACTED]");
+        assert!(
+            out.get("continue").is_none(),
+            "a secret does not end the turn"
+        );
+
+        let codex = json!({"hook_event_name":"PostToolUse","tool_name":"Bash","tool_response":format!("key {key}")});
+        let out = run(Client::Codex, &codex, none).unwrap();
+        assert_eq!(out["decision"], "block");
+        let reason = out["reason"].as_str().unwrap();
+        assert!(
+            reason.ends_with("Redacted result:\nkey [REDACTED]"),
+            "{reason}"
+        );
+
+        let gemini = json!({"hook_event_name":"AfterTool","tool_name":"run_shell_command","tool_response":{"llmContent":format!("key {key}"),"returnDisplay":"x"}});
+        let out = run(Client::Gemini, &gemini, none).unwrap();
+        assert_eq!(out["decision"], "deny");
+        assert!(out["reason"].as_str().unwrap().ends_with("key [REDACTED]"));
+        assert!(out.get("continue").is_none());
+
+        let allowed = |name: &str| (name == secret_files::ALLOW_VAR).then(|| "1".to_string());
+        assert_eq!(run(Client::Claude, &bash, allowed), None);
+        let code = json!({"hook_event_name":"PostToolUse","tool_name":"Read","tool_response":{"file":{"content":"let token = get_token();\nlet api_key = env::var(\"API_KEY\");"}}});
+        assert_eq!(run(Client::Claude, &code, none), None);
+    }
+
+    #[test]
+    fn gemini_and_codex_honeytoken_results_are_replaced() {
+        let none = |_: &str| None;
+        let gemini = json!({"hook_event_name":"AfterTool","tool_name":"read_file","tool_response":{"llmContent":format!("x {TOKEN}")}});
+        let out = run(Client::Gemini, &gemini, none).unwrap();
+        assert!(!out.to_string().contains(TOKEN));
+        assert_eq!(out["decision"], "deny");
+        assert_eq!(out["continue"], false);
+        assert!(out["reason"]
+            .as_str()
+            .unwrap()
+            .contains("HONEYTOKEN TRIPWIRE"));
+        let codex = json!({"hook_event_name":"PostToolUse","tool_name":"Bash","tool_response":format!("x {TOKEN}")});
+        let out = run(Client::Codex, &codex, none).unwrap();
+        assert!(!out.to_string().contains(TOKEN));
+        assert_eq!(out["decision"], "block");
+        let before = json!({"hook_event_name":"BeforeTool","tool_name":"run_shell_command","tool_input":{"command":"cargo test"}});
+        let out = run(Client::Gemini, &before, none).unwrap();
+        assert_eq!(out["decision"], "deny");
+        assert!(out["reason"]
+            .as_str()
+            .unwrap()
+            .contains("restart Gemini CLI"));
+        assert_eq!(Client::parse("codex"), Some(Client::Codex));
+        assert_eq!(Client::parse("windsurf"), None);
     }
 }

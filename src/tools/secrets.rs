@@ -120,11 +120,28 @@ pub fn entropy(value: &str) -> f64 {
 }
 
 pub fn redact(text: &str) -> Redaction {
+    redact_with(text, true, true)
+}
+
+/// Only formats that are credentials wherever they appear (private keys, AWS key IDs, GitHub,
+/// OpenAI and Slack tokens, JWTs) and URL passwords. Agent hooks use this on every tool result,
+/// where flagging `token = getToken()` in source code would hide ordinary output.
+pub fn redact_high_confidence(text: &str) -> Redaction {
+    redact_with(text, false, false)
+}
+
+/// Every pass but the entropy one, for stored transcripts: their message IDs and signatures look
+/// like random tokens, and redacting them would break the session.
+pub fn redact_known(text: &str) -> Redaction {
+    redact_with(text, true, false)
+}
+
+fn redact_with(text: &str, assignments: bool, entropy_pass: bool) -> Redaction {
     let mut spans = Vec::new();
     for pattern in PATTERNS.iter() {
         spans.extend(pattern.find_iter(text).map(|m| (m.start(), m.end())));
     }
-    for captures in ASSIGNMENT.captures_iter(text) {
+    for captures in ASSIGNMENT.captures_iter(text).filter(|_| assignments) {
         if let Some(value) = captures
             .name("double")
             .or_else(|| captures.name("single"))
@@ -144,13 +161,13 @@ pub fn redact(text: &str) -> Redaction {
             }
         }
     }
-    for captures in BEARER.captures_iter(text) {
+    for captures in BEARER.captures_iter(text).filter(|_| assignments) {
         if let Some(value) = captures.name("value") {
             spans.push((value.start(), value.end()));
         }
     }
     url_password_spans(text, &mut spans);
-    for token in TOKENS.find_iter(text) {
+    for token in TOKENS.find_iter(text).filter(|_| entropy_pass) {
         let value = token.as_str();
         if value.len() <= 4096
             && value.bytes().any(|b| b.is_ascii_alphabetic())

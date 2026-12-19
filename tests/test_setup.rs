@@ -643,7 +643,7 @@ fn claude_hook_merges_into_user_settings_once_and_keeps_other_hooks() {
     let groups = user["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0]["hooks"][0]["command"], "lint.sh");
-    assert_eq!(groups[1]["matcher"], "Bash|PowerShell|Read");
+    assert_eq!(groups[1]["matcher"], setup::CLAUDE_HOOK_MATCHERS[0].1);
     assert_eq!(
         groups[1]["hooks"][0]["command"],
         "\"/opt/airgap/airgap\" hook claude"
@@ -692,7 +692,7 @@ fn claude_hook_merges_into_user_settings_once_and_keeps_other_hooks() {
     assert_eq!(merged["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
     assert_eq!(
         merged["hooks"]["PreToolUse"][0]["matcher"],
-        "Bash|PowerShell|Read"
+        setup::CLAUDE_HOOK_MATCHERS[0].1
     );
     assert_eq!(merged["hooks"]["PostToolUse"][0]["matcher"], "*");
 }
@@ -785,7 +785,7 @@ fn droid_hooks_merge_into_user_hooks_json_with_opt_out() {
     assert_eq!(pre[1]["commandRegex"], setup::DROID_COMMAND_REGEX);
     assert_eq!(pre[1]["hooks"][0]["command"], command);
     assert_eq!(pre[1]["hooks"][0]["onFailure"], "block");
-    assert_eq!(pre[2]["matcher"], "Read");
+    assert_eq!(pre[2]["matcher"], setup::DROID_READ_MATCHER);
     assert!(pre[2]["hooks"][0].get("onFailure").is_none());
     let post = hooks["PostToolUse"].as_array().unwrap();
     assert_eq!(post.len(), 1);

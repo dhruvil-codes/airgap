@@ -67,7 +67,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
 
 pub const STAR_LINE: &str = "⭐ Star airgap: github.com/dhruvil-codes/airgap";
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all five if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid/Antigravity user configuration.\nClaude Code is registered in ~/.claude.json only. A keyless project .mcp.json would take precedence\nover those user-scope keys, so setup creates one only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all five if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid/Antigravity user configuration.\nClaude Code is registered in ~/.claude.json only. A keyless project .mcp.json would take precedence\nover those user-scope keys, so setup creates one only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read, Edit, Grep, Glob) blocks host installs, builds, tests, canary reads and secret-file\nreads (.env, ~/.aws, ~/.ssh, *.pem, *.key and more; AIRGAP_HOOK_ALLOW_SECRET_READS=1 allows them);\nPostToolUse (all tools) replaces results that contain a honeytoken and redacts high-confidence secrets. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, Edit, Grep, Glob and LS, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -450,8 +450,17 @@ pub fn installed_hooks(home: Option<&Path>) -> Vec<&'static str> {
 }
 
 /// Tool matchers for the airgap hooks, by Claude Code hook event.
-pub const CLAUDE_HOOK_MATCHERS: [(&str, &str); 2] =
-    [("PreToolUse", "Bash|PowerShell|Read"), ("PostToolUse", "*")];
+pub const CLAUDE_HOOK_MATCHERS: [(&str, &str); 2] = [
+    (
+        "PreToolUse",
+        "Bash|PowerShell|Read|Edit|MultiEdit|Grep|Glob|NotebookEdit",
+    ),
+    ("PostToolUse", "*"),
+];
+
+/// Droid tools whose input names a file the airgap `PreToolUse` hook checks for canary and
+/// secret-file reads.
+pub const DROID_READ_MATCHER: &str = "Read|Edit|Grep|Glob|LS";
 
 /// Add or update the airgap PreToolUse and PostToolUse hooks in Claude Code settings, in place,
 /// keeping every other hook and setting.
@@ -491,13 +500,14 @@ pub fn merge_claude_hook(mut document: Value, command: &str) -> Result<Value> {
 
 /// JavaScript regular expression Droid tests against each `Execute` command before it starts
 /// the airgap `PreToolUse` hook: every program the hook can block, nested shells, canary paths,
-/// and common network senders a token could leave through. A broader match only costs a hook
+/// secret-file names, and common network senders a token could leave through. A broader match only costs a hook
 /// run; the hook itself makes the decision.
-pub const DROID_COMMAND_REGEX: &str = r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|make|gmake|cmake|ninja|gradle|gradlew|mvn|mvnw|rake|node|pip|pip3|uv|poetry|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|bash|sh|zsh|dash|pwsh|powershell|cmd|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b|canary|honeytokens|\.airgap";
+pub const DROID_COMMAND_REGEX: &str = r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|make|gmake|cmake|ninja|gradle|gradlew|mvn|mvnw|rake|node|pip|pip3|uv|poetry|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|bash|sh|zsh|dash|pwsh|powershell|cmd|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b|canary|honeytokens|\.airgap|\.env|\.aws|\.ssh|\.pem|\.key|\.p12|\.pfx|\.tfstate|\.tfvars|netrc|npmrc|pypirc|git-credentials|\.docker|\.kube|gcloud";
 
 /// Add or update the airgap hooks in a Factory Droid `hooks.json` (keyed by event name), in
 /// place, keeping every other hook. `PreToolUse` runs on `Execute` commands that match
-/// [`DROID_COMMAND_REGEX`] and fails closed, plus on `Read` for canary reads; `PostToolUse`
+/// [`DROID_COMMAND_REGEX`] and fails closed, plus on [`DROID_READ_MATCHER`] tools for canary and
+/// secret-file reads; `PostToolUse`
 /// runs on every tool and fails open, so a missing binary cannot block every tool result.
 pub fn merge_droid_hook(mut document: Value, command: &str) -> Result<Value> {
     let events = document
@@ -517,7 +527,7 @@ pub fn merge_droid_hook(mut document: Value, command: &str) -> Result<Value> {
         ),
         (
             "PreToolUse",
-            json!({"matcher": "Read", "hooks": [handler(false)]}),
+            json!({"matcher": DROID_READ_MATCHER, "hooks": [handler(false)]}),
         ),
         (
             "PostToolUse",
