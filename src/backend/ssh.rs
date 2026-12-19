@@ -282,11 +282,8 @@ pub async fn execute(
         return engine(config)?.execute(sandbox, command, seconds).await;
     }
     ensure!(valid_workdir(&sandbox.id), "invalid direct-mode directory");
-    let run = remote_sh(
-        config,
-        &execute_script(&sandbox.id, &command, seconds),
-        None,
-    );
+    let script = execute_script(&sandbox.id, &command, seconds);
+    let run = remote_sh(config, &script, None);
     match tokio::time::timeout(Duration::from_secs(seconds), run).await {
         Ok(result) => result,
         Err(_) => bail!("remote command exceeded {seconds} second deadline"),
@@ -481,7 +478,8 @@ mod tests {
             &NetworkPolicy::Mode(NetworkMode::None),
         )
         .await
-        .unwrap_err()
+        .err()
+        .expect("direct mode must refuse network none")
         .to_string();
         assert!(error.contains("cannot enforce"), "{error}");
         let foreign = SandboxHandle {
