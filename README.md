@@ -337,7 +337,7 @@ jobs:
 
 ## Security boundary
 
-- GMI sandboxes have outbound internet by default. `airgap_sandbox_run` and `airgap_verify_pr` accept a `network` policy (`open`, `none` or an allowlist) on backends that can enforce it. "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.
+- GMI sandboxes have outbound internet by default. `airgap_sandbox_run` and `airgap_verify_pr` accept a `network` policy (`open`, `none` or an allowlist) on backends that can enforce it: `none` on E2B and Docker, allowlists on E2B only; any other combination fails the call. Allowlists take registry presets (`preset:npm`, `preset:pypi`, `preset:cargo`, `preset:github`, `preset:go`, `preset:rubygems`) and reject private, loopback and cloud metadata destinations such as `10.0.0.0/8` or `169.254.169.254` unless `AIRGAP_ALLOW_PRIVATE_EGRESS=1` is set; E2B open mode denies those IPv4 ranges too. Details are in the [tool reference](docs/reference.md). "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.
 - Files you send to a sandbox or model leave your machine. Sandbox snapshots are uploaded unchanged; injection-scan text and audit sources are redacted first.
 - Provider base URLs and the sandbox backend are read only from the process environment, so a cloned repository's `.env` cannot redirect your keys or switch you to local Docker.
 - The `docker` backend runs commands in local containers with no host mounts and capped resources, but they share your kernel. It is not available under `airgap serve`.

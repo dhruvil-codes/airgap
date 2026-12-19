@@ -166,7 +166,26 @@ At most four sandbox jobs and four inference requests run concurrently. Saturate
 | `e2b` | `E2B_API_KEY` | E2B Firecracker microVM | Always `AIRGAP_E2B_TEMPLATE` (default `base`) |
 | `docker` | A running Docker daemon and `docker` on `PATH` | Local container that **shares your kernel** | Any image Docker can pull |
 
-`airgap_sandbox_run` and `airgap_verify_pr` take a `network` policy: `"open"` (the default), `"none"`, or an allowlist such as `{"allow": ["registry.npmjs.org", "*.github.com"]}`. Enforcement depends on the backend: GMI AgentBox exposes no egress control and rejects anything but `"open"`; Docker starts a `"none"` container with `--network none` and rejects allowlists; E2B maps `"none"` to `allow_internet_access: false` and an allowlist to `network.allowOut` with `denyOut: ["0.0.0.0/0"]`. A backend that cannot enforce the requested policy fails the call instead of running with open network. A kept sandbox keeps the policy it was created with; reuse through `sandbox_id` rejects a non-open `network` request, and `image` cannot change.
+`airgap_sandbox_run` and `airgap_verify_pr` take a `network` policy: `"open"` (the default), `"none"`, or an allowlist such as `{"allow": ["preset:npm", "*.github.com"]}`. Enforcement depends on the backend: GMI AgentBox exposes no egress control and rejects anything but `"open"`; Docker starts a `"none"` container with `--network none` and rejects allowlists; E2B maps `"none"` to `allow_internet_access: false` and an allowlist to `network.allowOut` with `denyOut: ["0.0.0.0/0"]`. In `"open"` mode E2B also gets `network.denyOut` with the private and metadata IPv4 ranges below. A backend that cannot enforce the requested policy fails the call instead of running with open network, and the error lists the backends that can.
+
+| Mode | agentbox | e2b | docker |
+| --- | --- | --- | --- |
+| `"open"` | yes | yes (private and metadata IPv4 ranges denied) | yes |
+| `"none"` | refused | yes | yes |
+| allowlist | refused | yes | refused |
+
+Allowlist entries are hostnames, `*.` wildcard domains, IPv4 or IPv6 addresses, CIDR blocks, or presets, at most 64 after presets expand:
+
+| Preset | Hostnames |
+| --- | --- |
+| `preset:npm` | `registry.npmjs.org`, `registry.yarnpkg.com` |
+| `preset:pypi` | `pypi.org`, `files.pythonhosted.org` |
+| `preset:cargo` | `crates.io`, `index.crates.io`, `static.crates.io` |
+| `preset:github` | `github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com` |
+| `preset:go` | `proxy.golang.org`, `sum.golang.org` |
+| `preset:rubygems` | `rubygems.org`, `index.rubygems.org` |
+
+An allowlist entry that is or contains a private, loopback or cloud metadata destination is rejected: `0.0.0.0/8`, `10.0.0.0/8`, `100.100.100.200`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `::`, `::1`, `64:ff9b::/96`, `fc00::/7` (including `fd00:ec2::254`), `fe80::/10`, IPv4-mapped forms of these, and `localhost`, `metadata` and `metadata.google.internal` with their subdomains, so `0.0.0.0/0` and `*.internal` are rejected too. Numeric hostnames such as `2852039166` or `0xa9fea9fe` are rejected as malformed. Set `AIRGAP_ALLOW_PRIVATE_EGRESS=1` in the server's process environment to allow these entries; it also stops E2B `"open"` mode from denying them. Hostnames are checked as written, not resolved, so a public name that resolves to a private address is not caught here. A kept sandbox keeps the policy it was created with; reuse through `sandbox_id` rejects a non-open `network` request, and `image` cannot change.
 
 E2B runs templates, not container images, so the `image` argument and image auto-detection do not apply there. Results then carry a `sandbox_note` naming the template that ran. Build a custom E2B template with the toolchains you need (for example Rust) and set `AIRGAP_E2B_TEMPLATE` to it. Commands run as `root` through envd. Kept sandboxes are created with E2B's 3600-second timeout, which matches the Hobby plan's maximum runtime.
 

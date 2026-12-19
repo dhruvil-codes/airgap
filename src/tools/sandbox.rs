@@ -53,7 +53,10 @@ pub struct SandboxRequest {
     /// instead of a fresh one. Snapshot files are extracted over /workspace first; `image` and
     /// `network` cannot change.
     pub sandbox_id: Option<String>,
-    /// Egress policy for a new sandbox: "open" (default), "none", or {"allow": ["registry.npmjs.org"]}.
+    /// Egress policy for a new sandbox: "open" (default), "none", or {"allow": ["preset:npm"]}.
+    /// Presets: preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems.
+    /// Private, loopback and cloud metadata destinations are rejected unless the server sets
+    /// AIRGAP_ALLOW_PRIVATE_EGRESS=1.
     /// GMI AgentBox supports only "open"; Docker supports "open" and "none"; E2B supports all three.
     /// A backend that cannot enforce the policy fails the call instead of running with open network.
     pub network: Option<NetworkPolicy>,
