@@ -18,6 +18,7 @@ pub fn config(server: &MockServer) -> Arc<Config> {
     // Loopback HTTP is injected only by test code, never accepted by env discovery.
     config.agentbox_base_url = server.uri();
     config.maas_base_url = server.uri();
+    config.osv_api_url = server.uri();
     config.agentbox_key = Some("test-compute-key".into());
     config.maas_key = Some("test-inference-key".into());
     Arc::new(config)

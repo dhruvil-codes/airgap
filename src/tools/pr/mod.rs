@@ -30,7 +30,9 @@ use crate::{
 };
 
 const GITHUB_API_BASE: &str = "https://api.github.com";
-const MAX_MANIFEST_FILES: usize = 10;
+const MAX_MANIFEST_FILES: usize = 20;
+/// Total time verify_pr spends on OSV.dev lookups before reporting a warning.
+const OSV_PR_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 const MAX_PR_FILE_PAGES: usize = 3;
 const MAX_PR_FILES: usize = MAX_PR_FILE_PAGES * 100;
 
@@ -80,6 +82,11 @@ pub struct PrVerifyRequest {
     /// usually fails. GMI AgentBox supports only "open"; Docker supports "open" and "none";
     /// E2B supports all three. A backend that cannot enforce it fails the call.
     pub network: Option<NetworkPolicy>,
+    /// Query OSV.dev for published advisories on exact pinned versions in changed manifests
+    /// (default: true). Sends only package names, ecosystems and versions. A failed or slow lookup
+    /// is reported in `warnings`; a malicious-package (MAL-) advisory blocks like a supply flag.
+    #[serde(default = "default_true")]
+    pub osv: bool,
 }
 
 /// Optional fields empty, with supply-risk blocking on, matching the MCP tool defaults.
@@ -98,6 +105,7 @@ impl Default for PrVerifyRequest {
             allow_install_scripts: false,
             max_output_chars: None,
             network: None,
+            osv: true,
         }
     }
 }
@@ -142,6 +150,9 @@ pub struct PrVerifyResult {
     pub audited_manifests: Vec<String>,
     /// Static scan of the lines the PR adds, from the GitHub patch of each changed file.
     pub diff_scan: DiffScanResult,
+    /// Checks that could not finish, such as an OSV.dev lookup that failed or timed out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     pub command_passed: Option<bool>,
     pub tests_passed: Option<u64>,
     pub tests_failed: Option<u64>,
@@ -214,6 +225,12 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
         out.push_str(&format!(
             "\n**Blocked:** {}\n",
             reason.replace(['\n', '\r'], " ")
+        ));
+    }
+    for warning in &result.warnings {
+        out.push_str(&format!(
+            "\n**Warning:** {}\n",
+            warning.replace(['\n', '\r'], " ")
         ));
     }
     out.push_str(&format!(
@@ -391,8 +408,9 @@ pub async fn verify_pr_with_api_base(
         &meta.head_sha,
         &meta.changed_files,
         meta.files_truncated,
+        request.osv.then(|| agentbox.osv_api_url()),
     );
-    let (injection_scan, (supply_audit, audited_manifests)) =
+    let (injection_scan, (supply_audit, audited_manifests, warnings)) =
         tokio::try_join!(injection_fut, supply_fut)?;
 
     let diff_scan = scan_pr_patches(&meta.changed_files);
@@ -431,6 +449,7 @@ pub async fn verify_pr_with_api_base(
                 "injection": injection_scan,
                 "supply": supply_audit,
                 "diff_scan": diff_scan,
+                "warnings": warnings,
             }),
             duration_ms,
             None,
@@ -448,6 +467,7 @@ pub async fn verify_pr_with_api_base(
             supply_audit,
             audited_manifests,
             diff_scan,
+            warnings,
             command_passed: None,
             tests_passed: None,
             tests_failed: None,
@@ -521,6 +541,7 @@ pub async fn verify_pr_with_api_base(
         supply_audit,
         audited_manifests,
         diff_scan,
+        warnings,
         command_passed: Some(execution.passed),
         tests_passed,
         tests_failed,
@@ -570,7 +591,12 @@ async fn github_json(http: &Client, url: &str, github_token: Option<&str>) -> Re
     response_json(response, "GitHub API GET").await
 }
 
-async fn github_raw_file(http: &Client, url: &str, github_token: Option<&str>) -> Result<String> {
+/// `Ok(None)` when the file is larger than the 2 MiB text limit.
+async fn github_raw_file(
+    http: &Client,
+    url: &str,
+    github_token: Option<&str>,
+) -> Result<Option<String>> {
     let mut req = http
         .get(url)
         .header("Accept", "application/vnd.github.raw+json")
@@ -589,15 +615,15 @@ async fn github_raw_file(http: &Client, url: &str, github_token: Option<&str>) -
         .await
         .context("GitHub response interrupted")?
     {
-        ensure!(
-            bytes.len() + chunk.len() <= crate::MAX_TEXT_BYTES,
-            "manifest exceeds 2 MiB limit"
-        );
+        if bytes.len() + chunk.len() > crate::MAX_TEXT_BYTES {
+            return Ok(None);
+        }
         bytes.extend_from_slice(&chunk);
     }
-    String::from_utf8(bytes).context("manifest is not valid UTF-8")
+    String::from_utf8(bytes)
+        .context("manifest is not valid UTF-8")
+        .map(Some)
 }
-
 async fn fetch_pr_metadata(
     http: &Client,
     api_base: &str,
@@ -684,9 +710,20 @@ async fn fetch_pr_metadata(
 }
 
 fn manifest_kind(path: &str) -> Option<ManifestType> {
+    if let Some(workflow) = path.strip_prefix(".github/workflows/") {
+        if !workflow.contains('/') && (workflow.ends_with(".yml") || workflow.ends_with(".yaml")) {
+            return Some(ManifestType::GithubWorkflow);
+        }
+    }
     let file_name = path.rsplit('/').next().unwrap_or(path);
     match file_name {
         "package.json" => Some(ManifestType::Npm),
+        "package-lock.json" | "npm-shrinkwrap.json" => Some(ManifestType::NpmLock),
+        "pnpm-lock.yaml" => Some(ManifestType::PnpmLock),
+        "yarn.lock" => Some(ManifestType::YarnLock),
+        "pyproject.toml" => Some(ManifestType::Pyproject),
+        "uv.lock" => Some(ManifestType::UvLock),
+        "Makefile" | "makefile" | "GNUmakefile" => Some(ManifestType::Makefile),
         "Cargo.toml" => Some(ManifestType::Cargo),
         name if name == "requirements.txt"
             || (name.starts_with("requirements-") && name.ends_with(".txt")) =>
@@ -715,6 +752,58 @@ fn is_high_risk_hook_file(path: &str) -> bool {
         || path.ends_with("/.cargo/config")
 }
 
+/// Lockfiles past the text limit are common; they get a limitation note instead of failing the PR.
+fn is_lockfile(kind: ManifestType) -> bool {
+    matches!(
+        kind,
+        ManifestType::NpmLock
+            | ManifestType::PnpmLock
+            | ManifestType::YarnLock
+            | ManifestType::UvLock
+    )
+}
+
+/// Contents API URL for `path` at `head_sha`, or `None` when a path segment is unsafe.
+fn contents_url(
+    api_base: &str,
+    target: &PrTarget,
+    path: &str,
+    head_sha: &str,
+) -> Result<Option<reqwest::Url>> {
+    let mut url = reqwest::Url::parse(&format!(
+        "{api_base}/repos/{}/{}/contents",
+        target.owner, target.repo
+    ))
+    .context("invalid GitHub API base URL")?;
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("GitHub API URL cannot be a base"))?;
+        for part in path.split('/') {
+            if part.is_empty() || part == "." || part == ".." || part.contains('\\') {
+                return Ok(None);
+            }
+            segments.push(part);
+        }
+    }
+    url.query_pairs_mut().append_pair("ref", head_sha);
+    Ok(Some(url))
+}
+
+/// Whether the PR adds or edits `build.rs` beside `manifest_path`. An unchanged build.rs is
+/// base-branch code, so it is left unknown rather than flagged.
+fn cargo_build_rs_context(manifest_path: &str, changed_files: &[ChangedFile]) -> Option<bool> {
+    let build_rs = match manifest_path.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/build.rs"),
+        None => "build.rs".to_owned(),
+    };
+    changed_files
+        .iter()
+        .find(|f| f.filename == build_rs)
+        .map(|f| !f.removed)
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn audit_pr_manifests(
     http: &Client,
     api_base: &str,
@@ -723,9 +812,13 @@ async fn audit_pr_manifests(
     head_sha: &str,
     changed_files: &[ChangedFile],
     files_truncated: bool,
-) -> Result<(SupplyResult, Vec<String>)> {
+    osv_api_base: Option<&str>,
+) -> Result<(SupplyResult, Vec<String>, Vec<String>)> {
     let mut flagged = Vec::new();
     let mut audited = Vec::new();
+    let mut notes = String::new();
+    let mut warnings = Vec::new();
+    let mut osv_requests = Vec::new();
 
     if files_truncated {
         flagged.push(format!(
@@ -757,48 +850,95 @@ async fn audit_pr_manifests(
     }
 
     for (path, kind) in active_manifests.into_iter().take(MAX_MANIFEST_FILES) {
-        let mut url = reqwest::Url::parse(&format!(
-            "{api_base}/repos/{}/{}/contents",
-            target.owner, target.repo
-        ))
-        .context("invalid GitHub API base URL")?;
-        let mut bad_segment = false;
-        {
-            let mut segments = url
-                .path_segments_mut()
-                .map_err(|_| anyhow::anyhow!("GitHub API URL cannot be a base"))?;
-            for part in path.split('/') {
-                if part.is_empty() || part == "." || part == ".." || part.contains('\\') {
-                    bad_segment = true;
-                    break;
-                }
-                segments.push(part);
-            }
-        }
-        if bad_segment {
+        let Some(url) = contents_url(api_base, target, path, head_sha)? else {
             flagged.push(format!(
                 "{path}: suspicious manifest path segment rejected (fail-closed)"
             ));
             continue;
-        }
-        url.query_pairs_mut().append_pair("ref", head_sha);
+        };
 
         // Fail closed on any fetch/size/encoding/rate-limit error; removed files are already excluded.
-        let content = github_raw_file(http, url.as_str(), github_token)
+        let content = match github_raw_file(http, url.as_str(), github_token)
             .await
-            .with_context(|| format!("supply-chain audit failed to fetch manifest `{path}`"))?;
-        let res = supply::audit(SupplyRequest {
+            .with_context(|| format!("supply-chain audit failed to fetch manifest `{path}`"))?
+        {
+            Some(content) => content,
+            None if is_lockfile(kind) => {
+                notes.push_str(&format!(
+                    " {path}: lockfile larger than 2 MiB was not inspected."
+                ));
+                continue;
+            }
+            None => bail!(
+                "supply-chain audit failed to fetch manifest `{path}`: manifest exceeds 2 MiB limit"
+            ),
+        };
+        let cargo_build_rs = match kind {
+            ManifestType::Cargo => cargo_build_rs_context(path, changed_files),
+            _ => None,
+        };
+        let request = SupplyRequest {
             manifest_type: kind,
             manifest_content: content,
             osv: false,
-            cargo_build_rs: None,
-        })?;
+            cargo_build_rs,
+        };
+        let res = supply::audit(request.clone())?;
         audited.push(path.to_owned());
         for flag in res.flagged_scripts {
             flagged.push(format!("{path}: {flag}"));
         }
+        if osv_api_base.is_some() {
+            osv_requests.push((path, request));
+        }
     }
 
+    let mut advisories = Vec::new();
+    let mut osv_queries = 0;
+    let mut osv_scanned = false;
+    if let Some(osv_base) = osv_api_base {
+        let deadline = tokio::time::Instant::now() + OSV_PR_BUDGET;
+        let mut complete = true;
+        for (path, request) in &osv_requests {
+            match tokio::time::timeout_at(deadline, supply::osv_lookup(http, osv_base, request))
+                .await
+            {
+                Ok(Ok(outcome)) => {
+                    osv_queries += outcome.queries;
+                    if !outcome.notes.is_empty() {
+                        notes.push_str(&format!(" {path}:{}", outcome.notes));
+                    }
+                    for advisory in outcome.advisories {
+                        if advisory.is_malicious_package() {
+                            flagged.push(format!("{path}: {}", advisory.flag()));
+                        }
+                        advisories.push(advisory);
+                    }
+                }
+                Ok(Err(error)) => {
+                    complete = false;
+                    warnings.push(format!(
+                        "OSV advisory lookup for `{path}` failed, so its pinned versions were not checked: {error}"
+                    ));
+                }
+                Err(_) => {
+                    complete = false;
+                    warnings.push(format!(
+                        "OSV advisory lookups did not finish within {} seconds; `{path}` and any later manifests were not checked.",
+                        OSV_PR_BUDGET.as_secs()
+                    ));
+                    break;
+                }
+            }
+        }
+        osv_scanned = complete;
+    }
+
+    let osv_scope = if osv_api_base.is_some() {
+        " OSV.dev advisories are checked for exact pinned versions only; malicious-package (MAL-) advisories block, other advisories are reported."
+    } else {
+        " OSV.dev advisories were not checked (osv: false)."
+    };
     Ok((
         SupplyResult {
             risk_score: if flagged.is_empty() {
@@ -807,15 +947,17 @@ async fn audit_pr_manifests(
                 RiskScore::High
             },
             flagged_scripts: flagged,
-            limitations: "PR diff manifest heuristics only; low does not mean safe. Transitive dependencies and advisory databases are not scanned.".into(),
-            advisories: Vec::new(),
-            osv_scanned: false,
-            osv_queries: 0,
+            limitations: format!(
+                "PR diff manifest heuristics only; low does not mean safe. Transitive dependencies are not scanned.{osv_scope}{notes}"
+            ),
+            advisories,
+            osv_scanned,
+            osv_queries,
         },
         audited,
+        warnings,
     ))
 }
-
 /// Scans the added lines of every non-removed file whose patch GitHub returned.
 fn scan_pr_patches(changed_files: &[ChangedFile]) -> DiffScanResult {
     let mut scanner = static_scan::Scanner::default();
@@ -868,5 +1010,84 @@ fn detect_pr_image(
         Some("rust") => "docker.io/library/rust:1-bookworm".into(),
         Some("typescript" | "javascript") => agentbox.default_node_image().to_owned(),
         _ => "docker.io/library/python:3.12-bookworm".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_kind_covers_lockfiles_build_files_and_root_workflows() {
+        let name = |path: &str| {
+            manifest_kind(path).map(|kind| match kind {
+                ManifestType::Npm => "npm",
+                ManifestType::Python => "python",
+                ManifestType::Cargo => "cargo",
+                ManifestType::NpmLock => "package-lock",
+                ManifestType::PnpmLock => "pnpm-lock",
+                ManifestType::YarnLock => "yarn-lock",
+                ManifestType::Pyproject => "pyproject",
+                ManifestType::UvLock => "uv-lock",
+                ManifestType::Makefile => "makefile",
+                ManifestType::GithubWorkflow => "github-workflow",
+            })
+        };
+        let cases = [
+            ("web/package-lock.json", Some("package-lock")),
+            ("npm-shrinkwrap.json", Some("package-lock")),
+            ("pnpm-lock.yaml", Some("pnpm-lock")),
+            ("a/b/yarn.lock", Some("yarn-lock")),
+            ("pyproject.toml", Some("pyproject")),
+            ("uv.lock", Some("uv-lock")),
+            ("GNUmakefile", Some("makefile")),
+            ("tools/Makefile", Some("makefile")),
+            (".github/workflows/ci.yml", Some("github-workflow")),
+            (".github/workflows/release.yaml", Some("github-workflow")),
+            ("Cargo.toml", Some("cargo")),
+            (".github/workflows/nested/ci.yml", None),
+            ("sub/.github/workflows/ci.yml", None),
+            (".github/workflows/README.md", None),
+            ("src/lib.rs", None),
+        ];
+        for (path, expected) in cases {
+            assert_eq!(name(path), expected, "{path}");
+        }
+    }
+    #[test]
+    fn cargo_build_rs_context_uses_the_pr_file_list() {
+        let file = |name: &str, removed: bool| ChangedFile {
+            filename: name.into(),
+            removed,
+            patch: None,
+        };
+        let files = vec![file("crates/a/build.rs", false), file("build.rs", true)];
+        assert_eq!(
+            cargo_build_rs_context("crates/a/Cargo.toml", &files),
+            Some(true)
+        );
+        assert_eq!(cargo_build_rs_context("Cargo.toml", &files), Some(false));
+        assert_eq!(cargo_build_rs_context("crates/b/Cargo.toml", &files), None);
+    }
+
+    #[test]
+    fn contents_url_rejects_unsafe_segments_and_encodes_the_rest() {
+        let target = PrTarget {
+            owner: "o".into(),
+            repo: "r".into(),
+            number: 1,
+        };
+        let url = contents_url("https://api.github.com", &target, "my app/uv.lock", "abc")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://api.github.com/repos/o/r/contents/my%20app/uv.lock?ref=abc"
+        );
+        assert!(
+            contents_url("https://api.github.com", &target, "../uv.lock", "abc")
+                .unwrap()
+                .is_none()
+        );
     }
 }
