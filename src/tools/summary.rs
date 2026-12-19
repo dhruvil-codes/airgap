@@ -78,6 +78,12 @@ fn sandbox_summary(
         );
     }
     runs_lines(&mut card, value);
+    if let Some(token) = value["replay_token"].as_str() {
+        let shown: String = token.chars().take(24).collect();
+        card.text(&format!(
+            "REPLAY {shown}… (full token in replay_token; rerun with airgap replay <token>)"
+        ));
+    }
     card.divider();
     let stdout_truncated = value["stdout_truncated"].as_bool() == Some(true);
     let stderr_truncated = value["stderr_truncated"].as_bool() == Some(true);
@@ -874,6 +880,19 @@ mod tests {
         assert!(
             !flat(&sandbox(&json!({"exit_code":0,"stdout":"","passed":true}))).contains("RUNS")
         );
+    }
+
+    #[test]
+    fn replay_tokens_get_a_short_line_on_sandbox_cards() {
+        let prefix = format!("agv1_{}", "a".repeat(19));
+        let token = format!("{prefix}tail");
+        let value = json!({"exit_code":0,"stdout":"","passed":true,"replay_token":token});
+        let out = sandbox(&value);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(text.contains(&format!("REPLAY {prefix}…")), "{text}");
+        assert!(!text.contains("tail"), "{text}");
+        assert!(!flat(&sandbox(&json!({"exit_code":0,"passed":true}))).contains("REPLAY"));
     }
 
     #[test]

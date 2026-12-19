@@ -6,6 +6,7 @@ const HELP: &str = "Usage: airgap <command>
   setup      Register airgap with Claude Code, Cursor, VS Code and Droid
   doctor     Check version, backend, keys, honeytokens and clients
   exec       Run a command or a warm session in a fresh sandbox
+  replay     Decode a sandbox replay token and rerun it in a fresh VM
   verify-pr  Verify a GitHub pull request and comment the result card
   honeypot   Show or rotate the honeytoken tripwire
   verify-receipt  Check a receipt file's digest and ed25519 signature
@@ -22,6 +23,7 @@ fn main() -> anyhow::Result<()> {
         Some("honeypot") => return airgap::honeypot::run(&args[1..]),
         Some("verify-receipt") => return airgap::receipt::run(&args[1..]),
         Some("exec") => std::process::exit(exec::run(&args[1..])?),
+        Some("replay") => std::process::exit(airgap::replay::run(&args[1..])?),
         Some("verify-pr") => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()

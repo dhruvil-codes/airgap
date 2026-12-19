@@ -306,6 +306,7 @@ fn dir_request(
         sandbox_id,
         network: None,
         include_binary,
+        replay: None,
     }
 }
 

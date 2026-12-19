@@ -178,7 +178,7 @@ impl Receipt {
 
 /// Reads `AIRGAP_RECEIPT_KEY` from the process environment only; workspace `.env` files are
 /// never loaded into it.
-fn signing_key() -> Result<Option<SigningKey>> {
+pub(crate) fn signing_key() -> Result<Option<SigningKey>> {
     let Ok(raw) = std::env::var("AIRGAP_RECEIPT_KEY") else {
         return Ok(None);
     };
@@ -190,7 +190,7 @@ fn signing_key() -> Result<Option<SigningKey>> {
     Ok(Some(SigningKey::from_bytes(&seed)))
 }
 
-fn decode_key(raw: &str) -> Result<[u8; 32]> {
+pub(crate) fn decode_key(raw: &str) -> Result<[u8; 32]> {
     let raw = raw.trim();
     let bytes = if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         (0..32)

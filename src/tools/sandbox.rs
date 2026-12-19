@@ -75,6 +75,10 @@ pub struct SandboxRequest {
     /// exclusions and limits. Defaults to true for those sources; false skips them and lists
     /// them in `skipped_binary_files`. Inline `files` are always UTF-8 text.
     pub include_binary: Option<bool>,
+    /// Return a `replay_token` that reruns this run's inputs: source, snapshot digest,
+    /// command, image, network, seed, repeat and timeout. Records only fresh runs from dir,
+    /// git_ref or no source; no token when a recorded input looks like a secret.
+    pub replay: Option<bool>,
 }
 
 /// Result of `airgap_sandbox_run`; the kept-sandbox fields appear only when the VM stays open.
@@ -89,6 +93,9 @@ pub struct RunResult {
     /// True when stdout or stderr was shortened to `max_output_chars`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub output_compacted: bool,
+    /// With `replay: true`: an `agv1_` token that reruns this run's inputs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay_token: Option<String>,
     #[serde(flatten)]
     pub checks: RunChecks,
 }
@@ -240,6 +247,30 @@ pub async fn run(
     request: SandboxRequest,
     default_timeout: u64,
 ) -> Result<RunResult> {
+    run_with(agentbox, request, default_timeout, None).await
+}
+
+/// Runs a request from a replay token; the resolved snapshot must match `expected_snapshot`
+/// or nothing is uploaded.
+pub async fn run_checked(
+    agentbox: &AgentBox,
+    request: SandboxRequest,
+    default_timeout: u64,
+    expected_snapshot: Option<&str>,
+) -> Result<RunResult> {
+    ensure!(
+        request.replay.is_none(),
+        "a replay rerun cannot issue another replay token"
+    );
+    run_with(agentbox, request, default_timeout, expected_snapshot).await
+}
+
+async fn run_with(
+    agentbox: &AgentBox,
+    request: SandboxRequest,
+    default_timeout: u64,
+    expected_snapshot: Option<&str>,
+) -> Result<RunResult> {
     let scoped = (*agentbox)
         .clone()
         .with_network(request.network.clone().unwrap_or_default());
@@ -255,16 +286,37 @@ pub async fn run(
     let nonce = wrapper.as_ref().map(|wrapper| wrapper.nonce().to_owned());
     let command = match wrapper {
         Some(wrapper) => wrapper.finish(request.seed),
-        None => request.command,
+        None => request.command.clone(),
     };
+    let replay = request.replay == Some(true);
+    if replay {
+        ensure!(
+            request.files.is_none()
+                && request.sandbox_id.is_none()
+                && request.keep_alive_secs.is_none(),
+            "no replay token: replay records a fresh run from dir, git_ref or no source and cannot be combined with files, sandbox_id or keep_alive_secs"
+        );
+    }
     let snapshot = resolve_run_snapshot(
-        request.files,
+        request.files.clone(),
         request.dir.as_deref(),
         request.git_ref.as_deref(),
         request.include_binary,
     )?;
     let manifest = snapshot.manifest();
+    if let Some(expected) = expected_snapshot {
+        ensure!(
+            crate::replay::snapshot_sha256(&snapshot) == expected,
+            "the current snapshot no longer matches the replay token's SHA-256 digest; nothing was run"
+        );
+    }
     let timeout = request.timeout_secs.unwrap_or(default_timeout);
+    let replay_token = replay
+        .then(|| {
+            crate::replay::issue_for_run(crate::replay::Spec::new(&request, &snapshot, timeout))
+        })
+        .transpose()?
+        .flatten();
     let limit = output_limit(request.max_output_chars)?;
     let (execution, sandbox) = match (request.sandbox_id, request.keep_alive_secs) {
         (Some(id), keep_alive) => {
@@ -299,6 +351,7 @@ pub async fn run(
         execution,
         sandbox,
         manifest,
+        replay_token,
         output_compacted,
         checks,
     })
@@ -542,6 +595,7 @@ pub async fn verify(
                     repeat: None,
                     seed: None,
                     include_binary: None,
+                    replay: None,
                 },
                 default_timeout,
             )

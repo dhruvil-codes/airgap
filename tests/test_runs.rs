@@ -19,6 +19,7 @@ use wiremock::{
     Mock, MockServer, Request, ResponseTemplate,
 };
 
+use anyhow::Context as _;
 use common::{config, forbid_template_deletion, no_templates, LastScript, COMMAND_ARCHIVE};
 
 const DIFF: &str = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
@@ -152,6 +153,7 @@ fn sandbox_request(repeat: Option<u8>, seed: Option<u32>) -> SandboxRequest {
         repeat,
         seed,
         include_binary: None,
+        replay: None,
     }
 }
 
@@ -474,5 +476,86 @@ async fn verify_without_prove_fix_reports_no_verdict() {
         "{value}"
     );
     assert!(result.evidence_receipt.verdict.is_none());
+    agent.shutdown().await;
+}
+#[tokio::test]
+async fn sandbox_run_with_replay_issues_a_token_for_a_discovered_source() {
+    let server = MockServer::start().await;
+    wrapper_sandbox(&server, plan(&[])).await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        temp.path().join("Cargo.toml"),
+        "[package]\nname = \"demo\"\n",
+    )
+    .unwrap();
+    let request = SandboxRequest {
+        command: "cargo test".into(),
+        files: None,
+        dir: Some(".".into()),
+        git_ref: None,
+        image: None,
+        timeout_secs: Some(10),
+        keep_alive_secs: None,
+        sandbox_id: None,
+        network: None,
+        max_output_chars: None,
+        repeat: None,
+        seed: None,
+        include_binary: None,
+        replay: Some(true),
+    };
+    let previous = std::env::current_dir().unwrap();
+    std::env::set_current_dir(temp.path()).unwrap();
+    let outcome = async {
+        let result = run(&agent, request, 10).await?;
+        let token = result.replay_token.as_deref().context("no token")?;
+        let (spec, signer) = airgap::replay::decode(token, None)?;
+        let snapshot = airgap::tools::sandbox::resolve_run_snapshot(None, Some("."), None, None)?;
+        anyhow::Ok((result, spec, signer, snapshot))
+    }
+    .await;
+    std::env::set_current_dir(previous).unwrap();
+    let (result, spec, signer, snapshot) = outcome.unwrap();
+    assert!(signer.is_none());
+    assert_eq!(spec.command, "cargo test");
+    assert_eq!(spec.dir.as_deref(), Some("."));
+    assert_eq!(spec.timeout_secs, 10);
+    assert_eq!(spec.snapshot, airgap::replay::snapshot_sha256(&snapshot));
+    assert!(result.replay_token.as_deref().unwrap().starts_with("agv1_"));
+    let value = serde_json::to_value(&result).unwrap();
+    assert!(value["replay_token"].as_str().unwrap().starts_with("agv1_"));
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn replay_is_refused_for_inline_files_and_a_stale_snapshot_digest() {
+    let bare = MockServer::start().await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&bare));
+    let request = SandboxRequest {
+        replay: Some(true),
+        files: Some(Files::from([("a".into(), "b".into())])),
+        ..sandbox_request(None, None)
+    };
+    let error = run(&agent, request, 10).await.err().unwrap().to_string();
+    assert!(
+        error.contains("no replay token: replay records a fresh run"),
+        "{error}"
+    );
+    let request = SandboxRequest {
+        command: "true".into(),
+        files: None,
+        dir: None,
+        git_ref: None,
+        replay: None,
+        ..sandbox_request(None, None)
+    };
+    let error = airgap::tools::sandbox::run_checked(&agent, request, 10, Some(&"0".repeat(64)))
+        .await
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("no longer matches"), "{error}");
+    assert!(bare.received_requests().await.unwrap().is_empty());
     agent.shutdown().await;
 }
