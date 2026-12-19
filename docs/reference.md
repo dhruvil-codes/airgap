@@ -142,7 +142,12 @@ The loader searches the current directory and four parents. In each directory it
 | `GMI_MODEL` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 | `GMI_AGENTBOX_BASE_URL` | `https://api.gmi-serving.com/v1/agents` |
 | `GMI_MAAS_BASE_URL` | `https://api.gmi-serving.com/v1` |
-| `AIRGAP_SANDBOX_BACKEND` | `agentbox` (default), `e2b` or `docker`. See [sandbox backends](#sandbox-backends) |
+| `AIRGAP_SANDBOX_BACKEND` | `agentbox` (default), `e2b`, `docker`, `podman`, `apple` or `ssh`. See [sandbox backends](#sandbox-backends) |
+| `AIRGAP_DOCKER_RUNTIME` | Optional OCI runtime for `docker`, `podman` and `ssh` docker mode, e.g. `runsc` (gVisor) or `kata-runtime` (Kata Containers) |
+| `AIRGAP_SSH_HOST` | `host` or `user@host`, required with `AIRGAP_SANDBOX_BACKEND=ssh` |
+| `AIRGAP_SSH_PORT` | Optional SSH port |
+| `AIRGAP_SSH_KEY` | Optional path to the SSH private key file |
+| `AIRGAP_SSH_MODE` | `docker` (default) or `direct`. Direct mode is not isolation |
 | `E2B_API_KEY` | E2B API key, required with `AIRGAP_SANDBOX_BACKEND=e2b` |
 | `AIRGAP_E2B_TEMPLATE` | `base`. E2B template every sandbox starts from |
 | `E2B_API_URL` | `https://api.e2b.app` |
@@ -164,13 +169,29 @@ At most four sandbox jobs and four inference requests run concurrently. Saturate
 | --- | --- | --- | --- |
 | `agentbox` (default) | `GMI_AGENTBOX_API_KEY` | GMI Cloud microVM | Any container image; a template is built once per image |
 | `e2b` | `E2B_API_KEY` | E2B Firecracker microVM | Always `AIRGAP_E2B_TEMPLATE` (default `base`) |
-| `docker` | A running Docker daemon and `docker` on `PATH` | Local container that **shares your kernel** | Any image Docker can pull |
+| `docker` | A running Docker daemon and `docker` on `PATH` | Local container that **shares your kernel** (unless `AIRGAP_DOCKER_RUNTIME` says otherwise) | Any image Docker can pull |
+| `podman` | `podman` on `PATH` (and a running `podman machine` on macOS or Windows) | Local container with the Docker flags; **shares your kernel** unless a runtime is set | Any image Podman can pull |
+| `apple` | macOS with Apple's [`container`](https://github.com/apple/container) CLI and `container system start` | One lightweight VM with its own kernel per container | Any image the CLI can pull |
+| `ssh` | `ssh` on `PATH`, `AIRGAP_SSH_HOST`, key-based login, and Docker on the host for docker mode | docker mode: container on the remote host that shares **that host's** kernel; direct mode: **no isolation** | docker mode: any image; direct mode: whatever the host has installed |
 
-`airgap_sandbox_run` and `airgap_verify_pr` take a `network` policy: `"open"` (the default), `"none"`, or an allowlist such as `{"allow": ["registry.npmjs.org", "*.github.com"]}`. Enforcement depends on the backend: GMI AgentBox exposes no egress control and rejects anything but `"open"`; Docker starts a `"none"` container with `--network none` and rejects allowlists; E2B maps `"none"` to `allow_internet_access: false` and an allowlist to `network.allowOut` with `denyOut: ["0.0.0.0/0"]`. A backend that cannot enforce the requested policy fails the call instead of running with open network. A kept sandbox keeps the policy it was created with; reuse through `sandbox_id` rejects a non-open `network` request, and `image` cannot change.
+`airgap_sandbox_run` and `airgap_verify_pr` take a `network` policy: `"open"` (the default), `"none"`, or an allowlist such as `{"allow": ["registry.npmjs.org", "*.github.com"]}`. Enforcement depends on the backend: GMI AgentBox, `apple` and `ssh` direct mode expose no egress control and reject anything but `"open"`; Docker, Podman and `ssh` docker mode start a `"none"` container with `--network none` and reject allowlists; E2B maps `"none"` to `allow_internet_access: false` and an allowlist to `network.allowOut` with `denyOut: ["0.0.0.0/0"]`. A backend that cannot enforce the requested policy fails the call instead of running with open network. A kept sandbox keeps the policy it was created with; reuse through `sandbox_id` rejects a non-open `network` request, and `image` cannot change.
 
 E2B runs templates, not container images, so the `image` argument and image auto-detection do not apply there. Results then carry a `sandbox_note` naming the template that ran. Build a custom E2B template with the toolchains you need (for example Rust) and set `AIRGAP_E2B_TEMPLATE` to it. Commands run as `root` through envd. Kept sandboxes are created with E2B's 3600-second timeout, which matches the Hobby plan's maximum runtime.
 
 The `docker` backend is for trying airgap without a cloud account. Each container is started with `--rm`, no volumes or bind mounts, no host environment variables, `--cap-drop ALL` plus the few capabilities package managers need as root, `no-new-privileges`, 2 CPUs, 4 GiB of memory and 1024 processes. It keeps the default bridge network, so commands have outbound internet unless the call passes `network: "none"`, which starts the container with `--network none`. A container still shares the host kernel and Docker daemon, so a kernel or container escape reaches your machine. Results carry a `sandbox_note` saying so, and `airgap serve` refuses to start with this backend.
+
+`podman` uses the same flags as `docker` with the `podman` binary, so the same limits and caveats apply.
+
+`AIRGAP_DOCKER_RUNTIME` passes an OCI runtime to `docker run --runtime` (or to Podman's global `--runtime` option), for example `runsc` for gVisor or `kata-runtime` for Kata Containers. The runtime must already be installed and registered with the engine. gVisor runs a user-space kernel that intercepts the container's system calls; it narrows the host kernel's attack surface but is not a VM. Kata runs each container in a lightweight VM with its own guest kernel. airgap does not verify which runtime actually ran, so `airgap serve` still refuses `docker` and `podman` with any runtime. Only plain runtime names (letters, digits, `.`, `-`, `_`) are accepted.
+
+The `apple` backend drives Apple's `container` CLI on macOS: `container run --detach --rm --name airgap-<id>`, then `container exec` and `container delete --force`. Each container runs in its own lightweight VM, so it does not share the Mac's kernel. It only accepts network `"open"`, starts with 2 CPUs and 4 GiB of memory, and fails with a clear error on other operating systems.
+
+The `ssh` backend runs on any Linux host through your `ssh` client with `BatchMode=yes`, `StrictHostKeyChecking=accept-new`, `ConnectTimeout=15` and agent, X11 and port forwarding off. Set up key-based login first; airgap never prompts and never puts a secret on the command line (`AIRGAP_SSH_KEY` is a file path passed to `ssh -i`). Files are streamed over stdin.
+
+- `AIRGAP_SSH_MODE=docker` (default) runs the same hardened `docker run` as the local backend on the remote host, including `--network none` and `AIRGAP_DOCKER_RUNTIME`. The SSH user must be able to run `docker` there. The container shares the remote host's kernel, so use a dedicated host.
+- `AIRGAP_SSH_MODE=direct` creates a fresh `/tmp/airgap.XXXXXXXXXX` directory, maps `/workspace`, `/root` and `/tmp` paths in airgap's commands under it, and runs commands with `timeout` as the SSH user. **This is not isolation**: the code can read and change anything that user can. Every run prints a warning, results carry a `sandbox_note`, the `image` argument is ignored, only network `"open"` is accepted, and `airgap serve` refuses this mode. The host needs `sh`, `mktemp`, `tar` and GNU `timeout`.
+
+The SSH settings and `AIRGAP_DOCKER_RUNTIME` are read only from the process environment, like the backend choice.
 
 ## Cleanup and evidence
 

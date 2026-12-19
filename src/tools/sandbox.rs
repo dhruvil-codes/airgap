@@ -54,7 +54,8 @@ pub struct SandboxRequest {
     /// `network` cannot change.
     pub sandbox_id: Option<String>,
     /// Egress policy for a new sandbox: "open" (default), "none", or {"allow": ["registry.npmjs.org"]}.
-    /// GMI AgentBox supports only "open"; Docker supports "open" and "none"; E2B supports all three.
+    /// GMI AgentBox, Apple and SSH direct mode support only "open"; Docker, Podman and SSH docker
+    /// mode support "open" and "none"; E2B supports all three.
     /// A backend that cannot enforce the policy fails the call instead of running with open network.
     pub network: Option<NetworkPolicy>,
     /// Cap on returned characters per output stream (1000..=1000000, default 20000). Longer output

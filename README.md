@@ -158,7 +158,16 @@ claude plugin install airgap@useairgap
 
 If you also run `airgap setup` for Claude Code, remove one of the two `airgap` server entries.
 
-**No GMI account?** Set `AIRGAP_SANDBOX_BACKEND=e2b` with `E2B_API_KEY` to run sandboxes on [E2B](https://e2b.dev), or `AIRGAP_SANDBOX_BACKEND=docker` to try airgap with local Docker containers. Docker containers share your machine's kernel, so treat that mode as a trial, not an isolation boundary. See [sandbox backends](docs/reference.md#sandbox-backends).
+**No GMI account?** Pick another backend with `AIRGAP_SANDBOX_BACKEND`. See [sandbox backends](docs/reference.md#sandbox-backends) for details.
+
+| Backend | Runs on | Isolation |
+| --- | --- | --- |
+| `agentbox` (default) | GMI Cloud (`GMI_AGENTBOX_API_KEY`) | Disposable microVM |
+| `e2b` | [E2B](https://e2b.dev) (`E2B_API_KEY`) | Disposable Firecracker microVM |
+| `docker` | Local Docker | Container sharing your kernel (trial mode); `AIRGAP_DOCKER_RUNTIME=runsc` or `kata-runtime` adds gVisor or Kata |
+| `podman` | Local Podman | Same as `docker` |
+| `apple` | macOS with Apple's `container` CLI | One lightweight VM per container |
+| `ssh` | Any Linux host (`AIRGAP_SSH_HOST`) | `AIRGAP_SSH_MODE=docker` (default): container on that host; `direct`: none, only keeps code off this machine |
 
 If no release is published yet, or you prefer source, use Cargo (Rust 1.89+ and a native linker):
 
@@ -340,7 +349,7 @@ jobs:
 - GMI sandboxes have outbound internet by default. `airgap_sandbox_run` and `airgap_verify_pr` accept a `network` policy (`open`, `none` or an allowlist) on backends that can enforce it. "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.
 - Files you send to a sandbox or model leave your machine. Sandbox snapshots are uploaded unchanged; injection-scan text and audit sources are redacted first.
 - Provider base URLs and the sandbox backend are read only from the process environment, so a cloned repository's `.env` cannot redirect your keys or switch you to local Docker.
-- The `docker` backend runs commands in local containers with no host mounts and capped resources, but they share your kernel. It is not available under `airgap serve`.
+- The `docker` and `podman` backends run commands in local containers with no host mounts and capped resources, but they share your kernel unless `AIRGAP_DOCKER_RUNTIME` selects gVisor or Kata. They are not available under `airgap serve`, and neither is `ssh` direct mode, which is not isolation.
 - Scanners and model verdicts can be wrong. Receipts are SHA-256 integrity records; set `AIRGAP_RECEIPT_KEY` to sign them with ed25519 and pin the signer with `airgap verify-receipt --public-key`. A signature proves possession of the key, not that remote execution occurred.
 
 Read the [threat model](docs/security-model.md) and the [security policy](SECURITY.md) before relying on it.
@@ -371,7 +380,7 @@ The manifest-only baseline scored 19/20. Main accepts `cargo_build_rs` to tell `
 Yes. airgap is open source (MIT OR Apache-2.0). Local secret redaction, supply-chain heuristics, prompt-injection heuristics, and honeytokens cost $0. Cloud microVMs bill to your own GMI Cloud or E2B account.
 
 **Do I need a GMI account?**
-No. Local scanners and honeytokens work with zero API keys. For sandboxes, you can use GMI Cloud AgentBox v2 (default), E2B Firecracker (`AIRGAP_SANDBOX_BACKEND=e2b` with `E2B_API_KEY`), or local Docker trial mode (`AIRGAP_SANDBOX_BACKEND=docker`).
+No. Local scanners and honeytokens work with zero API keys. For sandboxes, you can use GMI Cloud AgentBox v2 (default), E2B Firecracker (`AIRGAP_SANDBOX_BACKEND=e2b` with `E2B_API_KEY`), local Docker or Podman trial mode (`AIRGAP_SANDBOX_BACKEND=docker` or `podman`), Apple containers on macOS (`apple`), or your own Linux host over SSH (`ssh`).
 
 **Does it work offline?**
 Local secret redaction, supply-chain heuristics, prompt-injection heuristics, honeytokens, and the local Docker trial backend run without cloud calls. Cloud microVMs and GMI MaaS model classification require internet access.
