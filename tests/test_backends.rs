@@ -419,7 +419,7 @@ async fn docker_allowlists_fail_closed_before_any_container_starts() {
             error.contains("cannot enforce an egress allowlist"),
             "{error}"
         );
-        assert!(error.contains("allowlist e2b only"), "{error}");
+        assert!(error.contains("allowlist e2b, daytona"), "{error}");
     }
 }
 
@@ -449,5 +449,186 @@ async fn e2b_network_policy_is_sent_to_the_create_endpoint() {
         for (key, value) in expected.as_object().unwrap() {
             assert_eq!(&body[key], value, "{key}");
         }
+    }
+}
+
+fn daytona_config(server: &MockServer) -> Config {
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "daytona".into(),
+    )]))
+    .unwrap();
+    config.daytona_api_url = server.uri();
+    config.daytona_toolbox_url = format!("{}/toolbox", server.uri());
+    config.daytona_key = Some("daytona-test-key".into());
+    config
+}
+
+async fn daytona_provider(server: &MockServer) {
+    let toolbox_url = format!("{}/custom-toolbox", server.uri());
+    Mock::given(method("POST"))
+        .and(path("/sandbox"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "id": "daytona-box",
+            "state": "creating",
+        })))
+        .mount(server)
+        .await;
+    let poll_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let polls = poll_count.clone();
+    Mock::given(method("GET"))
+        .and(path("/sandbox/daytona-box"))
+        .respond_with(move |_req: &Request| {
+            let n = polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "id": "daytona-box",
+                    "state": "starting",
+                }))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "id": "daytona-box",
+                    "state": "started",
+                    "toolboxProxyUrl": toolbox_url,
+                }))
+            }
+        })
+        .mount(server)
+        .await;
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
+    Mock::given(method("POST"))
+        .and(path("/custom-toolbox/daytona-box/files/upload-v2"))
+        .respond_with(move |request: &Request| {
+            if query_path(request) == COMMAND_ARCHIVE {
+                *recorded.lock().unwrap() = archived_script(request);
+            }
+            ResponseTemplate::new(200).set_body_json(json!({"ok": true}))
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/custom-toolbox/daytona-box/process/execute"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            let mut command = body["command"].as_str().unwrap().to_owned();
+            if command == RUN_COMMAND_SCRIPT {
+                command = script.lock().unwrap().clone();
+            }
+            if command.contains("fail-run") {
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"exitCode": 3, "result": "daytona failed\n"}))
+            } else if command.contains("tar -xzf") {
+                ResponseTemplate::new(200).set_body_json(json!({"exitCode": 0, "result": ""}))
+            } else {
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"exitCode": 0, "result": "hello from daytona\n"}))
+            }
+        })
+        .mount(server)
+        .await;
+    let delete_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("DELETE"))
+        .and(path("/sandbox/daytona-box"))
+        .respond_with(move |_req: &Request| {
+            if delete_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(503)
+            } else {
+                ResponseTemplate::new(204)
+            }
+        })
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn daytona_run_polls_readiness_uploads_executes_and_deletes_with_retry() {
+    let server = MockServer::start().await;
+    daytona_provider(&server).await;
+    let mut cfg = daytona_config(&server);
+    cfg.daytona_snapshot = Some("daytona-medium".into());
+
+    let execution = agentbox(cfg)
+        .run("python main.py".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 0);
+    assert!(execution.passed);
+    assert_eq!(execution.stdout, "hello from daytona\n");
+    assert!(execution
+        .sandbox_note
+        .as_deref()
+        .unwrap()
+        .contains("snapshot daytona-medium"));
+
+    let created = requests(&server, "POST", "/sandbox").await;
+    assert_eq!(created.len(), 1);
+    assert_eq!(
+        header(&created[0], "authorization"),
+        "Bearer daytona-test-key"
+    );
+    let body: Value = created[0].body_json().unwrap();
+    assert_eq!(body["user"], "root");
+    assert_eq!(body["snapshot"], "daytona-medium");
+    assert_eq!(body["autoDeleteInterval"], 0);
+    assert!(body["ttlMinutes"].as_u64().unwrap() >= 4);
+
+    let polls = requests(&server, "GET", "/sandbox/daytona-box").await;
+    assert_eq!(polls.len(), 2);
+
+    let uploads = requests(
+        &server,
+        "POST",
+        "/custom-toolbox/daytona-box/files/upload-v2",
+    )
+    .await;
+    assert_eq!(uploads.len(), 2);
+    assert_eq!(
+        header(&uploads[0], "authorization"),
+        "Bearer daytona-test-key"
+    );
+    let script = archived_script(&uploads[1]);
+    assert!(script.contains("cd /workspace") && script.contains("python main.py"));
+
+    let deletes = requests(&server, "DELETE", "/sandbox/daytona-box").await;
+    assert_eq!(deletes.len(), 2, "retried once after 503");
+}
+
+#[tokio::test]
+async fn daytona_network_policies_and_nonzero_exit_work() {
+    for (policy, expected_key, expected_val) in [
+        (
+            NetworkPolicy::Mode(NetworkMode::None),
+            "networkBlockAll",
+            json!(true),
+        ),
+        (
+            NetworkPolicy::Allow(NetworkAllowlist {
+                allow: vec!["preset:npm".into()],
+            }),
+            "domainAllowList",
+            json!("registry.npmjs.org,registry.yarnpkg.com"),
+        ),
+        (
+            NetworkPolicy::Allow(NetworkAllowlist {
+                allow: vec!["1.1.1.1".into()],
+            }),
+            "networkAllowList",
+            json!("1.1.1.1/32"),
+        ),
+    ] {
+        let server = MockServer::start().await;
+        daytona_provider(&server).await;
+        let execution = agentbox(daytona_config(&server))
+            .with_network(policy)
+            .run("fail-run".into(), files(), None, 30)
+            .await
+            .unwrap();
+        assert_eq!(execution.exit_code, 3);
+        assert!(!execution.passed);
+        assert_eq!(execution.stdout, "daytona failed\n");
+        let created = requests(&server, "POST", "/sandbox").await;
+        let body: Value = created[0].body_json().unwrap();
+        assert_eq!(body[expected_key], expected_val, "{expected_key}");
     }
 }

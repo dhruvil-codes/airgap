@@ -6,6 +6,7 @@
 //! `gmi::agentbox` and the async functions here reject `Backend::AgentBox`.
 
 pub mod apple;
+pub mod daytona;
 pub mod docker;
 pub mod e2b;
 pub mod ssh;
@@ -28,6 +29,18 @@ const AGENTBOX_IN_ORCHESTRATOR: &str = "GMI AgentBox sandbox steps run in gmi::a
 pub struct SandboxHandle {
     pub id: String,
     pub token: Option<String>,
+    /// Optional per-sandbox runtime or toolbox proxy URL returned at creation or readiness.
+    pub endpoint: Option<String>,
+}
+
+impl SandboxHandle {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            token: None,
+            endpoint: None,
+        }
+    }
 }
 
 /// A finished command before redaction and pass/fail evaluation.
@@ -56,7 +69,7 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
         && !network.is_open()
     {
         bail!(
-            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" agentbox, e2b, docker, podman, apple, ssh; \"none\" e2b, docker, podman, ssh (docker mode); allowlist e2b only. Use AIRGAP_SSH_MODE=docker or omit network.",
+            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, docker, podman, ssh (docker mode); allowlist e2b, daytona. Use AIRGAP_SSH_MODE=docker or omit network.",
             network.describe()
         );
     }
@@ -83,6 +96,7 @@ pub async fn launch(
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::create(client, config, lifetime_secs, network).await,
+        Backend::Daytona => daytona::create(client, config, lifetime_secs, network).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.launch(image, lifetime_secs, network).await
         }
@@ -92,9 +106,14 @@ pub async fn launch(
 }
 
 /// Waits until a launched sandbox accepts uploads and commands.
-pub async fn wait_ready(config: &Config, _sandbox: &SandboxHandle) -> Result<()> {
+pub async fn wait_ready(
+    client: &Client,
+    config: &Config,
+    sandbox: &mut SandboxHandle,
+) -> Result<()> {
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
+        Backend::Daytona => daytona::wait_ready(client, config, sandbox).await,
         // These return only once the sandbox runs.
         Backend::E2b | Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => Ok(()),
     }
@@ -113,6 +132,9 @@ pub async fn upload(
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => {
             e2b::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
+        }
+        Backend::Daytona => {
+            daytona::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
         }
         Backend::Docker | Backend::Podman => {
             engine(config)?.upload(sandbox, remote_path, bytes).await
@@ -133,6 +155,7 @@ pub async fn execute(
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::execute(client, config, sandbox, command, seconds).await,
+        Backend::Daytona => daytona::execute(client, config, sandbox, command, seconds).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.execute(sandbox, command, seconds).await
         }
@@ -145,6 +168,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
     match config.backend {
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::delete(client, config, sandbox).await,
+        Backend::Daytona => daytona::delete(client, config, sandbox).await,
         Backend::Docker | Backend::Podman => engine(config)?.delete(sandbox).await,
         Backend::Apple => apple::delete(sandbox).await,
         Backend::Ssh => ssh::delete(config, sandbox).await,
@@ -157,6 +181,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
     match config.backend {
         Backend::AgentBox => false,
         Backend::E2b => e2b::reachable(client, config).await,
+        Backend::Daytona => daytona::reachable(client, config).await,
         Backend::Docker | Backend::Podman => match engine(config) {
             Ok(engine) => engine.reachable().await,
             Err(_) => false,
@@ -176,6 +201,10 @@ pub fn compute_ready(config: &Config) -> Result<()> {
         Backend::E2b => ensure!(
             config.e2b_key.is_some(),
             "set E2B_API_KEY for AIRGAP_SANDBOX_BACKEND=e2b"
+        ),
+        Backend::Daytona => ensure!(
+            config.daytona_key.is_some(),
+            "set DAYTONA_API_KEY for AIRGAP_SANDBOX_BACKEND=daytona"
         ),
         Backend::Docker | Backend::Podman => {}
         Backend::Apple => apple::ready()?,
@@ -203,6 +232,10 @@ pub fn describe(config: &Config, image: &str) -> String {
     match config.backend {
         Backend::AgentBox => format!("a fresh {} microVM ({image})", config.instance_type),
         Backend::E2b => format!("a fresh E2B sandbox (template {})", config.e2b_template),
+        Backend::Daytona => match &config.daytona_snapshot {
+            Some(snapshot) => format!("a fresh Daytona sandbox (snapshot {snapshot})"),
+            None => "a fresh Daytona sandbox".into(),
+        },
         Backend::Docker => format!(
             "a local Docker container ({image}); it {}",
             local_boundary(config)
@@ -235,6 +268,12 @@ pub fn note(config: &Config) -> Option<String> {
             "ran in an E2B sandbox from template {}; the image setting applies only to the agentbox and container backends",
             config.e2b_template
         )),
+        Backend::Daytona => Some(match &config.daytona_snapshot {
+            Some(snapshot) => format!(
+                "ran in a Daytona sandbox from snapshot {snapshot}; the image setting applies only to the agentbox and container backends"
+            ),
+            None => "ran in a Daytona sandbox using the default snapshot; set AIRGAP_DAYTONA_SNAPSHOT to choose one".into(),
+        }),
         Backend::Docker => Some(format!(
             "ran in a local Docker container, which {}",
             local_boundary(config)
@@ -272,6 +311,11 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
             "E2B sandboxes",
             "E2B API accepted the key".into(),
             "check E2B_API_KEY and network access to the E2B API",
+        ),
+        Backend::Daytona => (
+            "Daytona sandboxes",
+            "Daytona API accepted the key".into(),
+            "check DAYTONA_API_KEY and network access to the Daytona API",
         ),
         Backend::Docker => (
             "Docker daemon",
@@ -315,7 +359,7 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
 pub fn check_serve(config: &Config) -> Result<()> {
     match config.backend {
         // Apple containers each get their own VM and kernel.
-        Backend::AgentBox | Backend::E2b | Backend::Apple => Ok(()),
+        Backend::AgentBox | Backend::E2b | Backend::Daytona | Backend::Apple => Ok(()),
         // A configured OCI runtime is not verified here, so even gVisor or Kata is refused.
         Backend::Docker | Backend::Podman => bail!(
             "AIRGAP_SANDBOX_BACKEND={} runs commands on this machine and is not available under airgap serve; use agentbox or e2b",
@@ -477,11 +521,8 @@ mod tests {
     async fn agentbox_steps_are_not_dispatched_here() {
         let config = config("agentbox");
         let client = Client::new();
-        let sandbox = SandboxHandle {
-            id: "task".into(),
-            token: None,
-        };
-        assert!(wait_ready(&config, &sandbox).await.is_err());
+        let mut sandbox = SandboxHandle::new("task");
+        assert!(wait_ready(&client, &config, &mut sandbox).await.is_err());
         assert!(execute(&client, &config, &sandbox, "true".into(), 1)
             .await
             .is_err());

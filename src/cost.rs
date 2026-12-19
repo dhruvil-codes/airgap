@@ -13,10 +13,13 @@ const AGENTBOX_HOURLY_USD: [(&str, f64); 3] = [
 // E2B per-second compute for the default 2 vCPU / 4 GiB sandbox, from https://e2b.dev/pricing
 // as recorded in docs/free-tier-and-cost.md (checked 2026-12).
 const E2B_HOURLY_USD: f64 = 0.166;
+// Daytona per-second compute for the default 1 vCPU / 1 GiB sandbox ($0.0504/vCPU-hr +
+// $0.0162/GiB-hr = $0.0666/hr, checked 2026-12).
+const DAYTONA_HOURLY_USD: f64 = 0.0666;
 
 /// True for backends that bill per run; local and self-hosted backends cost nothing here.
 pub fn is_paid(backend: Backend) -> bool {
-    matches!(backend, Backend::AgentBox | Backend::E2b)
+    matches!(backend, Backend::AgentBox | Backend::E2b | Backend::Daytona)
 }
 
 pub fn hourly_rate(backend: Backend, instance_type: &str) -> f64 {
@@ -32,6 +35,7 @@ pub fn hourly_rate(backend: Backend, instance_type: &str) -> f64 {
                     .fold(0.0, f64::max)
             }),
         Backend::E2b => E2B_HOURLY_USD,
+        Backend::Daytona => DAYTONA_HOURLY_USD,
         Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0.0,
     }
 }
@@ -41,7 +45,7 @@ pub fn estimate(backend: Backend, instance_type: &str, duration_ms: u64) -> f64 
     let rate = hourly_rate(backend, instance_type);
     let billed_seconds = match backend {
         Backend::AgentBox => duration_ms.div_ceil(60_000) * 60,
-        Backend::E2b => duration_ms.div_ceil(1000),
+        Backend::E2b | Backend::Daytona => duration_ms.div_ceil(1000),
         Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0,
     };
     round_usd(rate * billed_seconds as f64 / 3600.0)

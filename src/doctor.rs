@@ -309,6 +309,12 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "set E2B_API_KEY, then run airgap setup --yes",
         ),
         key(
+            "Daytona",
+            config.daytona_key.is_some(),
+            config.backend == Backend::Daytona,
+            "set DAYTONA_API_KEY, then run airgap setup --yes",
+        ),
+        key(
             "GitHub",
             config.github_token.is_some(),
             false,

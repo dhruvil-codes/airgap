@@ -238,12 +238,12 @@ async fn initialize_discover_and_call_over_real_stdio() {
     assert_eq!(check["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         check["supported_backends"],
-        json!(["agentbox", "e2b", "docker", "podman", "apple", "ssh"])
+        json!(["agentbox", "e2b", "daytona", "docker", "podman", "apple", "ssh"])
     );
     assert_eq!(check["active_model"], "provider/model");
     assert_eq!(check["timeout_seconds"], 99);
     assert!(check["honeypot_active"].is_boolean() && check["honeypot_tokens"].is_u64());
-    for key in ["agentbox", "maas", "e2b", "github"] {
+    for key in ["agentbox", "maas", "e2b", "daytona", "github"] {
         assert!(check["keys_present"][key].is_boolean(), "{key}");
     }
     client.close().await;

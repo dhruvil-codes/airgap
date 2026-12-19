@@ -122,6 +122,7 @@ pub async fn create(
             .get("envdAccessToken")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        endpoint: None,
     })
 }
 

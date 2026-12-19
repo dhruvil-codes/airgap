@@ -118,6 +118,7 @@ impl Policy {
                     .map(|name| match name.trim().to_ascii_lowercase().as_str() {
                         "agentbox" | "gmi" => Ok(Backend::AgentBox),
                         "e2b" => Ok(Backend::E2b),
+                        "daytona" => Ok(Backend::Daytona),
                         "docker" => Ok(Backend::Docker),
                         "podman" => Ok(Backend::Podman),
                         "apple" => Ok(Backend::Apple),

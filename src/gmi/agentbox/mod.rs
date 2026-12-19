@@ -398,9 +398,10 @@ impl AgentBox {
         };
         // Provisioning gets its own budget: building a new image can take minutes.
         let job = async {
-            let id = self.launch(&image, task_seconds).await?;
+            let mut id = self.launch(&image, task_seconds).await?;
             sandbox = Some(id.clone());
-            self.wait_ready(&id).await?;
+            self.wait_ready(&mut id).await?;
+            sandbox = Some(id.clone());
             self.upload(&id, archive).await?;
             let setup = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
             ensure!(setup.exit_code == 0, "remote workspace extraction failed");
@@ -431,9 +432,10 @@ impl AgentBox {
         let mut sandbox = None;
         let start = Instant::now();
         let job = async {
-            let id = self.launch(&image, seconds + 180).await?;
+            let mut id = self.launch(&image, seconds + 180).await?;
             sandbox = Some(id.clone());
-            self.wait_ready(&id).await?;
+            self.wait_ready(&mut id).await?;
+            sandbox = Some(id.clone());
             self.run_archived(&id, "airgap-run", script, seconds).await
         };
         let result = tokio::select! {
@@ -472,7 +474,7 @@ impl AgentBox {
                     }
                     result => result?,
                 };
-                Ok(SandboxHandle { id, token: None })
+                Ok(SandboxHandle::new(id))
             }
             _ => {
                 backend::launch(
@@ -487,10 +489,10 @@ impl AgentBox {
         }
     }
 
-    async fn wait_ready(&self, sandbox: &SandboxHandle) -> Result<()> {
+    async fn wait_ready(&self, sandbox: &mut SandboxHandle) -> Result<()> {
         match self.config.backend {
             Backend::AgentBox => self.wait_running(&sandbox.id).await,
-            _ => backend::wait_ready(&self.config, sandbox).await,
+            _ => backend::wait_ready(&self.client, &self.config, sandbox).await,
         }
     }
 

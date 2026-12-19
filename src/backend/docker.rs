@@ -182,7 +182,7 @@ impl Engine {
             "{} run returned an invalid container id",
             self.label
         );
-        Ok(SandboxHandle { id, token: None })
+        Ok(SandboxHandle::new(id))
     }
 
     pub async fn upload(

@@ -244,10 +244,7 @@ pub async fn launch(
         "{} returned an unexpected directory",
         step(config, "mktemp")
     );
-    Ok(SandboxHandle {
-        id: dir,
-        token: None,
-    })
+    Ok(SandboxHandle::new(dir))
 }
 
 pub async fn upload(
@@ -482,10 +479,7 @@ mod tests {
         .expect("direct mode must refuse network none")
         .to_string();
         assert!(error.contains("cannot enforce"), "{error}");
-        let foreign = SandboxHandle {
-            id: "/home/user".into(),
-            token: None,
-        };
+        let foreign = SandboxHandle::new("/home/user");
         assert!(delete(&config, &foreign).await.is_err());
         assert!(execute(&config, &foreign, "true".into(), 1).await.is_err());
     }

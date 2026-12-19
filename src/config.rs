@@ -14,6 +14,8 @@ pub const DEFAULT_NODE_IMAGE: &str = "docker.io/library/node:22-bookworm";
 pub const DEFAULT_E2B_API_URL: &str = "https://api.e2b.app";
 pub const DEFAULT_E2B_SANDBOX_URL: &str = "https://sandbox.e2b.app";
 pub const DEFAULT_E2B_TEMPLATE: &str = "base";
+pub const DEFAULT_DAYTONA_API_URL: &str = "https://app.daytona.io/api";
+pub const DEFAULT_DAYTONA_TOOLBOX_URL: &str = "https://proxy.app.daytona.io/toolbox";
 pub const DEFAULT_OSV_API_URL: &str = "https://api.osv.dev";
 
 /// Where sandbox commands run, selected with `AIRGAP_SANDBOX_BACKEND`.
@@ -23,6 +25,8 @@ pub enum Backend {
     AgentBox,
     /// E2B cloud sandboxes, started from one configured template.
     E2b,
+    /// Daytona cloud sandboxes.
+    Daytona,
     /// Local Docker containers. They share the host kernel, so this is a weaker boundary.
     Docker,
     /// Local Podman containers with the same flags as Docker.
@@ -34,9 +38,10 @@ pub enum Backend {
 }
 
 impl Backend {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::AgentBox,
         Self::E2b,
+        Self::Daytona,
         Self::Docker,
         Self::Podman,
         Self::Apple,
@@ -47,12 +52,13 @@ impl Backend {
         match value.trim().to_ascii_lowercase().as_str() {
             "" | "agentbox" | "gmi" => Ok(Self::AgentBox),
             "e2b" => Ok(Self::E2b),
+            "daytona" => Ok(Self::Daytona),
             "docker" => Ok(Self::Docker),
             "podman" => Ok(Self::Podman),
             "apple" => Ok(Self::Apple),
             "ssh" => Ok(Self::Ssh),
             _ => anyhow::bail!(
-                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, docker, podman, apple or ssh"
+                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, daytona, docker, podman, apple or ssh"
             ),
         }
     }
@@ -61,6 +67,7 @@ impl Backend {
         match self {
             Self::AgentBox => "agentbox",
             Self::E2b => "e2b",
+            Self::Daytona => "daytona",
             Self::Docker => "docker",
             Self::Podman => "podman",
             Self::Apple => "apple",
@@ -70,7 +77,7 @@ impl Backend {
 
     /// Backends that need no API key, so a sandbox is always available to the hook.
     pub fn keyless(self) -> bool {
-        !matches!(self, Self::AgentBox | Self::E2b)
+        !matches!(self, Self::AgentBox | Self::E2b | Self::Daytona)
     }
 }
 
@@ -83,6 +90,10 @@ pub struct Config {
     pub e2b_api_url: String,
     pub e2b_sandbox_url: String,
     pub e2b_template: String,
+    pub daytona_key: Option<String>,
+    pub daytona_api_url: String,
+    pub daytona_toolbox_url: String,
+    pub daytona_snapshot: Option<String>,
     /// OCI runtime passed to Docker or Podman, e.g. `runsc` (gVisor) or `kata-runtime`.
     pub docker_runtime: Option<String>,
     /// `host` or `user@host` for the ssh backend.
@@ -143,6 +154,9 @@ impl Config {
                             | "E2B_API_URL"
                             | "E2B_SANDBOX_URL"
                             | "AIRGAP_E2B_TEMPLATE"
+                            | "DAYTONA_API_URL"
+                            | "DAYTONA_TOOLBOX_URL"
+                            | "AIRGAP_DAYTONA_SNAPSHOT"
                             | "AIRGAP_DOCKER_RUNTIME"
                             | "AIRGAP_SSH_HOST"
                             | "AIRGAP_SSH_PORT"
@@ -225,6 +239,16 @@ impl Config {
             e2b_template: get("AIRGAP_E2B_TEMPLATE")
                 .map(|t| t.trim().to_owned())
                 .unwrap_or_else(|| DEFAULT_E2B_TEMPLATE.into()),
+            daytona_key: get("DAYTONA_API_KEY"),
+            daytona_api_url: get("DAYTONA_API_URL")
+                .unwrap_or_else(|| DEFAULT_DAYTONA_API_URL.into())
+                .trim_end_matches('/')
+                .into(),
+            daytona_toolbox_url: get("DAYTONA_TOOLBOX_URL")
+                .unwrap_or_else(|| DEFAULT_DAYTONA_TOOLBOX_URL.into())
+                .trim_end_matches('/')
+                .into(),
+            daytona_snapshot: get("AIRGAP_DAYTONA_SNAPSHOT").map(|s| s.trim().to_owned()),
             docker_runtime: get("AIRGAP_DOCKER_RUNTIME").map(|r| r.trim().to_owned()),
             ssh_host: get("AIRGAP_SSH_HOST").map(|h| h.trim().to_owned()),
             ssh_port: get("AIRGAP_SSH_PORT")
@@ -272,6 +296,8 @@ impl Config {
             &config.maas_base_url,
             &config.e2b_api_url,
             &config.e2b_sandbox_url,
+            &config.daytona_api_url,
+            &config.daytona_toolbox_url,
             &config.osv_api_url,
         ] {
             let url = reqwest::Url::parse(base)
@@ -326,6 +352,15 @@ impl Config {
                         || matches!(b, b'.' | b'-' | b'_' | b'/' | b':')),
             "invalid AIRGAP_E2B_TEMPLATE"
         );
+        if let Some(snapshot) = &config.daytona_snapshot {
+            ensure!(
+                !snapshot.is_empty()
+                    && snapshot.len() <= 200
+                    && snapshot.bytes().all(|b| b.is_ascii_alphanumeric()
+                        || matches!(b, b'.' | b'-' | b'_' | b'/' | b':')),
+                "invalid AIRGAP_DAYTONA_SNAPSHOT"
+            );
+        }
         if let Some(runtime) = &config.docker_runtime {
             crate::backend::docker::validate_runtime(runtime)?;
         }

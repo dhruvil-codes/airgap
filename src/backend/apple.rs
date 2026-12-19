@@ -87,10 +87,7 @@ pub async fn launch(
     if output.exit_code != 0 {
         return Err(failure("container run", &output));
     }
-    Ok(SandboxHandle {
-        id: name,
-        token: None,
-    })
+    Ok(SandboxHandle::new(name))
 }
 
 pub async fn upload(sandbox: &SandboxHandle, remote_path: &str, bytes: Vec<u8>) -> Result<()> {
@@ -207,10 +204,7 @@ mod tests {
 
     #[tokio::test]
     async fn commands_refuse_handles_that_airgap_did_not_create() {
-        let sandbox = SandboxHandle {
-            id: "--all".into(),
-            token: None,
-        };
+        let sandbox = SandboxHandle::new("--all");
         assert!(delete(&sandbox).await.is_err());
         assert!(execute(&sandbox, "true".into(), 1).await.is_err());
     }
