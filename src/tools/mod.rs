@@ -30,6 +30,7 @@ use rmcp::{
 use serde::Serialize;
 
 use crate::{
+    audit_log,
     config::Config,
     gmi::{
         agentbox::{detect_image, AgentBox},
@@ -205,17 +206,28 @@ impl Airgap {
                 detect_image(request.files.as_ref().unwrap_or(&Default::default())).into()
             }
         });
+        let run = audit_log::Run::sandbox(
+            "airgap_sandbox_run",
+            Some(request.command.as_str()),
+            request.git_ref.as_deref(),
+            request.network.as_ref(),
+        );
         summarized(
-            async {
-                anyhow::ensure!(
-                    scope.allow_local_snapshots
-                        || (request.dir.is_none() && request.git_ref.is_none()),
-                    "dir and git_ref snapshots are available only to local stdio callers"
-                );
-                sandbox::run(&scope.agentbox, request, settings.timeout_seconds).await
-            }
-            .await
-            .and_then(|value| self.screen("airgap_sandbox_run", Ok(value))),
+            audited(
+                &scope.config,
+                run,
+                async {
+                    anyhow::ensure!(
+                        scope.allow_local_snapshots
+                            || (request.dir.is_none() && request.git_ref.is_none()),
+                        "dir and git_ref snapshots are available only to local stdio callers"
+                    );
+                    sandbox::run(&scope.agentbox, request, settings.timeout_seconds).await
+                }
+                .await
+                .and_then(|value| self.screen("airgap_sandbox_run", Ok(value))),
+                started,
+            ),
             Summary::Sandbox {
                 environment,
                 instance_type: self.instance_type.clone(),
@@ -260,17 +272,29 @@ impl Airgap {
         let started = Instant::now();
         let scope = self.scope(&extensions);
         let environment = request.image.clone().unwrap_or_else(|| "auto".into());
+        let run = audit_log::Run::sandbox(
+            "airgap_verify_patch",
+            Some(request.test_command.as_str()),
+            request.git_ref.as_deref(),
+            None,
+        );
         summarized(
-            async {
-                anyhow::ensure!(
-                    scope.allow_local_snapshots
-                        || (request.dir.is_none() && request.git_ref.is_none()),
-                    "dir and git_ref snapshots are available only to local stdio callers"
-                );
-                sandbox::verify(&scope.agentbox, request, scope.settings().timeout_seconds).await
-            }
-            .await
-            .and_then(|value| self.screen("airgap_verify_patch", Ok(value))),
+            audited(
+                &scope.config,
+                run,
+                async {
+                    anyhow::ensure!(
+                        scope.allow_local_snapshots
+                            || (request.dir.is_none() && request.git_ref.is_none()),
+                        "dir and git_ref snapshots are available only to local stdio callers"
+                    );
+                    sandbox::verify(&scope.agentbox, request, scope.settings().timeout_seconds)
+                        .await
+                }
+                .await
+                .and_then(|value| self.screen("airgap_verify_patch", Ok(value))),
+                started,
+            ),
             Summary::Verify {
                 environment,
                 instance_type: self.instance_type.clone(),
@@ -306,7 +330,12 @@ impl Airgap {
         } else {
             injection::scan_local(request)
         };
-        summarized(result, Summary::Injection, started)
+        let run = audit_log::Run::local("airgap_scan_injection");
+        summarized(
+            audited(&scope.config, run, result, started),
+            Summary::Injection,
+            started,
+        )
     }
 
     #[tool(
@@ -324,7 +353,12 @@ impl Airgap {
     ) -> CallToolResult {
         let started = Instant::now();
         summarized(
-            crate::check_text(&request.raw_text).map(|_| secrets::redact(&request.raw_text)),
+            audited(
+                &self.base_config,
+                audit_log::Run::local("airgap_redact_secrets"),
+                crate::check_text(&request.raw_text).map(|_| secrets::redact(&request.raw_text)),
+                started,
+            ),
             Summary::Redact,
             started,
         )
@@ -347,7 +381,12 @@ impl Airgap {
         let started = Instant::now();
         let scope = self.scope(&extensions);
         summarized(
-            supply::audit_with_osv(&self.http, &scope.config.osv_api_url, request).await,
+            audited(
+                &scope.config,
+                audit_log::Run::local("airgap_audit_supply"),
+                supply::audit_with_osv(&self.http, &scope.config.osv_api_url, request).await,
+                started,
+            ),
             Summary::Supply,
             started,
         )
@@ -428,19 +467,30 @@ impl Airgap {
         let started = Instant::now();
         let scope = self.scope(&extensions);
         let settings = scope.settings();
+        let run = audit_log::Run::sandbox(
+            "airgap_verify_pr",
+            request.test_command.as_deref(),
+            None,
+            request.network.as_ref(),
+        );
         summarized(
-            self.screen(
-                "airgap_verify_pr",
-                pr::verify_pr(
-                    &self.http,
-                    scope.github_token.as_deref(),
-                    &scope.agentbox,
-                    &scope.maas,
-                    &settings.model,
-                    settings.timeout_seconds,
-                    request,
-                )
-                .await,
+            audited(
+                &scope.config,
+                run,
+                self.screen(
+                    "airgap_verify_pr",
+                    pr::verify_pr(
+                        &self.http,
+                        scope.github_token.as_deref(),
+                        &scope.agentbox,
+                        &scope.maas,
+                        &settings.model,
+                        settings.timeout_seconds,
+                        request,
+                    )
+                    .await,
+                ),
+                started,
             ),
             Summary::PrVerify {
                 instance_type: self.instance_type.clone(),
@@ -462,9 +512,12 @@ impl Airgap {
         extensions: Extensions,
         Parameters(request): Parameters<audit::AuditRequest>,
     ) -> CallToolResult {
+        let started = Instant::now();
         let scope = self.scope(&extensions);
         let settings = scope.settings();
-        result(
+        result(audited(
+            &scope.config,
+            audit_log::Run::sandbox("airgap_audit_repo", None, None, None),
             self.screen(
                 "airgap_audit_repo",
                 audit::audit(
@@ -476,7 +529,8 @@ impl Airgap {
                 )
                 .await,
             ),
-        )
+            started,
+        ))
     }
 }
 
@@ -532,6 +586,19 @@ impl ServerHandler for Airgap {
 
 fn result<T: Serialize>(value: anyhow::Result<T>) -> CallToolResult {
     respond(value, None)
+}
+
+/// Records the run in the local audit log and passes the result through.
+fn audited<T: Serialize>(
+    config: &Config,
+    run: audit_log::Run,
+    value: anyhow::Result<T>,
+    started: Instant,
+) -> anyhow::Result<serde_json::Value> {
+    let value = value.and_then(|value| Ok(serde_json::to_value(value)?));
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    audit_log::record(&run, config, value.as_ref(), elapsed_ms);
+    value
 }
 
 fn summarized<T: Serialize>(

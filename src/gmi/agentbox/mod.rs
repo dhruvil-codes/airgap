@@ -21,6 +21,7 @@ use crate::{
     gmi::response_json,
     honeypot::Honeytokens,
     network::NetworkPolicy,
+    policy::Policy,
     tools::secrets::redact,
 };
 
@@ -88,10 +89,14 @@ pub struct ExecutionResult {
     /// running its template instead of the requested image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_note: Option<String>,
+    /// Estimated provider cost of the sandbox for this run, from `crate::cost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_cost_usd: Option<f64>,
 }
 
 impl AgentBox {
     pub fn new(client: Client, config: Arc<Config>) -> Self {
+        let network = config.policy.default_network();
         Self {
             client,
             config,
@@ -104,7 +109,7 @@ impl AgentBox {
             honeytokens: Arc::new(Honeytokens::load()),
             templates: Arc::default(),
             background_cleanup: false,
-            network: NetworkPolicy::default(),
+            network,
         }
     }
 
@@ -123,6 +128,32 @@ impl AgentBox {
 
     pub fn honeytokens(&self) -> &Honeytokens {
         &self.honeytokens
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.config.policy
+    }
+
+    /// The requested egress policy, or the policy default when the request names none.
+    pub fn with_requested_network(self, requested: Option<NetworkPolicy>) -> Self {
+        let network = requested.unwrap_or_else(|| self.config.policy.default_network());
+        self.with_network(network)
+    }
+
+    fn check_timeout(&self, seconds: u64) -> Result<()> {
+        validate_timeout(seconds)?;
+        self.config.policy.check_timeout(seconds)
+    }
+
+    /// Sets the final duration and the cost estimate for a sandbox started at `start`.
+    fn priced(&self, mut execution: ExecutionResult, start: Instant) -> ExecutionResult {
+        execution.duration_ms = start.elapsed().as_millis() as u64;
+        execution.est_cost_usd = Some(crate::cost::estimate(
+            self.config.backend,
+            &self.config.instance_type,
+            execution.duration_ms,
+        ));
+        execution
     }
 
     /// Sets the egress policy for sandboxes this handle starts.
@@ -245,7 +276,7 @@ impl AgentBox {
         timeout_seconds: u64,
     ) -> Result<ExecutionResult> {
         let files = snapshot.files;
-        validate_timeout(timeout_seconds)?;
+        self.check_timeout(timeout_seconds)?;
         validate_command(&command)?;
         validate_files(&files)?;
         self.check_upload(&command, &files)?;
@@ -299,7 +330,7 @@ impl AgentBox {
         image: String,
         timeout_seconds: u64,
     ) -> Result<ExecutionResult> {
-        validate_timeout(timeout_seconds)?;
+        self.check_timeout(timeout_seconds)?;
         ensure!(
             !script.trim().is_empty() && script.len() <= 128 * 1024 && !script.contains('\0'),
             "script must contain 1..131072 bytes without NUL"
@@ -382,10 +413,7 @@ impl AgentBox {
         };
         let result = result.map(|execution| self.with_note(execution));
         match (keep, result, sandbox) {
-            (true, Ok(mut execution), Some(id)) => {
-                execution.duration_ms = start.elapsed().as_millis() as u64;
-                Ok((execution, Some(id)))
-            }
+            (true, Ok(execution), Some(id)) => Ok((self.priced(execution, start), Some(id))),
             (_, result, sandbox) => self
                 .finalize_job(result, sandbox.as_ref(), start, early)
                 .await
@@ -426,6 +454,9 @@ impl AgentBox {
     /// Starts a sandbox that lives for at most `task_seconds`.
     async fn launch(&self, image: &str, task_seconds: u64) -> Result<SandboxHandle> {
         self.network.validate()?;
+        self.config.policy.check_network(&self.network)?;
+        // Before any paid sandbox starts; fails closed when spend cannot be checked.
+        crate::audit_log::check_budget(&self.config)?;
         backend::check_network(&self.config, &self.network)?;
         match self.config.backend {
             Backend::AgentBox => {
@@ -508,8 +539,7 @@ impl AgentBox {
         // Successful results go back first; failures (tripwires included) wait for the delete.
         if let (true, Some(_), Ok(execution)) = (self.background_cleanup, sandbox, &result) {
             if let Some(sender) = early.take() {
-                let mut execution = execution.clone();
-                execution.duration_ms = start.elapsed().as_millis() as u64;
+                let execution = self.priced(execution.clone(), start);
                 let _ = sender.send(Ok(execution.clone()));
                 let cleanup =
                     tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
@@ -523,8 +553,8 @@ impl AgentBox {
         let cleanup = tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
         let cleanup_failed = !matches!(cleanup, Ok(Ok(())));
         match result {
-            Ok(mut result) => {
-                result.duration_ms = start.elapsed().as_millis() as u64;
+            Ok(result) => {
+                let mut result = self.priced(result, start);
                 if cleanup_failed {
                     result.cleanup_warning = Some(CLEANUP_WARNING.into());
                 }
@@ -614,6 +644,7 @@ impl AgentBox {
             stderr_truncated: raw.stderr_truncated,
             cleanup_warning: None,
             sandbox_note: None,
+            est_cost_usd: None,
         }
     }
 
@@ -705,6 +736,7 @@ impl AgentBox {
                         stderr_truncated,
                         cleanup_warning: None,
                         sandbox_note: None,
+                        est_cost_usd: None,
                     });
                 }
                 tokio::time::sleep(poll_delay(start.elapsed())).await;

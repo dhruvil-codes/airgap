@@ -15,11 +15,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    backend::SandboxHandle,
-    config::{validate_timeout, Config},
-    honeypot::is_tripwire,
-};
+use crate::{backend::SandboxHandle, config::Config, honeypot::is_tripwire};
 
 use super::{
     detached::is_unstopped,
@@ -155,7 +151,7 @@ impl AgentBox {
         keep_alive_secs: u64,
     ) -> Result<(ExecutionResult, KeptSandbox)> {
         let files = snapshot.files;
-        validate_timeout(timeout_seconds)?;
+        self.check_timeout(timeout_seconds)?;
         validate_keep_alive(keep_alive_secs)?;
         validate_command(&command)?;
         validate_files(&files)?;
@@ -263,7 +259,7 @@ impl AgentBox {
         keep_alive_secs: Option<u64>,
     ) -> Result<(ExecutionResult, KeptSandbox)> {
         let files = snapshot.files;
-        validate_timeout(timeout_seconds)?;
+        self.check_timeout(timeout_seconds)?;
         if let Some(seconds) = keep_alive_secs {
             validate_keep_alive(seconds)?;
         }
@@ -364,9 +360,7 @@ impl AgentBox {
             };
             let result = match (result, info) {
                 (Ok(execution), Some(info)) => {
-                    let mut execution = this.with_note(execution);
-                    execution.duration_ms = start.elapsed().as_millis() as u64;
-                    Ok((execution, info))
+                    Ok((this.priced(this.with_note(execution), start), info))
                 }
                 (Ok(_), None) => Err(anyhow::anyhow!("sandbox {id} was closed while the command ran")),
                 (Err(error), Some(_)) => Err(anyhow::anyhow!(

@@ -38,6 +38,9 @@ pub struct Receipt {
     /// Fix-proof verdict, e.g. `PROVEN_FIX`, see `tools::proof::Verdict`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<String>,
+    /// Estimated sandbox cost of the run in USD; absent when no sandbox ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_cost_usd: Option<f64>,
     pub sha256: String,
     /// Base64 ed25519 public key that produced `signature`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -86,6 +89,7 @@ impl Receipt {
             failure_id: None,
             flaky: None,
             verdict: None,
+            est_cost_usd: None,
             sha256: String::new(),
             signer: None,
             signature: None,
@@ -107,10 +111,24 @@ impl Receipt {
         self.flaky = outcome.flaky;
         self.verdict = outcome.verdict;
         self.schema_version = 2;
-        self.sha256 = String::new();
+        self.sha256 = fingerprint(&self.unsigned()?)?;
         self.signer = None;
         self.signature = None;
-        self.sha256 = fingerprint(&self)?;
+        if let Some(key) = signing_key()? {
+            self.sign_with(&key)?;
+        }
+        Ok(self)
+    }
+
+    /// Adds the run's cost estimate, then recomputes the digest and signature to cover it.
+    pub fn with_cost(mut self, est_cost_usd: Option<f64>) -> Result<Self> {
+        if est_cost_usd.is_none() {
+            return Ok(self);
+        }
+        self.est_cost_usd = est_cost_usd;
+        self.sha256 = fingerprint(&self.unsigned()?)?;
+        self.signer = None;
+        self.signature = None;
         if let Some(key) = signing_key()? {
             self.sign_with(&key)?;
         }
@@ -188,6 +206,12 @@ pub(crate) fn signing_key() -> Result<Option<SigningKey>> {
     let seed = decode_key(&raw)
         .context("AIRGAP_RECEIPT_KEY must be a 32-byte ed25519 key in hex or base64")?;
     Ok(Some(SigningKey::from_bytes(&seed)))
+}
+
+pub(crate) fn validate_signing_key(raw: &str) -> Result<()> {
+    decode_key(raw)
+        .map(|_| ())
+        .context("AIRGAP_RECEIPT_KEY must be a 32-byte ed25519 key in hex or base64")
 }
 
 pub(crate) fn decode_key(raw: &str) -> Result<[u8; 32]> {
@@ -281,6 +305,7 @@ mod tests {
             failure_id: None,
             flaky: None,
             verdict: None,
+            est_cost_usd: None,
             sha256: String::new(),
             signer: None,
             signature: None,
@@ -358,6 +383,25 @@ mod tests {
         tampered.failure_id = Some("fail_ffffffffffffffff".into());
         assert!(!tampered.verify().unwrap());
         assert!(tampered.verify_signature(None).is_err());
+    }
+
+    #[test]
+    fn cost_is_covered_by_the_digest_and_signature() {
+        let receipt = sample().with_cost(None).unwrap();
+        assert!(receipt.est_cost_usd.is_none());
+        let priced = sample().with_cost(Some(0.0028)).unwrap();
+        assert_eq!(priced.est_cost_usd, Some(0.0028));
+        assert_ne!(priced.sha256, sample().sha256);
+        assert!(priced.verify().unwrap());
+        let mut signed = priced.clone();
+        signed.sign_with(&key()).unwrap();
+        assert!(signed.verify_signature(None).unwrap().is_some());
+        let mut tampered = signed.clone();
+        tampered.est_cost_usd = Some(0.0);
+        assert!(!tampered.verify().unwrap());
+        let parsed: Receipt =
+            serde_json::from_str(&serde_json::to_string(&signed).unwrap()).unwrap();
+        assert!(parsed.verify_signature(None).unwrap().is_some());
     }
 
     #[test]

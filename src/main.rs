@@ -11,6 +11,8 @@ const HELP: &str = "Usage: airgap <command>
   honeypot   Show or rotate the honeytoken tripwire
   scrub-transcripts  Redact secrets in Claude Code and Droid session transcripts
   verify-receipt  Check a receipt file's digest and ed25519 signature
+  audit-log  Verify or export the local audit log (jsonl or SARIF)
+  usage      Show this month's runs and estimated sandbox cost
   serve      Serve MCP over Streamable HTTP for remote hosting
   --mcp      Serve MCP over stdio (the default with no command)
 
@@ -24,6 +26,8 @@ fn main() -> anyhow::Result<()> {
         Some("honeypot") => return airgap::honeypot::run(&args[1..]),
         Some("scrub-transcripts") => return airgap::scrub::run(&args[1..]),
         Some("verify-receipt") => return airgap::receipt::run(&args[1..]),
+        Some("audit-log") => return airgap::audit_log::run(&args[1..]),
+        Some("usage") => return airgap::audit_log::usage(&args[1..]),
         Some("exec") => std::process::exit(exec::run(&args[1..])?),
         Some("replay") => std::process::exit(airgap::replay::run(&args[1..])?),
         Some("verify-pr") => {

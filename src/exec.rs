@@ -206,9 +206,18 @@ pub fn run(args: &[String]) -> Result<i32> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    runtime.block_on(async {
+    let audit = crate::audit_log::Run::sandbox(
+        "exec",
+        Some(parsed.command.as_str()),
+        parsed.git_ref.as_deref(),
+        None,
+    )
+    .cli();
+    let started = std::time::Instant::now();
+    let config = Arc::new(config);
+    let outcome = runtime.block_on(async {
         let agentbox =
-            AgentBox::new(http_client()?, Arc::new(config)).with_honeytokens(Arc::new(honeytokens));
+            AgentBox::new(http_client()?, config.clone()).with_honeytokens(Arc::new(honeytokens));
         let execute = async {
             if !parsed.session {
                 return agentbox.run_snapshot(parsed.command, snapshot, Some(image), parsed.timeout_secs).await.map(report);
@@ -229,7 +238,17 @@ pub fn run(args: &[String]) -> Result<i32> {
         // Waits for the remote VM to be deleted, including after Ctrl-C.
         agentbox.shutdown().await;
         outcome
-    })
+    });
+    let value = outcome
+        .as_ref()
+        .map(|code| serde_json::json!({ "exit_code": code }));
+    crate::audit_log::record(
+        &audit,
+        &config,
+        value.as_ref().map_err(|error| *error),
+        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    );
+    outcome
 }
 
 pub async fn run_session(

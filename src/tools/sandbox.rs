@@ -275,9 +275,12 @@ async fn run_with(
     default_timeout: u64,
     expected_snapshot: Option<&str>,
 ) -> Result<RunResult> {
-    let scoped = (*agentbox)
-        .clone()
-        .with_network(request.network.clone().unwrap_or_default());
+    // Reusing a kept sandbox treats "open" as "keep its policy", so the policy default
+    // applies only to new sandboxes.
+    let scoped = match (&request.network, &request.sandbox_id) {
+        (None, Some(_)) => (*agentbox).clone().with_network(NetworkPolicy::default()),
+        (network, _) => (*agentbox).clone().with_requested_network(network.clone()),
+    };
     let agentbox = &scoped;
     let repeat = runs::repeat_count(request.repeat)?;
     let wrapper = (repeat > 1 || request.seed.is_some()).then(|| {
@@ -628,6 +631,7 @@ pub async fn verify(
             return Err(anyhow!("{error}; snapshot selected {file_count} files"));
         }
     };
+
     let mut execution = execution;
     let (passed, failed, verified, checks) = match nonce {
         Some(nonce) => {
@@ -675,7 +679,8 @@ pub async fn verify(
             failure_id: checks.failure_id.clone(),
             flaky: checks.flaky,
             verdict: checks.verdict.map(|verdict| verdict.as_str().to_owned()),
-        })?;
+        })?
+        .with_cost(execution.est_cost_usd)?;
     let output_compacted = pre_compacted || compact_execution(&mut execution, limit);
     Ok(VerifyResult {
         verified,

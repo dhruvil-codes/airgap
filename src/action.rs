@@ -54,6 +54,14 @@ pub async fn run(args: &[String]) -> Result<i32> {
         ..Default::default()
     };
     let target = parse_pr_target(&request)?;
+    let audit = crate::audit_log::Run::sandbox(
+        "verify-pr",
+        request.test_command.as_deref(),
+        None,
+        request.network.as_ref(),
+    )
+    .cli();
+    let started = std::time::Instant::now();
     let verified = tokio::select! {
         result = pr::verify_pr(
             &client,
@@ -70,6 +78,15 @@ pub async fn run(args: &[String]) -> Result<i32> {
     };
     // Waits for the remote VM to be deleted, including after Ctrl-C or a cancelled job.
     agentbox.shutdown().await;
+    let value = verified
+        .as_ref()
+        .map(|result| serde_json::to_value(result).unwrap_or_default());
+    crate::audit_log::record(
+        &audit,
+        &config,
+        value.as_ref().map_err(|error| *error),
+        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    );
     let result = verified?;
     if let Some(path) = options.receipt_out.as_deref() {
         let json = serde_json::to_string_pretty(&result.evidence_receipt)

@@ -184,6 +184,7 @@ fn verify_receipt_checks_the_digest_and_reports_unsigned() {
         failure_id: None,
         flaky: None,
         verdict: None,
+        est_cost_usd: None,
         sha256: String::new(),
         signer: None,
         signature: None,
