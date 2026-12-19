@@ -273,7 +273,7 @@ pub async fn run_session(
     result
 }
 
-fn report(execution: crate::gmi::agentbox::ExecutionResult) -> i32 {
+pub(crate) fn report(execution: crate::gmi::agentbox::ExecutionResult) -> i32 {
     print!("{}", execution.stdout);
     let _ = std::io::stdout().flush();
     eprint!("{}", execution.stderr);

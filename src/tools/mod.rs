@@ -1,7 +1,10 @@
 pub mod audit;
 pub mod config_tool;
+pub mod failure;
 pub mod injection;
 pub mod pr;
+pub mod proof;
+pub mod runs;
 pub mod sandbox;
 pub mod secrets;
 pub mod snapshot;
