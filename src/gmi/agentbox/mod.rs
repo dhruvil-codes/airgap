@@ -22,7 +22,10 @@ use crate::{
     honeypot::Honeytokens,
     network::NetworkPolicy,
     policy::Policy,
-    tools::secrets::redact,
+    tools::{
+        progress::{ProgressReporter, HEARTBEAT_INTERVAL},
+        secrets::redact,
+    },
 };
 
 use detached::{detached_scripts, GMI_EXECUTION_LIMIT_SECS};
@@ -72,6 +75,8 @@ pub struct AgentBox {
     templates: Arc<TemplateCache>,
     background_cleanup: bool,
     network: NetworkPolicy,
+    request_cancel: Option<CancellationToken>,
+    progress: ProgressReporter,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +115,8 @@ impl AgentBox {
             templates: Arc::default(),
             background_cleanup: false,
             network,
+            request_cancel: None,
+            progress: ProgressReporter::noop(),
         }
     }
 
@@ -162,6 +169,43 @@ impl AgentBox {
         self
     }
 
+    /// Links an MCP request cancellation token so client cancel aborts execution and triggers cleanup.
+    pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
+        self.request_cancel = Some(cancel);
+        self
+    }
+
+    /// Attaches an MCP progress reporter for sandbox lifecycle updates.
+    pub fn with_progress(mut self, progress: ProgressReporter) -> Self {
+        self.progress = progress;
+        self
+    }
+
+    pub async fn report_progress(&self, message: impl Into<String>) {
+        self.progress.report(message).await;
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.shutdown.is_cancelled()
+            || self
+                .request_cancel
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+    }
+
+    /// Completes when either the server shuts down or the caller cancels this request.
+    pub async fn cancelled(&self) {
+        match &self.request_cancel {
+            Some(token) => {
+                tokio::select! {
+                    _ = self.shutdown.cancelled() => {}
+                    _ = token.cancelled() => {}
+                }
+            }
+            None => self.shutdown.cancelled().await,
+        }
+    }
+
     fn check_upload(&self, command: &str, files: &Files) -> Result<()> {
         self.honeytokens
             .check_outgoing("the sandbox command", command)?;
@@ -208,6 +252,8 @@ impl AgentBox {
             templates: self.templates.clone(),
             background_cleanup: self.background_cleanup,
             network: self.network.clone(),
+            request_cancel: self.request_cancel.clone(),
+            progress: self.progress.clone(),
         }
     }
 
@@ -282,6 +328,7 @@ impl AgentBox {
         self.check_upload(&command, &files)?;
         self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
         let permit = self
             .slots
             .clone()
@@ -339,6 +386,7 @@ impl AgentBox {
             .check_outgoing("the sandbox script", &script)?;
         self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
         validate_image(&image)?;
         let permit = self
             .slots
@@ -396,29 +444,52 @@ impl AgentBox {
         } else {
             seconds + 180
         };
+        let backend_name = self.config.backend.name();
         // Provisioning gets its own budget: building a new image can take minutes.
         let job = async {
+            self.report_progress(format!("Provisioning {backend_name} sandbox ({image})"))
+                .await;
             let mut id = self.launch(&image, task_seconds).await?;
             sandbox = Some(id.clone());
+            self.report_progress(format!("Waiting for {backend_name} sandbox to be ready"))
+                .await;
             self.wait_ready(&mut id).await?;
             sandbox = Some(id.clone());
+            self.report_progress(format!("Uploading workspace to {backend_name} sandbox"))
+                .await;
             self.upload(&id, archive).await?;
             let setup = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
             ensure!(setup.exit_code == 0, "remote workspace extraction failed");
+            let run_label = format!("Running command in {backend_name} sandbox");
+            self.report_progress(run_label.clone()).await;
+            let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
             self.execute_in_workspace(&id, &command, seconds).await
+        };
+        let req_cancel = self.request_cancel.clone();
+        let req_cancelled = async move {
+            match req_cancel {
+                Some(token) => token.cancelled().await,
+                None => std::future::pending::<()>().await,
+            }
         };
         let result = tokio::select! {
             _ = self.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
             _ = cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
+            _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
         let result = result.map(|execution| self.with_note(execution));
         match (keep, result, sandbox) {
             (true, Ok(execution), Some(id)) => Ok((self.priced(execution, start), Some(id))),
-            (_, result, sandbox) => self
-                .finalize_job(result, sandbox.as_ref(), start, early)
-                .await
-                .map(|execution| (execution, None)),
+            (_, result, sandbox) => {
+                if sandbox.is_some() {
+                    self.report_progress(format!("Cleaning up {backend_name} sandbox"))
+                        .await;
+                }
+                self.finalize_job(result, sandbox.as_ref(), start, early)
+                    .await
+                    .map(|execution| (execution, None))
+            }
         }
     }
     async fn run_script_job(
@@ -431,19 +502,39 @@ impl AgentBox {
     ) -> Result<ExecutionResult> {
         let mut sandbox = None;
         let start = Instant::now();
+        let backend_name = self.config.backend.name();
         let job = async {
+            self.report_progress(format!("Provisioning {backend_name} sandbox ({image})"))
+                .await;
             let mut id = self.launch(&image, seconds + 180).await?;
             sandbox = Some(id.clone());
+            self.report_progress(format!("Waiting for {backend_name} sandbox to be ready"))
+                .await;
             self.wait_ready(&mut id).await?;
             sandbox = Some(id.clone());
+            let run_label = format!("Running verification script in {backend_name} sandbox");
+            self.report_progress(run_label.clone()).await;
+            let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
             self.run_archived(&id, "airgap-run", script, seconds).await
+        };
+        let req_cancel = self.request_cancel.clone();
+        let req_cancelled = async move {
+            match req_cancel {
+                Some(token) => token.cancelled().await,
+                None => std::future::pending::<()>().await,
+            }
         };
         let result = tokio::select! {
             _ = self.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
             _ = cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
+            _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
         let result = result.map(|execution| self.with_note(execution));
+        if sandbox.is_some() {
+            self.report_progress(format!("Cleaning up {backend_name} sandbox"))
+                .await;
+        }
         self.finalize_job(result, sandbox.as_ref(), start, early)
             .await
     }

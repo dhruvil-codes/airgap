@@ -334,3 +334,52 @@ async fn audit_diff_reports_added_line_findings_over_stdio() {
     assert_eq!(response["result"]["isError"], true, "{response}");
     client.close().await;
 }
+
+#[tokio::test]
+async fn tool_call_with_progress_token_emits_progress_notifications() {
+    let mut client = Client::new().await;
+    client.initialize().await;
+    client
+        .send(json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "airgap_scan_injection",
+                "arguments": { "text_content": "hello world" },
+                "_meta": { "progressToken": "tok-progress-1" }
+            }
+        }))
+        .await;
+
+    let mut progress_notifications = Vec::new();
+    let response = loop {
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(5), client.output.read_line(&mut line))
+            .await
+            .unwrap()
+            .unwrap();
+        let msg: Value = serde_json::from_str(&line).expect("valid JSON-RPC line");
+        if msg.get("method").and_then(Value::as_str) == Some("notifications/progress") {
+            progress_notifications.push(msg);
+            continue;
+        }
+        if msg.get("id") == Some(&json!(9)) {
+            break msg;
+        }
+    };
+
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    assert!(
+        !progress_notifications.is_empty(),
+        "expected at least one notifications/progress message"
+    );
+    let first = &progress_notifications[0]["params"];
+    assert_eq!(first["progressToken"], "tok-progress-1");
+    assert_eq!(first["progress"], 1.0);
+    assert!(
+        first["message"].as_str().unwrap_or("").contains("Scanning"),
+        "unexpected progress message: {first}"
+    );
+    client.close().await;
+}

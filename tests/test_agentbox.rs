@@ -1109,3 +1109,110 @@ async fn detached_monitoring_failure_deletes_kept_sandbox_if_stop_is_unconfirmed
     assert_eq!(deletions(&requests), ["/tasks/test-box"]);
     agent.shutdown().await;
 }
+
+#[tokio::test]
+async fn run_emits_ordered_progress_updates() {
+    let server = MockServer::start().await;
+    lifecycle(&server).await;
+    executions(&server, 0, "ok", false).await;
+
+    let (reporter, mut rx) = airgap::tools::progress::ProgressReporter::channel();
+    let agent = AgentBox::new(http_client().unwrap(), config(&server)).with_progress(reporter);
+    let output = agent
+        .run(
+            "echo ok".into(),
+            Files::from([("main.py".into(), "print('ok')\n".into())]),
+            None,
+            10,
+        )
+        .await
+        .unwrap();
+    assert!(output.passed);
+
+    drop(agent);
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    assert!(
+        events.len() >= 4,
+        "expected >=4 progress events, got {events:?}"
+    );
+    for pair in events.windows(2) {
+        assert!(
+            pair[1].progress > pair[0].progress,
+            "non-monotonic: {events:?}"
+        );
+    }
+    let messages: Vec<&str> = events.iter().map(|e| e.message.as_str()).collect();
+    assert!(
+        messages.iter().any(|m| m.contains("Provisioning")),
+        "missing provisioning event: {messages:?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("Uploading")),
+        "missing uploading event: {messages:?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("Running command")),
+        "missing running event: {messages:?}"
+    );
+    assert!(
+        messages.iter().any(|m| m.contains("Cleaning up")),
+        "missing cleanup event: {messages:?}"
+    );
+}
+
+#[tokio::test]
+async fn request_cancellation_aborts_running_sandbox_and_deletes_vm() {
+    let server = MockServer::start().await;
+    lifecycle(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/test-box/executions"))
+        .respond_with(|request: &Request| {
+            let value: Value = request.body_json().unwrap();
+            let command = value["command"].as_str().unwrap();
+            if command.starts_with("mkdir -p") {
+                ResponseTemplate::new(202).set_body_json(json!({
+                    "execution_id": "setup",
+                    "status": "completed",
+                    "exit_code": 0,
+                    "stdout": "",
+                    "stderr": ""
+                }))
+            } else {
+                ResponseTemplate::new(202)
+                    .set_delay(std::time::Duration::from_secs(30))
+                    .set_body_json(json!({
+                        "execution_id": "slow",
+                        "status": "running"
+                    }))
+            }
+        })
+        .mount(&server)
+        .await;
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        trigger.cancel();
+    });
+
+    let started = std::time::Instant::now();
+    let agent = AgentBox::new(http_client().unwrap(), config(&server)).with_cancel(cancel);
+    let err = agent
+        .run("sleep 30".into(), Files::new(), None, 60)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "cancellation took too long: {:?}",
+        started.elapsed()
+    );
+    assert!(err.contains("cancelled"), "unexpected error: {err}");
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(deletions(&requests), ["/tasks/test-box"]);
+    agent.shutdown().await;
+}

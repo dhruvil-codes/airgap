@@ -158,6 +158,7 @@ impl AgentBox {
         self.check_upload(&command, &files)?;
         self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
         let reservation = {
             let mut state = self.kept.lock();
             let open = state
@@ -267,6 +268,7 @@ impl AgentBox {
         validate_files(&files)?;
         self.check_upload(&command, &files)?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
         let (task_id, config, busy, created) = {
             let mut state = self.kept.lock();
             let kept = state
@@ -324,16 +326,31 @@ impl AgentBox {
             let start = Instant::now();
             let job = async {
                 if let Some(archive) = archive {
+                    this.report_progress(format!("Uploading files to kept sandbox {id}"))
+                        .await;
                     this.upload(&task_id, archive).await?;
                     let setup = this.execute(&task_id, WORKSPACE_SETUP.into(), 30).await?;
                     ensure!(setup.exit_code == 0, "remote workspace extraction failed");
                 }
+                let run_label = format!("Running command in kept sandbox {id}");
+                this.report_progress(run_label.clone()).await;
+                let _heartbeat = this
+                    .progress
+                    .spawn_heartbeat(run_label, super::HEARTBEAT_INTERVAL);
                 this.execute_in_workspace(&task_id, &command, timeout_seconds)
                     .await
+            };
+            let req_cancel = this.request_cancel.clone();
+            let req_cancelled = async move {
+                match req_cancel {
+                    Some(token) => token.cancelled().await,
+                    None => std::future::pending::<()>().await,
+                }
             };
             let result = tokio::select! {
                 _ = this.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
                 _ = worker_cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
+                _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox request")),
                 result = tokio::time::timeout(Duration::from_secs(timeout_seconds + 120), job) => result.context("sandbox execution deadline exceeded").and_then(|r| r),
             };
             if result

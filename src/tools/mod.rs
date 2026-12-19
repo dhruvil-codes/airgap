@@ -3,6 +3,7 @@ pub mod config_tool;
 pub mod failure;
 pub mod injection;
 pub mod pr;
+pub mod progress;
 pub mod proof;
 pub mod runs;
 pub mod sandbox;
@@ -25,7 +26,8 @@ use std::{
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{CallToolResult, ContentBlock, Extensions, ServerCapabilities, ServerConfig},
-    tool, tool_handler, tool_router, ServerHandler,
+    service::RequestContext,
+    tool, tool_handler, tool_router, RoleServer, ServerHandler,
 };
 use serde::Serialize;
 
@@ -200,11 +202,16 @@ impl Airgap {
     )]
     async fn airgap_sandbox_run(
         &self,
-        extensions: Extensions,
+        context: RequestContext<RoleServer>,
         Parameters(request): Parameters<sandbox::SandboxRequest>,
     ) -> CallToolResult {
         let started = Instant::now();
-        let scope = self.scope(&extensions);
+        let mut scope = self.scope(&context.extensions);
+        let progress = progress::ProgressReporter::from_context(context.peer, &context.meta);
+        scope.agentbox = scope
+            .agentbox
+            .with_cancel(context.ct)
+            .with_progress(progress);
         let settings = scope.settings();
         let environment = request.image.clone().unwrap_or_else(|| {
             if request.dir.is_some() || request.git_ref.is_some() {
@@ -273,11 +280,16 @@ impl Airgap {
     )]
     async fn airgap_verify_patch(
         &self,
-        extensions: Extensions,
+        context: RequestContext<RoleServer>,
         Parameters(request): Parameters<sandbox::VerifyRequest>,
     ) -> CallToolResult {
         let started = Instant::now();
-        let scope = self.scope(&extensions);
+        let mut scope = self.scope(&context.extensions);
+        let progress = progress::ProgressReporter::from_context(context.peer, &context.meta);
+        scope.agentbox = scope
+            .agentbox
+            .with_cancel(context.ct)
+            .with_progress(progress);
         let environment = request.image.clone().unwrap_or_else(|| "auto".into());
         let run = audit_log::Run::sandbox(
             "airgap_verify_patch",
@@ -320,20 +332,24 @@ impl Airgap {
     )]
     async fn airgap_scan_injection(
         &self,
-        extensions: Extensions,
+        context: RequestContext<RoleServer>,
         Parameters(request): Parameters<injection::InjectionRequest>,
     ) -> CallToolResult {
         let started = Instant::now();
-        let scope = self.scope(&extensions);
+        let scope = self.scope(&context.extensions);
         let settings = scope.settings();
+        let progress = progress::ProgressReporter::from_context(context.peer, &context.meta);
+        progress.report("Scanning text for prompt injection").await;
         let result = if scope.maas.has_key() {
-            injection::scan(
-                &scope.maas,
-                &settings.model,
-                settings.timeout_seconds,
-                request,
-            )
-            .await
+            tokio::select! {
+                _ = context.ct.cancelled() => Err(anyhow::anyhow!("caller cancelled injection scan")),
+                res = injection::scan(
+                    &scope.maas,
+                    &settings.model,
+                    settings.timeout_seconds,
+                    request,
+                ) => res,
+            }
         } else {
             injection::scan_local(request)
         };
@@ -468,11 +484,16 @@ impl Airgap {
     )]
     async fn airgap_verify_pr(
         &self,
-        extensions: Extensions,
+        context: RequestContext<RoleServer>,
         Parameters(request): Parameters<pr::PrVerifyRequest>,
     ) -> CallToolResult {
         let started = Instant::now();
-        let scope = self.scope(&extensions);
+        let mut scope = self.scope(&context.extensions);
+        let progress = progress::ProgressReporter::from_context(context.peer, &context.meta);
+        scope.agentbox = scope
+            .agentbox
+            .with_cancel(context.ct)
+            .with_progress(progress);
         let settings = scope.settings();
         let run = audit_log::Run::sandbox(
             "airgap_verify_pr",
@@ -516,11 +537,16 @@ impl Airgap {
     )]
     async fn airgap_audit_repo(
         &self,
-        extensions: Extensions,
+        context: RequestContext<RoleServer>,
         Parameters(request): Parameters<audit::AuditRequest>,
     ) -> CallToolResult {
         let started = Instant::now();
-        let scope = self.scope(&extensions);
+        let mut scope = self.scope(&context.extensions);
+        let progress = progress::ProgressReporter::from_context(context.peer, &context.meta);
+        scope.agentbox = scope
+            .agentbox
+            .with_cancel(context.ct)
+            .with_progress(progress);
         let settings = scope.settings();
         result(audited(
             &scope.config,

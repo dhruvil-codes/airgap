@@ -382,7 +382,14 @@ pub async fn verify_pr_with_api_base(
     );
 
     // Step 1: Fetch PR metadata and paginated changed file list.
-    let meta = fetch_pr_metadata(http, api_base, github_token, &target).await?;
+    ensure!(!agentbox.is_cancelled(), "caller cancelled PR verification");
+    agentbox
+        .report_progress(format!("Fetching PR metadata for {}", target.display_id()))
+        .await;
+    let meta = tokio::select! {
+        _ = agentbox.cancelled() => bail!("caller cancelled PR verification"),
+        res = fetch_pr_metadata(http, api_base, github_token, &target) => res?,
+    };
     let active_file_names: Vec<String> = meta
         .changed_files
         .iter()
@@ -395,6 +402,9 @@ pub async fn verify_pr_with_api_base(
         .unwrap_or_else(|| detect_pr_image(&active_file_names, meta.language.as_deref(), agentbox));
 
     // Step 2: Run prompt-injection classification and manifest supply-chain audit in parallel.
+    agentbox
+        .report_progress("Scanning PR text for prompt injection and auditing manifests")
+        .await;
     let pr_text = format!("PR #{}: {}\n\n{}", target.number, meta.title, meta.body);
     let injection_fut = injection::scan(
         maas,
@@ -415,9 +425,12 @@ pub async fn verify_pr_with_api_base(
         meta.files_truncated,
         request.osv.then(|| agentbox.osv_api_url()),
     );
-    let (injection_scan, (supply_audit, audited_manifests, warnings)) =
-        tokio::try_join!(injection_fut, supply_fut)?;
+    let (injection_scan, (supply_audit, audited_manifests, warnings)) = tokio::select! {
+        _ = agentbox.cancelled() => bail!("caller cancelled PR verification"),
+        res = async { tokio::try_join!(injection_fut, supply_fut) } => res?,
+    };
 
+    agentbox.report_progress("Running static diff scan").await;
     let diff_scan = scan_pr_patches(&meta.changed_files);
 
     // Step 3: Fail-closed security gates before provisioning compute.
