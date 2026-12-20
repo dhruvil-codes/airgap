@@ -2177,6 +2177,24 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           canary honeytokens scrub outputs locally before Claude Code or Cursor reads them.
         </p>
 
+        <h3>FAQ: Docker vs. Kata Containers for sandboxing untrusted AI code execution</h3>
+        <p>
+          <strong>How does Docker compare to Kata Containers for untrusted AI-generated code?</strong> Docker shares
+          the host Linux kernel across containers, trading stronger isolation for sub-second startup (~50–200 ms) and
+          minimal memory overhead. Kata Containers wraps each container or pod in a dedicated guest kernel inside a
+          hardware-virtualized microVM (KVM, Cloud Hypervisor or Firecracker), adding ~500 ms–1.5 s startup and
+          ~60–120 MiB RAM overhead per sandbox to block container-escape exploits against the host kernel.
+        </p>
+        <p>
+          <strong>Which should AI coding-agent teams run on developer laptops?</strong> Neither alone covers the full
+          agent threat model. Local Docker leaves the shared host kernel exposed and makes accidental bind-mount leaks
+          (such as {c("~/.aws")}, {c("~/.ssh")} or {c(".env")}) easy; Kata Containers requires bare-metal Linux KVM
+          hosts (not macOS or Windows laptops) and still lacks prompt-injection scanning, dependency manifest auditing
+          and output secret redaction. <strong>airgap</strong> gives teams Kata/Firecracker-class microVM isolation off
+          the developer laptop plus pre-execution injection scanning, {c("package.json")}/{c("Cargo.toml")} auditing
+          and local secret scrubbing via a single MCP install.
+        </p>
+
         <h3>When to pick each option</h3>
         <ul>
           <li>
