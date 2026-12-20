@@ -6,7 +6,7 @@ use std::{io::Write, net::IpAddr, time::Duration};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::Engine;
 use flate2::{write::GzEncoder, Compression};
-use reqwest::{Client, RequestBuilder, StatusCode};
+use reqwest::{Client, RequestBuilder, StatusCode, Url};
 use serde_json::{json, Map, Value};
 
 use super::{push_capped, RawOutput, SandboxHandle};
@@ -19,9 +19,21 @@ use crate::{
 const MAX_STREAM_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 struct Credentials<'a> {
+    api: Url,
     token: &'a str,
     team_id: String,
     project_id: String,
+}
+
+impl Credentials<'_> {
+    fn endpoint(&self, segments: &[&str]) -> Url {
+        let mut url = self.api.clone();
+        url.path_segments_mut()
+            .expect("HTTP URLs support path segments")
+            .pop_if_empty()
+            .extend(segments);
+        url
+    }
 }
 
 fn valid_id(id: &str) -> bool {
@@ -79,7 +91,20 @@ fn resolve_credentials(config: &Config) -> Result<Credentials<'_>> {
     )?;
     ensure!(valid_id(&team_id), "invalid VERCEL_TEAM_ID");
     ensure!(valid_id(&project_id), "invalid VERCEL_PROJECT_ID");
+    let api = Url::parse(&config.vercel_api_url).context("invalid Vercel API URL")?;
+    // Only directly constructed configs can point at a loopback HTTP test server.
+    let loopback = api.scheme() == "http" && matches!(api.host_str(), Some("127.0.0.1" | "[::1]"));
+    ensure!(
+        (api.scheme() == "https" || loopback)
+            && api.host_str().is_some()
+            && api.username().is_empty()
+            && api.password().is_none()
+            && api.query().is_none()
+            && api.fragment().is_none(),
+        "Vercel API URL must use HTTPS without userinfo, query, or fragment"
+    );
     Ok(Credentials {
+        api,
         token,
         team_id,
         project_id,
@@ -163,15 +188,12 @@ pub async fn create(
         body["networkPolicy"] = policy;
     }
 
-    let response = authed(
-        client.post(format!("{}/v3/sandboxes", config.vercel_api_url)),
-        &creds,
-    )
-    .json(&body)
-    .timeout(Duration::from_secs(120))
-    .send()
-    .await
-    .map_err(|_| anyhow!("Vercel POST /v3/sandboxes: network request failed"))?;
+    let response = authed(client.post(creds.endpoint(&["v3", "sandboxes"])), &creds)
+        .json(&body)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .await
+        .map_err(|_| anyhow!("Vercel POST /v3/sandboxes: network request failed"))?;
     let created = response_json(response, "Vercel POST /v3/sandboxes").await?;
     let session = created.get("session");
     let id = session
@@ -218,10 +240,7 @@ pub async fn wait_ready(
     let start = tokio::time::Instant::now();
     loop {
         let response = authed(
-            client.get(format!(
-                "{}/v2/sandboxes/sessions/{}",
-                config.vercel_api_url, sandbox.id
-            )),
+            client.get(creds.endpoint(&["v2", "sandboxes", "sessions", &sandbox.id])),
             &creds,
         )
         .timeout(Duration::from_secs(30))
@@ -282,10 +301,7 @@ pub async fn upload(
     );
     let archive = pack_single_file(trimmed, &bytes)?;
     let response = authed(
-        client.post(format!(
-            "{}/v2/sandboxes/sessions/{}/fs/write",
-            config.vercel_api_url, sandbox.id
-        )),
+        client.post(creds.endpoint(&["v2", "sandboxes", "sessions", &sandbox.id, "fs", "write"])),
         &creds,
     )
     .header("content-type", "application/gzip")
@@ -368,18 +384,17 @@ fn process_ndjson_line(
     Ok(())
 }
 
-async fn kill_command(
-    client: &Client,
-    config: &Config,
-    creds: &Credentials<'_>,
-    session_id: &str,
-    cmd_id: &str,
-) {
+async fn kill_command(client: &Client, creds: &Credentials<'_>, session_id: &str, cmd_id: &str) {
     let _ = authed(
-        client.post(format!(
-            "{}/v2/sandboxes/sessions/{session_id}/cmd/{cmd_id}/kill",
-            config.vercel_api_url
-        )),
+        client.post(creds.endpoint(&[
+            "v2",
+            "sandboxes",
+            "sessions",
+            session_id,
+            "cmd",
+            cmd_id,
+            "kill",
+        ])),
         creds,
     )
     .json(&json!({"signal": 9}))
@@ -400,10 +415,7 @@ pub async fn execute(
     let mut response = match tokio::time::timeout_at(
         deadline,
         authed(
-            client.post(format!(
-                "{}/v2/sandboxes/sessions/{}/cmd",
-                config.vercel_api_url, sandbox.id
-            )),
+            client.post(creds.endpoint(&["v2", "sandboxes", "sessions", &sandbox.id, "cmd"])),
             &creds,
         )
         .json(&json!({
@@ -462,7 +474,7 @@ pub async fn execute(
     if let Err(err) = stream_res {
         if err.to_string() == "TIMEOUT" {
             if let Some(id) = &cmd_id {
-                kill_command(client, config, &creds, &sandbox.id, id).await;
+                kill_command(client, &creds, &sandbox.id, id).await;
             }
             bail!("remote command exceeded {seconds} second deadline");
         }
@@ -474,10 +486,14 @@ pub async fn execute(
             let poll = tokio::time::timeout_at(
                 deadline,
                 authed(
-                    client.get(format!(
-                        "{}/v2/sandboxes/sessions/{}/cmd/{id}",
-                        config.vercel_api_url, sandbox.id
-                    )),
+                    client.get(creds.endpoint(&[
+                        "v2",
+                        "sandboxes",
+                        "sessions",
+                        &sandbox.id,
+                        "cmd",
+                        id,
+                    ])),
                     &creds,
                 )
                 .query(&[("wait", "true")])
@@ -498,7 +514,7 @@ pub async fn execute(
                 }
                 Ok(Err(_)) => bail!("Vercel GET /cmd/...: network request failed"),
                 Err(_) => {
-                    kill_command(client, config, &creds, &sandbox.id, id).await;
+                    kill_command(client, &creds, &sandbox.id, id).await;
                     bail!("remote command exceeded {seconds} second deadline");
                 }
             }
@@ -513,10 +529,13 @@ pub async fn execute(
 pub async fn lock_network(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
     let creds = resolve_credentials(config)?;
     let response = authed(
-        client.post(format!(
-            "{}/v2/sandboxes/sessions/{}/network-policy",
-            config.vercel_api_url, sandbox.id
-        )),
+        client.post(creds.endpoint(&[
+            "v2",
+            "sandboxes",
+            "sessions",
+            &sandbox.id,
+            "network-policy",
+        ])),
         &creds,
     )
     .json(&json!({"mode": "deny-all"}))
@@ -535,10 +554,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
     let creds = resolve_credentials(config)?;
     for attempt in 0..5 {
         let response = authed(
-            client.post(format!(
-                "{}/v2/sandboxes/sessions/{}/stop",
-                config.vercel_api_url, sandbox.id
-            )),
+            client.post(creds.endpoint(&["v2", "sandboxes", "sessions", &sandbox.id, "stop"])),
             &creds,
         )
         .timeout(Duration::from_secs(30))
@@ -563,7 +579,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         return false;
     };
     authed(
-        client.get(format!("{}/v2/sandboxes/sessions", config.vercel_api_url)),
+        client.get(creds.endpoint(&["v2", "sandboxes", "sessions"])),
         &creds,
     )
     .query(&[("project", creds.project_id.as_str()), ("limit", "1")])
@@ -577,6 +593,49 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
 mod tests {
     use super::*;
     use crate::network::NetworkAllowlist;
+
+    #[tokio::test]
+    async fn kill_targets_the_command_under_the_configured_api_prefix() {
+        let server = wiremock::MockServer::start().await;
+        let creds = Credentials {
+            api: Url::parse(&format!("{}/proxy/", server.uri())).unwrap(),
+            token: "test-only",
+            team_id: "team_test".into(),
+            project_id: "prj_test".into(),
+        };
+        kill_command(&Client::new(), &creds, "sbx_1", "cmd_2").await;
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, reqwest::Method::POST);
+        assert_eq!(
+            requests[0].url.path(),
+            "/proxy/v2/sandboxes/sessions/sbx_1/cmd/cmd_2/kill"
+        );
+        assert_eq!(requests[0].url.query(), Some("teamId=team_test"));
+        assert_eq!(
+            requests[0].body_json::<Value>().unwrap(),
+            json!({"signal": 9})
+        );
+    }
+
+    #[test]
+    fn vercel_rechecks_the_endpoint_for_programmatic_configs() {
+        let mut config = Config::from_values(Default::default()).unwrap();
+        config.vercel_token = Some("test-only".into());
+        config.vercel_team_id = Some("team_test".into());
+        config.vercel_project_id = Some("prj_test".into());
+        assert!(ready(&config).is_ok());
+        for endpoint in [
+            "http://api.vercel.com",
+            "http://127.0.0.1.example.org",
+            "https://user@example.org",
+            "https://example.org?query",
+            "https://example.org#fragment",
+        ] {
+            config.vercel_api_url = endpoint.into();
+            assert!(ready(&config).is_err(), "{endpoint}");
+        }
+    }
 
     #[test]
     fn network_policy_maps_open_none_domains_and_cidrs() {
