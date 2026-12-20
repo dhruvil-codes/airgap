@@ -16,7 +16,7 @@ def encode(value):
     return json.dumps(value, separators=(",", ":")).encode()
 
 
-def workloads():
+def workloads(cases):
     yield "discovery", None, {}
     yield "config", "config_check", {}
     for size, packages, lines in [("s", 12, 16), ("m", 150, 400), ("l", 1200, 3000)]:
@@ -40,6 +40,15 @@ def workloads():
         code = "".join(f"export const component{i} = widgets.get({i});\n" for i in range(lines))
         yield "diff-" + size, "audit_diff", {"files": {"src/main.ts": code}}
         yield "issue-" + size, "scan_injection", {"text_content": code}
+    for label in ("dense", "dense-limit"):
+        if cases and label in cases:
+            path = "src/fixtures.js"
+            pair = "// fixture placeholder: fetch(\n// fixture placeholder: JSON.stringify(process.env)\n"
+            limit = 8 * 1024 * 1024 - len(path)
+            body = pair * (24000 if label == "dense" else limit // len(pair))
+            if label == "dense-limit":
+                body = body.ljust(limit)
+            yield label, "audit_diff", {"files": {path: body}}
 
 
 def exchange(proc, request):
@@ -81,6 +90,11 @@ def bench(binary, label, tool, args, repeats):
                 assert "fixture-only" not in expected["sanitized_text"]
             if label.startswith("npm-"):
                 assert expected["risk_score"] == "high"
+            if label.startswith("dense"):
+                count = next(iter(args["files"].values())).count("JSON.stringify")
+                assert len(expected["findings"]) == 200
+                assert expected["findings_omitted"] == count - 200
+                assert all(f["severity"] == "high" for f in expected["findings"])
             samples = []
             for _ in range(repeats):
                 elapsed, _, result = exchange(proc, request)
@@ -127,7 +141,7 @@ if __name__ == "__main__":
         summarize([json.loads(line) for line in opts.path.read_text().splitlines()])
     else:
         for _ in range(opts.processes):
-            for case, name, arguments in workloads():
+            for case, name, arguments in workloads(opts.cases):
                 if not opts.cases or case in opts.cases:
                     print(json.dumps(bench(opts.path.resolve(), case, name, arguments, opts.warm)),
                           flush=True)
