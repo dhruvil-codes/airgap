@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs airgap for the GitHub Action. Order: the release matching the version in the
 # action's own Cargo.toml, then the latest release, each verified against its .sha256 file;
-# `cargo install` from the pinned action source only when no release can be downloaded.
+# `cargo install` from the pinned action source if neither provides the required CLI.
 # A checksum mismatch stops the job instead of falling back.
 set -euo pipefail
 
@@ -69,9 +69,9 @@ verify_checksum() {
   fi
 }
 
-# Returns 1 when the release cannot be downloaded, 2 when it fails verification.
+# Returns 1 for an unavailable or incompatible CLI, 2 for an integrity failure.
 install_release() {
-  local version="$1" target="$2" bin_dir="$3" name work url exe="airgap" got
+  local version="$1" target="$2" bin_dir="$3" name work url exe="airgap" got help
   name=$(airgap_asset "$version" "$target")
   url="https://github.com/${AIRGAP_RELEASE_REPO}/releases/download/v${version}/${name}"
   work=$(mktemp -d)
@@ -107,6 +107,12 @@ install_release() {
     rm -rf "$work"
     return 2
   fi
+  if ! help=$("$work/x/$exe" verify-pr --help 2>/dev/null) ||
+    [[ "$help" != *"verify-pr --repo"* || "$help" != *"--sarif-out"* ]]; then
+    echo "airgap: v${version} lacks the required verify-pr CLI; skipping it" >&2
+    rm -rf "$work"
+    return 1
+  fi
   mkdir -p "$bin_dir"
   mv "$work/x/$exe" "$bin_dir/$exe"
   rm -rf "$work"
@@ -116,7 +122,7 @@ install_release() {
 main() {
   local action_path="${AIRGAP_ACTION_PATH:?AIRGAP_ACTION_PATH must point at the action source}"
   local root="${AIRGAP_INSTALL_ROOT:-${RUNNER_TEMP:?}/airgap}"
-  local bin_dir="$root/bin" target version latest status
+  local bin_dir="$root/bin" target version latest status=1
   if target=$(airgap_target); then
     for version in "$(source_version "$action_path")" latest; do
       if [ "$version" = latest ]; then
@@ -134,8 +140,8 @@ main() {
   else
     echo "airgap: no prebuilt binary for ${RUNNER_OS:-?}/${RUNNER_ARCH:-?}" >&2
   fi
-  if [ ! -x "$bin_dir/airgap" ] && [ ! -f "$bin_dir/airgap.exe" ]; then
-    echo "::warning title=airgap install::no release binary could be downloaded; building from the action source with cargo (slow)"
+  if [ "$status" -ne 0 ]; then
+    echo "::warning title=airgap install::no compatible release binary; building from the action source with cargo (slow)"
     if ! command -v cargo >/dev/null 2>&1; then
       echo "::error title=airgap install::no release binary and no Rust toolchain (cargo) on this runner"
       exit 1

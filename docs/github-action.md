@@ -82,7 +82,7 @@ Code scanning requires a file location for every result, so findings about the P
 
 ## How the binary is installed
 
-The action downloads the prebuilt release archive for the runner's OS and CPU from GitHub Releases: first the release matching the version in the action's own `Cargo.toml`, then the latest release. Each archive is checked against its `.sha256` file and the binary must report the expected version. A checksum mismatch stops the job. Only when no release can be downloaded does the action fall back to `cargo install` from the pinned action source, which needs Rust on the runner and takes several minutes.
+The action tries the GitHub release matching its `Cargo.toml` version, then the latest release for the runner's OS and CPU. A checksum or version mismatch stops the job. The installer skips binaries that lack `verify-pr` with `--sarif-out`, including v0.3.2. If neither release provides a compatible binary, it runs `cargo install --locked` from the pinned action source. That requires Rust on the runner and can take several minutes.
 
 ## Run it locally
 

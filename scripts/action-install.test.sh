@@ -49,8 +49,44 @@ for bad in wrong-name mismatch garbage; do
   check "checksum rejects $bad" "$status" "2"
 done
 
+test_fallback() (
+  export RUNNER_OS=Linux RUNNER_ARCH=X64 AIRGAP_ACTION_PATH="$work"
+  export AIRGAP_INSTALL_ROOT="$work/install-$1" GITHUB_PATH="$work/path-$1"
+  local release="$1" asset
+  asset=$(airgap_asset "$release" "$(airgap_target)")
+  mkdir -p "$work/fixture"
+  cat >"$work/fixture/airgap" <<SCRIPT
+#!/bin/sh
+case "\$*" in
+  --version) echo 'airgap $release' ;;
+  'verify-pr --help') [ '$release' != 0.3.2 ] && echo 'Usage: airgap verify-pr --repo OWNER/REPO --pr NUMBER [options]
+  --sarif-out PATH' ;;
+  *) exit 1 ;;
+esac
+SCRIPT
+  tar -czf "$work/$asset" -C "$work/fixture" airgap
+  printf '%s  %s\n' "$(sha256_of "$work/$asset")" "$asset" >"$work/$asset.sha256"
+  local fixtures="$work"
+  latest_version() { echo "$release"; }
+  curl() {
+    while [ "$1" != -o ]; do shift; done
+    [ -f "$fixtures/${3##*/}" ] || return 1
+    cp "$fixtures/${3##*/}" "$2"
+  }
+  cargo() {
+    [ "$*" = "install --path $fixtures --locked --root $AIRGAP_INSTALL_ROOT" ] || exit 3
+    mkdir -p "$AIRGAP_INSTALL_ROOT/bin"
+    printf '#!/bin/sh\necho "airgap 9.8.7"\n' >"$AIRGAP_INSTALL_ROOT/bin/airgap"
+    chmod +x "$AIRGAP_INSTALL_ROOT/bin/airgap"
+  }
+  main
+  "$AIRGAP_INSTALL_ROOT/bin/airgap" --version
+)
+check "old latest builds pinned source" "$(test_fallback 0.3.2 | tail -n 1)" "airgap 9.8.7"
+check "compatible latest is usable" "$(test_fallback 0.4.0 | tail -n 1)" "airgap 0.4.0"
+
 if [ "${AIRGAP_LIVE_INSTALL:-}" = "1" ]; then
-  version="${AIRGAP_LIVE_VERSION:-0.3.2}"
+  version="${AIRGAP_LIVE_VERSION:-$(source_version "$here/..")}"
   RUNNER_OS=Linux RUNNER_ARCH="$(uname -m)" install_release "$version" "$(RUNNER_OS=Linux RUNNER_ARCH="$(uname -m)" airgap_target)" "$work/bin"
   check "live install" "$("$work/bin/airgap" --version)" "airgap $version"
   status=0
