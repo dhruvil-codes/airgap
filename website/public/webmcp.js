@@ -64,7 +64,7 @@
         execute: function (args) {
           var hit = k.install.find(function (i) { return i.platform === (args && args.platform); });
           if (!hit) return fail("Unknown platform. Use one of: " + platforms.join(", "));
-          var next = hit.platform === "npm" ? "Then run: npx -y airgap-mcp setup --yes && npx -y airgap-mcp doctor" : "Then run: airgap setup --yes && airgap doctor";
+          var next = hit.platform === "npm" ? "Then run: npx -y airgap-mcp setup --yes && npx -y airgap-mcp doctor --offline" : "Then run: airgap setup --yes && airgap doctor --offline";
           return reply(Object.assign({}, hit, { next: next }));
         },
       },

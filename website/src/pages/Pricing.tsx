@@ -163,7 +163,7 @@ const SECTIONS: DocSection[] = [
           Install airgap, test local secret redaction and manifest auditing immediately with zero keys, or add an E2B or
           GMI Cloud key when you want disposable remote microVMs.
         </p>
-        <Cmd>{`# Install and register with Claude Code, Cursor, VS Code, or Factory Droid\nnpx -y airgap-mcp setup --yes\n\n# Check installed tools and active backend\nairgap doctor`}</Cmd>
+        <Cmd>{`# Install and register with Claude Code, Cursor, VS Code, or Factory Droid\nnpx -y airgap-mcp setup --yes\n\n# Check installed tools and active backend\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
           Full source and release binaries are on {ext(LINKS.repo, "GitHub")}. Security boundaries and honest limits are
           documented on <a href={at("/conditions")}>Conditions of use</a>.

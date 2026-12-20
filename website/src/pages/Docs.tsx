@@ -87,14 +87,13 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          Sandboxes need a compute-scoped AgentBox key. Injection scans and repo audits need an inference key. Local
-          scanners and tool discovery work with no credentials at all.
+          AgentBox needs a compute key. PR verification, repository audits and model-based injection scans need a
+          MaaS inference key. Local scanners and tool discovery need no credentials.
         </p>
         <Cmd>{`export GMI_AGENTBOX_API_KEY="your-compute-key"\nexport GMI_MAAS_API_KEY="your-inference-key"`}</Cmd>
         <Cmd>{`$env:GMI_AGENTBOX_API_KEY = "your-compute-key"\n$env:GMI_MAAS_API_KEY = "your-inference-key"`}</Cmd>
         <p>
-          Setup stores discovered keys only in user-level editor configs. Workspace files never receive keys, and setup
-          removes keys it finds there.
+          Keep keys in your user-level settings or editor process environment. Check workspace files before committing.
         </p>
       </>
     ),
@@ -104,11 +103,11 @@ const SECTIONS: DocSection[] = [
     title: "Check your setup",
     body: (
       <>
-        <Cmd>{`airgap doctor\nairgap doctor --verbose`}</Cmd>
+        <Cmd>{`airgap doctor --offline --verbose`}</Cmd>
         <p>
-          Doctor checks model availability, AgentBox compute eligibility and editor registrations. It is read-only: it does
-          not launch a sandbox or run an inference completion. Failed checks print a suggested fix and return a nonzero exit
-          code.
+          With an AgentBox key and the AgentBox backend, plain {c("airgap doctor")} can start a billable sandbox.{" "}
+          {c("--offline")} skips the execution probe and update check. Doctor may still contact providers to check
+          account access. Use {c("airgap_config_check")} for local status without network calls.
         </p>
       </>
     ),
@@ -139,14 +138,16 @@ const SECTIONS: DocSection[] = [
       <DocTable
         head={["Tool", "Use it when", "Runs on"]}
         rows={[
-          [c("airgap_verify_pr"), "A GitHub PR needs verifying in one call", "GMI MaaS, local, microVM"],
-          [c("airgap_verify_patch"), "A local diff needs testing against clean base files", "microVM"],
-          [c("airgap_sandbox_run"), "Ad-hoc run, build, test, reproduce or scrape", "microVM"],
-          [c("airgap_sandbox_close"), "Delete a sandbox kept open with keep_alive_secs", "microVM"],
+          [c("airgap_verify_pr"), "A GitHub PR needs verifying in one call", "GMI MaaS, local, sandbox"],
+          [c("airgap_verify_patch"), "A local diff needs testing against clean base files", "sandbox"],
+          [c("airgap_sandbox_run"), "Ad-hoc run, build, test, reproduce or scrape", "sandbox"],
+          [c("airgap_sandbox_read"), "Read a file, directory listing or Git diff in a kept sandbox", "sandbox"],
+          [c("airgap_sandbox_close"), "Delete a sandbox kept open with keep_alive_secs", "sandbox"],
           [c("airgap_scan_injection"), "Before acting on untrusted issue or PR text", "local, GMI MaaS"],
-          [c("airgap_audit_supply"), "Before installing from a manifest you did not write", "local"],
+          [c("airgap_audit_diff"), "Check a diff or file map without running code", "local"],
+          [c("airgap_audit_supply"), "Before installing from a manifest you did not write", "local, optional OSV or npm"],
           [c("airgap_redact_secrets"), "Before showing logs, diffs or env vars", "local"],
-          [c("airgap_audit_repo"), "Defensive security review in six static phases", "microVM, GMI MaaS"],
+          [c("airgap_audit_repo"), "Defensive security review in six static phases", "sandbox, GMI MaaS"],
           [c("airgap_configure"), "Change the default model or request timeout", "local"],
           [c("airgap_config_check"), "Check the version, backend, which keys are set and honeytoken status", "local"],
         ]}
@@ -171,7 +172,7 @@ const SECTIONS: DocSection[] = [
             [c("GMI_DEFAULT_IDC"), c("us-central-iowa16")],
             [c("GMI_AGENTBOX_INSTANCE_TYPE"), <>{c("gmi.sandbox.medium")} (2 vCPU, 4 GiB)</>],
             [c("GMI_MODEL"), c("deepseek-ai/DeepSeek-V4.1-Flash")],
-            [c("AIRGAP_SANDBOX_BACKEND"), <>GMI AgentBox by default; {c("e2b")} or {c("docker")}</>],
+            [c("AIRGAP_SANDBOX_BACKEND"), "agentbox (default), e2b, docker, podman, apple, ssh, daytona, runloop, blaxel or vercel"],
             [c("E2B_API_KEY"), <>Required for the {c("e2b")} backend</>],
             [c("AIRGAP_E2B_TEMPLATE"), <>E2B template, default {c("base")}</>],
           ]}
@@ -260,7 +261,7 @@ export function DocsPage() {
     <DocPage
       badge="Docs"
       title="Install, register, run."
-      lead="Everything you need to put airgap between your agent and your machine: install, client setup, credentials, the 10 tools and their defaults."
+      lead="Everything you need to put airgap between your agent and your machine: install, client setup, credentials, the 12 tools and their defaults."
       sections={SECTIONS}
     />
   );

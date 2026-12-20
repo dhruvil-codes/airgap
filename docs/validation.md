@@ -1,5 +1,19 @@
 # Validation record
 
+## 0.4.0 candidate, 2026-12-20
+
+These checks used Linux x86-64 in an isolated build VM. The candidate used local mocks and synthetic fixtures, not live sandbox or model accounts. The results do not verify cloud isolation, editor integrations or other operating systems.
+
+- Rust 1.100.0: formatting, locked check, all-target Clippy and documentation with warnings denied passed. The default suite passed 464 tests and the TUI suite passed 466. Each skipped four tests. The separate PR timeout regression passed, and the synthetic detector benchmark scored 20/20. Rust 1.89 passed the locked all-target check.
+- The PowerShell packaging tests checked ZIP and tar.gz archives, exact members, versions, checksums and overwrite protection. The Linux x64 musl TUI archive passed its checksum and contained the executable and both licenses. Its binary reported `airgap 0.4.0`, passed all four `selftest` checks and completed `setup --yes` in an empty temporary home.
+- The six-file npm tarball passed a cold install using local responses for the expected GitHub archive and checksum URLs, then ran from cache with downloads disabled. Both the packaged launcher and native executable completed MCP initialization, discovery, local redaction, configuration and diff checks over stdio. All 18 version files matched the tag check. The 12 Node tests and offline Action installer checks passed.
+- Node 24 built 43 website pages plus the 404 page. The analytics test and all 38 agent checks passed. Chromium checked setup command copies for all four install methods, the Cursor command bundle, the docs and the mobile install guide. The website matched the running server's 12 tool names, input property names and required fields.
+- The native Linux release build passed. The Rust source package contained 139 tracked inputs and Cargo's generated `Cargo.toml.orig`, with no website or npm files. Cargo warned that `pin-project-lite` 0.2.17 is yanked. The locked version was unchanged. Review that dependency before publication.
+
+**Publication is on hold.** The review found issues with baseline test evidence, partial advisory lookups, mandatory BYOK with server-owned compute, cancellation of kept commands, replay previews and audit export. Fix and retest before tagging. The remaining five native targets, fresh public downloads and live provider behavior are unverified for this version.
+
+## Historical Windows validation
+
 Recorded on 2026-11-17 with Rust 1.99.1 on Windows x86_64 GNU. These results describe one development environment and one GMI account. They are not a platform certification or a provider-isolation guarantee.
 
 ## Automated checks

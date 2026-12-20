@@ -19,7 +19,7 @@ const SECTIONS: DocSection[] = [
       <>
         <p>
           Open a {ext(LINKS.issues, "GitHub issue")}. The templates ask for the airgap version, your OS and MCP client, and
-          the command or tool call that failed. Run {<code>airgap doctor --verbose</code>} first and include its output;
+          the command or tool call that failed. Run {<code>airgap doctor --offline --verbose</code>} first and include its output;
           it never prints key values.
         </p>
         <p>Do not paste API keys, sandbox tokens or private logs into a public issue. Scrub them with {<code>airgap_redact_secrets</code>} first.</p>

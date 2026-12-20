@@ -10,10 +10,10 @@ airgap init --cursor --yes
 airgap setup --claude --yes
 airgap setup --vscode --yes
 airgap setup --factory --yes
-airgap setup --antigravity --yes  # main, not the v0.3.2 release
+airgap setup --antigravity --yes
 airgap setup --rules-only --yes
-airgap doctor
-airgap doctor --verbose
+airgap doctor --offline
+airgap doctor --offline --verbose
 ```
 
 Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interactive runs must pass `--yes`; the installers do this automatically. Editor flags can be combined. Without flags, detection checks workspace/user editor directories and executable names on PATH. If nothing is detected, all five integrations are prepared, including in a clean directory. Factory Droid is detected from a `.factory` directory or `droid` on PATH; `--droid` is an alias for `--factory`.
@@ -89,7 +89,7 @@ All files are preflighted before writes. Malformed JSON, invalid object shapes, 
 
 `Config::discover()` resolves process environment and trusted `.env` / `cloudvet.env` files in the current directory and four parents. Process values win. Provider base URLs are accepted only from the process environment. Dedicated compute and inference keys fall back to `GMI_API_KEY`.
 
-Discovered keys are stored in plaintext only in user-level editor configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.factory/mcp.json`) never receive keys, and setup removes keys it finds there. VS Code has no user-level file in setup, so supply keys through the process environment or a `.env` file. Setup prints paths and statuses, never key values. Unix config files written by setup use mode 0600; Windows files inherit directory ACLs. Review diffs before committing. Setup does not stage files or modify ignore rules. Only run it in a trusted workspace.
+Discovered AgentBox, MaaS and E2B keys are stored in plaintext only in user-level editor configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.factory/mcp.json`) are not a place to store credentials. Setup only removes a fixed list of key names. For Daytona, Runloop, Blaxel and Vercel, configure the editor process environment and check the selected backend after switching providers. VS Code has no user-level file in setup, so supply keys through the process environment or a `.env` file. Setup prints paths and statuses, never key values. Unix config files written by setup use mode 0600; Windows files inherit directory ACLs. Review diffs before committing. Setup does not stage files or modify ignore rules. Only run it in a trusted workspace.
 
 Non-default model, region, instance type and provider URLs are carried into editor configuration. Missing keys produce a warning; set them and rerun setup when available. Local redaction and manifest scanning need no keys.
 
@@ -107,7 +107,7 @@ Rules cannot disable other tools, approve a server or guarantee agent behavior. 
 
 When every check passes, doctor prints a two-line summary. Failed checks are always printed with a suggested fix. `--verbose` or `-v` lists every check and registered config path. In a terminal, a spinner runs on stderr while the network checks are in flight.
 
-Sub-second completion is not guaranteed. Doctor does not change any editor or provider state: it does not launch a sandbox, run an inference completion, prove isolation or verify client approvals. A successful check does not guarantee patch execution. See [v0.3.2 and main](validation.md) for the HTTP 403 behavior.
+With the AgentBox backend and a compute key, `airgap doctor` can start a billable sandbox to test command execution. `--offline` skips that probe and the update check, but provider checks can still use the network. Use `airgap_config_check` for local status only. A successful check does not guarantee patch execution. See the [validation record](validation.md) for the HTTP 403 behavior.
 
 The first time setup completes or doctor passes in an interactive terminal, airgap prints one line asking for a GitHub star and creates `~/.airgap/star-prompt-shown` so it never asks again. It is skipped when output is not a terminal, when `CI` is set, or when `AIRGAP_NO_STAR_PROMPT` is set.
 

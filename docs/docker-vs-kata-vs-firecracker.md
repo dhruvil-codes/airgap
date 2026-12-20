@@ -11,7 +11,7 @@ AI coding agents (Claude Code, Cursor, VS Code, Factory Droid) execute untrusted
 | Pre-execution prompt-injection scan | None | None | None | None | Built-in `airgap_scan_injection` (local heuristics + optional GMI MaaS classifier) |
 | Manifest & install-hook auditing | None | None | None | None | Built-in `airgap_audit_supply` (npm, Python, Cargo hooks & typosquats; lifecycle scripts refused by default) |
 | Secret scrubbing & canary honeytokens | None | None | None | None | Built-in `airgap_redact_secrets` (local regex + entropy) + `~/.airgap/canary.env` tripwire |
-| Native MCP client integration | Manual or Docker Sandboxes CLI | None | None | Separate MCP wrapper (execution only) | Native 10-tool MCP server + `PreToolUse` / `PostToolUse` hooks for Claude Code & Droid |
+| Native MCP client integration | Manual or Docker Sandboxes CLI | None | None | Separate MCP wrapper (execution only) | Native 12-tool MCP server + `PreToolUse` / `PostToolUse` hooks for Claude Code & Droid |
 
 ## Key architectural distinctions
 

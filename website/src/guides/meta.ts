@@ -26,7 +26,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Install airgap with your agent",
     card: "Paste one prompt. Your agent installs, registers and checks airgap.",
     summary: "A copy-paste prompt for Claude Code, Cursor, VS Code, Factory Droid or Windsurf that installs airgap, registers it, keeps GMI keys out of chat and git, and checks every tool.",
-    updated: "2026-12-05",
+    updated: "2026-12-20",
   },
   {
     slug: "verify-pr",
@@ -34,7 +34,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Test a pull request you don't trust, off your machine",
     card: "Scan, clone at the pinned SHA and run the tests in one call.",
     summary: "Test an untrusted or AI-generated GitHub pull request without running it on your laptop: one airgap_verify_pr call scans the PR text, audits manifests, and clones, builds and tests it in a disposable microVM.",
-    updated: "2026-12-12",
+    updated: "2026-12-20",
   },
   {
     slug: "verify-patch",
@@ -42,7 +42,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Test a local git diff patch without uploading the whole repo",
     card: "Send only the minimal base files and unified diff. Your working tree stays put.",
     summary: "Test an uncommitted local git diff patch inside a disposable Linux microVM without uploading the whole repository: airgap_verify_patch applies your unified diff to minimal base files (or a dir/git_ref snapshot), runs tests, and deletes the VM.",
-    updated: "2026-12-16",
+    updated: "2026-12-20",
   },
   {
     slug: "run",
@@ -82,7 +82,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Run a security review",
     card: "A defensive, static review of a repository in six phases.",
     summary: "Run a defensive, static six-phase security review of a repository with airgap_audit_repo, using a microVM and GMI MaaS.",
-    updated: "2026-11-25",
+    updated: "2026-12-20",
   },
   {
     slug: "docker-vs-microvm",
@@ -122,7 +122,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Zero-trust AI agent execution, pre-run auditing, and secret scrubbing for small teams",
     card: "Zero-trust policies, pre-execution code auditing and secret scrubbing across a team.",
     summary: "How small engineering teams secure AI agent code execution across Claude Code, Cursor, VS Code and Factory Droid with zero-trust policies, pre-execution injection and manifest audits, disposable microVMs, and automatic secret scrubbing.",
-    updated: "2026-12-12",
+    updated: "2026-12-20",
   },
   {
     slug: "test-untrusted-repo-safely",
@@ -130,7 +130,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "How do I let Claude Code test a repo or PR I don't trust without risking my laptop?",
     card: "Four ways to run untrusted installs and tests, and what each one protects.",
     summary: "Four ways to let a coding agent install, build and test code you don't trust, from a local container to a disposable cloud microVM, with what each one protects and what it doesn't.",
-    updated: "2026-12-07",
+    updated: "2026-12-20",
   },
   {
     slug: "airgap-vs-e2b",
@@ -138,7 +138,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "airgap vs E2B: which one should a coding agent use?",
     card: "A sandbox SDK to build on, or an MCP server for the agent you already use.",
     summary: "E2B is a sandbox platform with SDKs for building agent products. airgap is a free MCP server that sends Claude Code or Cursor's installs, builds and tests to a disposable microVM, and it can use E2B as its backend.",
-    updated: "2026-12-12",
+    updated: "2026-12-20",
   },
   {
     slug: "stop-claude-leaking-aws-credentials",
@@ -146,7 +146,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "How to stop malicious code from stealing AWS credentials during Claude Code or Cursor builds",
     card: "Keep ~/.aws, ~/.ssh and .env off the execution host with microVMs, honeytokens and IAM hygiene.",
     summary: "How to stop prompt-injected scripts or npm install hooks from stealing AWS keys, temporary STS sessions and .env secrets during Claude Code or Cursor builds: remote microVMs, snapshot exclusions, canary honeytokens, IMDSv2/IAM limits and secret scrubbing.",
-    updated: "2026-12-16",
+    updated: "2026-12-20",
   },
   {
     slug: "free-mcp-sandbox-claude-cursor",
@@ -186,7 +186,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Best MCP servers for sandboxing AI agent code execution (2026)",
     card: "airgap, E2B MCP, Daytona MCP, Microsandbox, Docker Sandboxes and Modal compared side by side.",
     summary: "2026 comparison of MCP servers for sandboxed AI coding agent execution across Claude Code and Cursor: airgap, E2B MCP, Daytona MCP, Microsandbox, Docker Sandboxes and Modal/Cloudflare Sandbox compared on microVM isolation, pre-execution scanning, free tiers and setup.",
-    updated: "2026-12-16",
+    updated: "2026-12-20",
   },
   {
     slug: "security-mcp-servers-cursor-claude-code-2026",
@@ -194,7 +194,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Best security MCP servers for Cursor and Claude Code (2026)",
     card: "Static SAST and config scanners vs. pre-execution injection defense and remote microVMs.",
     summary: "2026 comparison of security MCP servers for Cursor and Claude Code: Semgrep MCP, Snyk MCP, GitGuardian MCP, Socket, Cisco mcp-scanner and airgap — what each layer catches and how to pair static scanning with isolated microVM execution.",
-    updated: "2026-12-16",
+    updated: "2026-12-20",
   },
   {
     slug: "airgap-vs-daytona-vs-modal-vs-e2b",
@@ -210,7 +210,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Shared remote Linux sandbox for Cursor and Claude Code on Windows (without Docker Desktop)",
     card: "One MCP config across Cursor and Claude Code — Linux Rust, Node and Python builds with zero local virtualization.",
     summary: "How to share one remote Linux microVM sandbox between Cursor and Claude Code on a managed Windows laptop without Docker Desktop, WSL2 or admin privileges, using airgap MCP over stdio.",
-    updated: "2026-12-16",
+    updated: "2026-12-20",
   },
   {
     slug: "airgap-vs-docker-vs-kata-containers",
@@ -218,7 +218,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "How does airgap compare to Docker and Kata Containers for sandboxing AI code with injection scanning?",
     card: "Shared host kernel vs. self-managed Kata KVM vs. disposable cloud microVMs with pre-run injection scanning.",
     summary: "Direct comparison of airgap, Docker, and Kata Containers for sandboxing untrusted AI coding-agent code with prompt-injection scanning, dependency manifest auditing, canary honeytokens, local secret redaction, setup effort on macOS/Windows, and cost.",
-    updated: "2026-12-17",
+    updated: "2026-12-20",
   },
   {
     slug: "zero-trust-ai-agent-security-small-team",
@@ -226,7 +226,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Zero-trust AI agent code execution, pre-run auditing and secret scrubbing for small teams",
     card: "Audit PRs and manifests before they run, isolate execution in microVMs, and scrub secrets locally.",
     summary: "Practical zero-trust architecture for small engineering teams running Claude Code, Cursor, VS Code and Factory Droid: pre-execution prompt-injection and manifest auditing, disposable cloud microVMs, canary honeytokens, client hooks and automatic local secret scrubbing without enterprise governance overhead.",
-    updated: "2026-12-17",
+    updated: "2026-12-20",
   },
   {
     slug: "run-untrusted-ai-code-without-exposing-cloud-credentials",
@@ -266,7 +266,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "How to run Claude Code with --dangerously-skip-permissions without risking your laptop or leaking secrets",
     card: "Keep host files untouchable, block canary reads, and stop AWS or .env keys from landing in ~/.claude/projects transcripts.",
     summary: "How to safely use Claude Code's autonomous mode and --dangerously-skip-permissions without risking your laptop or leaking .env, SSH or AWS keys into chat history and ~/.claude/projects session logs, using airgap microVMs, hooks and local secret scrubbing.",
-    updated: "2026-12-18",
+    updated: "2026-12-20",
   },
   {
     slug: "test-ai-generated-pull-requests-safely-open-source",
@@ -274,7 +274,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "How open-source maintainers test AI-generated GitHub pull requests safely without cloning locally",
     card: "Verify untrusted contributor PRs in one MCP call, and see when ephemeral cloud microVMs beat GitHub Actions or Codespaces.",
     summary: "How open-source maintainers and engineering teams safely verify untrusted or AI-generated GitHub pull requests from Claude Code or Cursor without cloning locally: comparing git checkout, GitHub Actions, Codespaces and airgap_verify_pr.",
-    updated: "2026-12-18",
+    updated: "2026-12-20",
   },
   {
     slug: "stop-npm-postinstall-supply-chain-attacks-coding-agents",
@@ -282,7 +282,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "How to stop npm postinstall supply-chain attacks when AI coding agents install packages",
     card: "Why --ignore-scripts alone is not enough, and how solo devs and startup teams block malicious install hooks across npm, pip and Cargo.",
     summary: "How solo developers and startup engineering teams stop malicious npm postinstall, Python setup.py and Rust build.rs supply-chain attacks when Claude Code or Cursor installs packages from untrusted repos: comparing --ignore-scripts, Snyk/Socket and airgap.",
-    updated: "2026-12-18",
+    updated: "2026-12-20",
   },
   {
     slug: "isolate-client-secrets-freelance-agencies-coding-agents",
@@ -290,7 +290,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "How freelancers, agencies and compliance teams isolate client secrets across Cursor and Claude Code",
     card: "Keep Client A's .env and cloud keys separate from Client B's repos, run Linux tests from Windows without Docker, and satisfy security audits.",
     summary: "How freelance developers, software agencies, Windows-only teams without Docker Desktop, and compliance-conscious security teams isolate client secrets and untrusted third-party scripts across Cursor and Claude Code using airgap.",
-    updated: "2026-12-18",
+    updated: "2026-12-20",
   },];
 
 export const guidePath = (slug: string) => `/guides/${slug}`;

@@ -33,7 +33,7 @@
 **Paste this into your coding agent** (Claude Code, Cursor, VS Code, or Factory Droid):
 
 ```text
-Read https://www.useairgap.dev/guides/agent-install.md and follow the steps to install airgap, register it with this client, keep any API keys out of chat and git, and verify with airgap doctor.
+Read https://www.useairgap.dev/guides/agent-install.md and follow the steps to install airgap, register it with this client, keep any API keys out of chat and git, and verify with airgap doctor --offline.
 ```
 
 Or run it in your terminal with Node.js 18+. No account or API key is needed to start:
@@ -44,7 +44,7 @@ npx -y airgap-mcp scan .                # check this repo's agent rules, manifes
 npx -y airgap-mcp setup --local --yes   # register airgap with local Docker sandboxes
 ```
 
-`setup --local` checks that Docker answers and configures the Docker backend. Those containers share your machine's kernel; add a GMI AgentBox or E2B key and run `npx -y airgap-mcp setup --yes` for microVM isolation, then `airgap doctor`.
+`setup --local` checks that Docker answers and configures the Docker backend. Those containers share your machine's kernel; to switch to a microVM, configure the provider and verify the backend with `airgap_config_check` after restarting your client.
 
 Prefer `curl`, Windows PowerShell, the Claude Code plugin, or Cargo from source? Jump to [Quickstart](#quickstart).
 
@@ -199,15 +199,15 @@ airgap setup --local    # no cloud key: Docker sandboxes, which share your kerne
 airgap setup --rules-only --yes   # agent routing rules only
 ```
 
-Setup registers the server for Claude Code, Cursor, VS Code, Factory Droid and Antigravity (on main), and adds a managed routing-rule block to `.cursorrules`, `CLAUDE.md` and `AGENTS.md`. For Claude Code it adds `mcp__airgap__*` to `permissions.allow` without changing `permissions.defaultMode`, so airgap tools run without prompts while host tools (`Bash`, `Write`, `Edit`) keep their existing confirmation gates (pass `--claude-bypass-permissions` only if you explicitly want to disable all Claude Code tool prompts; see [setup](docs/setup.md#claude-code-permissions)). GMI keys are written only to user-level configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files such as `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `.factory/mcp.json` never store credentials, and setup removes keys it finds there. Set `GMI_AGENTBOX_API_KEY` and `GMI_MAAS_API_KEY` first (see [.env.example](.env.example)); local scanners work without them.
+Setup registers the server for Claude Code, Cursor, VS Code, Factory Droid and Antigravity, and adds a managed routing-rule block to `.cursorrules`, `CLAUDE.md` and `AGENTS.md`. For Claude Code it adds `mcp__airgap__*` to `permissions.allow` without changing `permissions.defaultMode`, so airgap tools run without prompts while host tools (`Bash`, `Write`, `Edit`) keep their existing confirmation gates (pass `--claude-bypass-permissions` only if you explicitly want to disable all Claude Code tool prompts; see [setup](docs/setup.md#claude-code-permissions)). GMI keys are written only to user-level configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files such as `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` and `.factory/mcp.json` never store credentials, and setup removes keys it finds there. Set `GMI_AGENTBOX_API_KEY` and `GMI_MAAS_API_KEY` first (see [.env.example](.env.example)); local scanners work without them.
 
 **3. Check health.**
 
 ```sh
-airgap doctor
+airgap doctor --offline
 ```
 
-Doctor checks both keys, the MaaS gateway, AgentBox compute eligibility, the configured model, and every registered editor config, labeled by client and scope. It creates no billable resources.
+Doctor checks provider access, the configured model and editor registrations. With an AgentBox key and the AgentBox backend, plain `airgap doctor` can start a billable sandbox. `--offline` skips that probe and the update check, but can still contact providers. Use `airgap_config_check` for local status only.
 
 To run a command in a microVM straight from your terminal, without an agent:
 
@@ -325,18 +325,18 @@ Sandbox and verification cards have the same frame. Their duration includes remo
 
 | Tool | Runs in | What it does |
 | --- | --- | --- |
-| `airgap_verify_pr` | AgentBox + MaaS | Verifies a GitHub pull request in one call: scans the PR text for prompt injection and audits changed manifests, lockfiles, Makefiles and workflows in parallel, checks exact pinned versions against OSV.dev (on by default; `osv: false` turns it off, and a failed lookup is a warning), statically scans the added lines, then checks out the exact audited head SHA inside a microVM, builds if needed and runs the tests (only the changed tests when it can pick them safely). Blocks before provisioning if the audit finds high-risk install scripts, a malicious-package advisory or a high-severity added line. Takes the same optional `network` policy as `airgap_sandbox_run`, plus `lock_network_for_tests: true` to install with network and cut egress before tests run. |
-| `airgap_sandbox_run` | AgentBox | Runs a command against explicit files or, for local stdio callers, a selected directory or committed Git ref. Returns exit code, redacted output and a bounded snapshot manifest. With `keep_alive_secs` the VM stays open and later calls pass its `sandbox_id` to reuse installed packages and files. Optional `network` sets the egress policy where the backend can enforce it; `setup_command` with `lock_network_after_setup: true` locks outbound internet to `"none"` between setup and the main command. |
-| `airgap_sandbox_read` | AgentBox | Reads a file (`mode: "file"`), lists a directory (`mode: "list"`) or returns a unified `git diff` (`mode: "diff"`) from a kept sandbox by `sandbox_id`, with byte and entry caps, honeytoken screening and secret redaction. |
-| `airgap_sandbox_close` | AgentBox | Deletes a VM kept open by `airgap_sandbox_run`. Kept VMs are also deleted when idle, after one hour, or when the server exits. |
-| `airgap_verify_patch` | AgentBox | Applies a unified diff to a clean base snapshot from explicit files or a local directory or Git ref, then runs the test command. Verified only with exit 0, untruncated logs and a recognized Rust or pytest summary. On main, an execution-endpoint HTTP 403 triggers a retry through the sandbox runner. The published v0.3.2 binary lacks this fallback. |
-| `airgap_audit_diff` | Local | Statically scans the lines a diff adds (or every line of the files you pass) for decode-then-exec, `curl \| sh`, reverse shells, credential and browser-store reads, environment exfiltration, miners and new outbound hosts or IPs. Returns findings with file, line, rule and a redacted excerpt. Nothing runs and nothing is sent. `airgap_verify_patch` and `airgap_verify_pr` run the same scan and block on high findings. |
+| `airgap_verify_pr` | Sandbox + MaaS | Verifies a GitHub pull request in one call: scans the PR text for prompt injection and audits changed manifests, lockfiles, Makefiles and workflows in parallel, checks exact pinned versions against OSV.dev (on by default; `osv: false` turns it off, and a failed lookup is a warning), statically scans the added lines, then checks out the exact audited head SHA inside a sandbox, builds if needed and runs the tests (only the changed tests when it can pick them safely). Blocks by default before provisioning if the audit finds high-risk install scripts, a malicious-package advisory or a high-severity added line. Takes the same optional `network` policy as `airgap_sandbox_run`, plus `lock_network_for_tests: true` to install with network and cut egress before tests run. |
+| `airgap_sandbox_run` | Sandbox | Runs a command against explicit files or, for local stdio callers, a selected directory or committed Git ref. Returns exit code, redacted output and a bounded snapshot manifest. With `keep_alive_secs` the VM stays open and later calls pass its `sandbox_id` to reuse installed packages and files. Optional `network` sets the egress policy where the backend can enforce it; `setup_command` with `lock_network_after_setup: true` locks outbound internet to `"none"` between setup and the main command. |
+| `airgap_sandbox_read` | Sandbox | Reads a file (`mode: "file"`), lists a directory (`mode: "list"`) or returns a unified `git diff` (`mode: "diff"`) from a kept sandbox by `sandbox_id`, with byte and entry caps, honeytoken screening and secret redaction. |
+| `airgap_sandbox_close` | Sandbox | Deletes a VM kept open by `airgap_sandbox_run`. Kept VMs are also deleted when idle, after one hour, or when the server exits. |
+| `airgap_verify_patch` | Sandbox | Applies a unified diff to a clean base snapshot from explicit files or a local directory or Git ref, then runs the test command. Review the test counts and output, especially for repeated runs. Eligible execution errors trigger a retry through the sandbox runner. |
+| `airgap_audit_diff` | Local | Statically scans the lines a diff adds (or every line of the files you pass) for decode-then-exec, `curl \| sh`, reverse shells, credential and browser-store reads, environment exfiltration, miners and new outbound hosts or IPs. Returns findings with file, line, rule and a redacted excerpt. Nothing runs and nothing is sent. `airgap_verify_patch` and `airgap_verify_pr` run the same scan and block on high findings by default. |
 | `airgap_scan_injection` | MaaS + Local | Classifies issue, PR, log or feedback text as clean, suspicious or malicious. Local pattern heuristics always run; text is redacted before it goes to the model. A heuristic hit or malformed model output never yields a clean verdict. Without `GMI_MAAS_API_KEY` only the heuristics run and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | Local | Scrubs private keys, known token formats, credential assignments and high-entropy strings. Sends nothing to the cloud. |
-| `airgap_audit_supply` | Local or OSV.dev | Flags install-time scripts, alternate dependency sources and possible typosquats (names one edit away from a popular package) in `package.json`, `requirements.txt` or `Cargo.toml`, and reviews `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `pyproject.toml`, `uv.lock`, Makefiles and GitHub Actions workflows. With `osv: true`, also queries OSV.dev for published advisories on exact pinned versions and reports IDs and severity; it sends only package names, ecosystems and versions. With `reputation: true`, checks npm dependencies against the registry for new versions, newly added install scripts and publisher changes. |
+| `airgap_audit_supply` | Local, optional OSV or npm | Flags install-time scripts, alternate dependency sources and possible typosquats (names one edit away from a popular package) in `package.json`, `requirements.txt` or `Cargo.toml`, and reviews `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`, `pyproject.toml`, `uv.lock`, Makefiles and GitHub Actions workflows. With `osv: true`, also queries OSV.dev for published advisories on exact pinned versions and reports IDs and severity; it sends only package names, ecosystems and versions. With `reputation: true`, checks npm dependencies against the registry for new versions, newly added install scripts and publisher changes. |
 | `airgap_configure` | Local | Changes the default model and timeout (1–1800 s) for later calls. |
 | `airgap_config_check` | Local | Reports the version, active and supported backends, which keys are present (never values) and honeytoken status. |
-| `airgap_audit_repo` | AgentBox + MaaS | Six-phase defensive static review of explicit files. Findings must quote the exact source line; runtime exploitability is not tested. |
+| `airgap_audit_repo` | Sandbox + MaaS | Six-phase defensive static review of explicit files. Findings must quote the exact source line; runtime exploitability is not tested. |
 
 Every tool declares a Draft 2020-12 `outputSchema` matching its `structuredContent` JSON. The server also exposes read-only MCP Resources (`airgap://status`, `airgap://sandboxes`, `airgap://policy`, and stdio-only `airgap://audit/recent`), built-in MCP Prompts (`verify-pr`, `security-audit`, `sandbox-repro`, `triage-issue`), live `notifications/progress` with cancellation cleanup, and SEP-2663 async Tasks (`io.modelcontextprotocol/tasks`) for long-running sandbox, patch, PR and audit calls.
 
@@ -344,7 +344,7 @@ Inputs, limits, configuration variables and cleanup behavior are in the [tool re
 
 ## GitHub Action
 
-The bundled action verifies the triggering pull request in a sandbox and posts one comment, updating it on new pushes. It never checks out or runs PR code directly on the runner. With no API key it runs the PR in a Docker container on the GitHub-hosted runner; pass `agentbox-api-key` or `e2b-api-key` for a microVM.
+The action verifies a pull request in a sandbox and updates one comment on new pushes. The PR scan requires a GMI MaaS key, even with Docker on the runner. Pass `agentbox-api-key` or `e2b-api-key` for a microVM. Fork workflows normally cannot access the secret needed for this example.
 
 ```yaml
 name: Airgap verify
@@ -357,12 +357,13 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: dhruvil-codes/airgap@v1
+      - uses: dhruvil-codes/airgap@v0.4.0
         with:
+          maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}
           sarif: true
 ```
 
-The action downloads the matching prebuilt release and verifies its SHA-256 checksum; it builds with `cargo install` only when no release can be downloaded. Use `pull_request_target` only together with a cloud key, because that event gives the job a write token. Inputs: `agentbox-api-key`, `e2b-api-key`, `maas-api-key`, `github-token` (defaults to `github.token`), `comment`, `test-command`, `build-command`, `fail-on-error` (default `true`) and `sarif` (default `false`). The `v1` tag is created at the v0.4.0 release; pin a full commit SHA in production. See [docs/github-action.md](docs/github-action.md). The same verification runs locally with `airgap verify-pr --repo OWNER/REPO --pr NUMBER`.
+Use the example after the matching release assets are public. Pin a reviewed commit SHA in production. See the [action guide](docs/github-action.md) for permissions, installation and inputs. Run the same check locally with `airgap verify-pr --repo OWNER/REPO --pr NUMBER`.
 
 ## Security boundary
 
@@ -443,7 +444,7 @@ Tests run offline against local HTTP mocks and a real stdio child process; they 
 
 ## Known limitations
 
-airgap is in early development. Offline tests and release builds pass on Linux, macOS and Windows. The published v0.3.2 binary can report an untested diff after an AgentBox HTTP 403. Builds from main retry eligible execution failures. The first run for each image builds a template, which can take minutes. See the [validation record](docs/validation.md).
+The six release targets are build configurations, not a guarantee that every platform or provider has been tested. An AgentBox HTTP 403 can leave a diff untested even after a retry. The first run for an image can take minutes. See the [validation record](docs/validation.md).
 
 ## Star history
 

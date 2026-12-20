@@ -16,14 +16,15 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: dhruvil-codes/airgap@v1
+      - uses: dhruvil-codes/airgap@v0.4.0
         with:
+          maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}
           sarif: true
 ```
 
-That is the whole setup. With no API key the action runs the PR in a Docker container on the GitHub-hosted runner, so it works on a fresh repository without an account.
+Store the GMI MaaS key as a repository secret. PR verification requires the model scan even when Docker supplies compute. Without an inference key, verification stops before tests run.
 
-The `v1` tag is created when v0.4.0 is released. Until then, pin a release tag or a full commit SHA, for example `dhruvil-codes/airgap@v0.4.0`. Pinning a full SHA is the safest choice for production.
+Use the example after the matching release assets are public. Pin a reviewed commit SHA in production.
 
 ## Choosing the sandbox
 
@@ -38,16 +39,16 @@ The Docker mode starts containers with no host mounts, all capabilities dropped 
 To use a microVM, store the key as a repository secret and pass it:
 
 ```yaml
-      - uses: dhruvil-codes/airgap@v1
+      - uses: dhruvil-codes/airgap@v0.4.0
         with:
           agentbox-api-key: ${{ secrets.GMI_AGENTBOX_API_KEY }}
-          maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }} # optional: model-based injection scan
+          maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}
 ```
 
 ## `pull_request` or `pull_request_target`
 
-- `pull_request` is the safe default for the Docker mode. For pull requests from forks, GitHub gives the job a read-only token and no secrets, so the comment and the SARIF upload are skipped by GitHub's permissions. Set `comment: false` to keep fork runs green.
-- `pull_request_target` runs in the base repository's context, so fork pull requests can use secrets and comment. The job then holds a write token, so use it only with `agentbox-api-key` or `e2b-api-key`. The action prints a warning when `pull_request_target` runs in Docker mode.
+- Use `pull_request` for trusted branches. Fork workflows normally get no repository secrets and a read-only token. Disabling comments does not supply the missing inference key. Comment or SARIF uploads can fail when permissions are insufficient.
+- Do not switch to `pull_request_target` just to expose secrets to a fork workflow. It runs with the base repository's permissions. Review the workflow and its trust boundary first.
 
 ## Inputs
 
@@ -55,7 +56,7 @@ To use a microVM, store the key as a repository secret and pass it:
 | --- | --- | --- |
 | `agentbox-api-key` | none | GMI AgentBox key (compute scope) |
 | `e2b-api-key` | none | E2B key, used when no AgentBox key is set |
-| `maas-api-key` | none | GMI MaaS key for the model injection scan; local heuristics always run |
+| `maas-api-key` | none | GMI MaaS key required for the PR model scan |
 | `github-token` | `github.token` | token used to post or update the PR comment |
 | `comment` | `true` | post or update the result comment |
 | `test-command` | detected | command to run instead of the detected test suite |

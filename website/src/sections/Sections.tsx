@@ -106,7 +106,7 @@ function SetupSteps({ client }: { client: SetupClient }) {
   const installCommand = install.value === "npx" ? `${runner} --version` : install.command;
   const register = client.flag ? `${runner} setup ${client.flag} --yes` : null;
   const rulesCommand = `${runner} setup --rules-only --yes`;
-  const doctor = `${runner} doctor`;
+  const doctor = `${runner} doctor --offline`;
   const all = [installCommand, register, doctor].filter(Boolean).join("\n");
 
   return (
@@ -176,7 +176,7 @@ function SetupSteps({ client }: { client: SetupClient }) {
           title="Check keys and connectivity"
           desc={
             <>
-              Set <code>GMI_AGENTBOX_API_KEY</code> and <code>GMI_MAAS_API_KEY</code> first. Doctor is read-only and
+              Set <code>GMI_AGENTBOX_API_KEY</code> and <code>GMI_MAAS_API_KEY</code> first. This check skips the billable execution probe and
               prints a fix for anything that fails.
             </>
           }
@@ -264,7 +264,7 @@ export function SetupSection() {
                   <span className="dim">vm </span> deleted after run
                 </pre>
               </div>
-              <p className="report-foot">Unsigned SHA-256 receipt over the inputs and output</p>
+              <p className="report-foot">SHA-256 receipt over the inputs and output</p>
             </aside>
           </div>
         </Tabs.Root>

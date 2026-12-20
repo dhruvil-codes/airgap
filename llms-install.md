@@ -65,6 +65,6 @@ If Node.js is not available, install the prebuilt binary directly and set `"comm
 
 ## Step 3: Verify the installation
 
-1. Confirm the `airgap` server connects over `stdio` and exposes its tools (`airgap_sandbox_run`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_scan_injection`, `airgap_audit_supply`, `airgap_redact_secrets`, `airgap_audit_repo`, `airgap_configure`, `airgap_config_check`).
+1. Confirm the `airgap` server connects over `stdio` and exposes 12 tools (`airgap_sandbox_run`, `airgap_sandbox_read`, `airgap_sandbox_close`, `airgap_audit_diff`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_scan_injection`, `airgap_audit_supply`, `airgap_redact_secrets`, `airgap_audit_repo`, `airgap_configure`, `airgap_config_check`).
 2. Run a quick zero-cost local smoke test by calling `airgap_redact_secrets` with `"TOKEN=sk-test-1234567890abcdef"` and confirming the secret is redacted.
-3. If GMI keys were configured, optionally run `npx -y airgap-mcp doctor` to verify API connectivity without creating billable resources.
+3. If GMI keys were configured, run `npx -y airgap-mcp doctor --offline` to skip the update check and billable AgentBox probe. Provider checks can still use the network.

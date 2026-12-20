@@ -1,7 +1,7 @@
 {
   "name": "airgap",
   "displayName": "airgap",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Free, open-source MCP server that runs Claude Code, Cursor, VS Code and Factory Droid's installs, builds, tests and pull-request checks in disposable cloud microVMs, with prompt-injection scans and secret scrubbing.",
   "author": { "name": "Dhruvil Mistry", "url": "https://github.com/dhruvil-codes" },
   "homepage": "https://www.useairgap.dev",

@@ -1,6 +1,6 @@
 [package]
 name = "airgap"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.89"
 authors = ["Dhruvil Mistry <dhruvil@bydhruvil.in>"]
@@ -10,7 +10,11 @@ readme = "README.md"
 repository = "https://github.com/dhruvil-codes/airgap"
 keywords = ["mcp", "sandbox", "security", "ai", "gmi"]
 categories = ["command-line-utilities", "development-tools"]
-include = ["src/**", "tests/**", "docs/**", "examples/**", "scripts/**", "Cargo.toml", "Cargo.lock", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "SECURITY.md", "LICENSE-*", ".env.example"]
+include = [
+    "src/**", "tests/**", "docs/**", "examples/**", "scripts/**",
+    "/Cargo.toml", "/Cargo.lock", "/README.md", "/CHANGELOG.md", "/CONTRIBUTING.md",
+    "/CODE_OF_CONDUCT.md", "/SECURITY.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/.env.example",
+]
 
 [features]
 tui = ["dep:opentui"]
