@@ -22,11 +22,10 @@ use rmcp::{
 /// Upper bound on concurrent non-terminal tasks per owner to guard against unbounded spawning.
 pub const MAX_CONCURRENT_TASKS_PER_OWNER: usize = 32;
 
-/// Minimum task TTL (5 minutes).
-const MIN_TASK_TTL_MS: u64 = 300_000;
-
-/// Extra TTL headroom beyond the requested execution timeout for provisioning, git clone and teardown.
-const TTL_HEADROOM_SECS: u64 = 120;
+// The sandbox deadline includes 600s for provisioning. Cleanup gets 30s separately.
+const SANDBOX_OVERHEAD_SECS: u64 = 600 + 30;
+const AUDIT_PHASES: u64 = 6;
+const TASK_MARGIN_SECS: u64 = 60;
 
 /// Maximum execution timeout accepted by Airgap tools.
 const MAX_EXECUTION_TIMEOUT_SECS: u64 = 1800;
@@ -34,9 +33,12 @@ const MAX_EXECUTION_TIMEOUT_SECS: u64 = 1800;
 /// Suggested client polling interval while a sandbox task is working.
 const DEFAULT_POLL_INTERVAL_MS: u64 = 1_000;
 
-/// Prune idle owner entries only once every possible terminal task retention window
-/// (`2 * (MAX_EXECUTION_TIMEOUT_SECS + TTL_HEADROOM_SECS) = 3840s`) has elapsed.
-const IDLE_OWNER_PRUNE_AFTER: Duration = Duration::from_secs(4_000);
+// rmcp retains results for another TTL after completion. Audit has the longest deadline.
+const IDLE_OWNER_PRUNE_AFTER: Duration = Duration::from_secs(
+    2 * ((AUDIT_PHASES + 1) * MAX_EXECUTION_TIMEOUT_SECS
+        + SANDBOX_OVERHEAD_SECS
+        + TASK_MARGIN_SECS),
+);
 const OWNER_PRUNE_THRESHOLD: usize = 256;
 
 /// Returns `true` for long-running sandbox/audit tools that materialize as SEP-2663 tasks
@@ -68,13 +70,21 @@ pub fn task_options(
     let requested = arguments
         .and_then(|args| args.get("timeout_secs"))
         .and_then(serde_json::Value::as_u64);
-    let timeout_secs = requested
-        .unwrap_or(default_timeout_secs)
-        .clamp(1, MAX_EXECUTION_TIMEOUT_SECS);
-    let ttl_ms = timeout_secs
-        .saturating_add(TTL_HEADROOM_SECS)
-        .saturating_mul(1_000)
-        .max(MIN_TASK_TTL_MS);
+    let timeout = match tool_name {
+        "airgap_verify_pr" => requested.unwrap_or(default_timeout_secs.max(300)),
+        "airgap_audit_repo" => default_timeout_secs,
+        _ => requested.unwrap_or(default_timeout_secs),
+    }
+    .clamp(1, MAX_EXECUTION_TIMEOUT_SECS);
+    let sandbox = timeout + SANDBOX_OVERHEAD_SECS;
+    let seconds = match tool_name {
+        // GitHub metadata, manifest batches, OSV and the injection check precede execution.
+        "airgap_verify_pr" => sandbox + 300,
+        "airgap_verify_patch" => 2 * sandbox, // provider fallback starts a second sandbox
+        "airgap_audit_repo" => sandbox + AUDIT_PHASES * timeout,
+        _ => sandbox,
+    };
+    let ttl_ms = (seconds + TASK_MARGIN_SECS) * 1_000;
     TaskOptions::new()
         .with_ttl_ms(Some(ttl_ms))
         .with_poll_interval_ms(DEFAULT_POLL_INTERVAL_MS)
@@ -232,7 +242,7 @@ mod tests {
     #[test]
     fn task_options_scale_ttl_with_timeout_and_respect_bounds() {
         let default_opts = task_options("airgap_sandbox_run", None, 120);
-        assert_eq!(default_opts.ttl_ms, Some(MIN_TASK_TTL_MS));
+        assert!(default_opts.ttl_ms.unwrap() > (120 + 600 + 30) * 1000);
         assert_eq!(
             default_opts.poll_interval_ms,
             Some(DEFAULT_POLL_INTERVAL_MS)
@@ -244,14 +254,31 @@ mod tests {
 
         let args: JsonObject = serde_json::from_value(json!({"timeout_secs": 600})).unwrap();
         let long_opts = task_options("airgap_verify_pr", Some(&args), 120);
-        assert_eq!(long_opts.ttl_ms, Some((600 + TTL_HEADROOM_SECS) * 1_000));
+        assert!(long_opts.ttl_ms.unwrap() > (600 + 600 + 30 + 120) * 1000);
 
         let huge_args: JsonObject = serde_json::from_value(json!({"timeout_secs": 99999})).unwrap();
         let clamped_opts = task_options("airgap_verify_pr", Some(&huge_args), 120);
         assert_eq!(
             clamped_opts.ttl_ms,
-            Some((MAX_EXECUTION_TIMEOUT_SECS + TTL_HEADROOM_SECS) * 1_000)
+            task_options("airgap_verify_pr", None, 1800).ttl_ms
         );
+    }
+
+    #[test]
+    fn task_deadlines_cover_serial_phases_and_result_retention() {
+        for (name, elapsed) in [
+            ("airgap_verify_pr", 300 + 600 + 30 + 120 + 20),
+            ("airgap_verify_patch", 2 * (120 + 600 + 30)),
+            ("airgap_audit_repo", 7 * 120 + 600 + 30),
+        ] {
+            let ttl = task_options(name, None, 120).ttl_ms.unwrap();
+            assert!(ttl > elapsed * 1000, "{name} expired at {ttl}ms");
+            let max_ttl = task_options(name, None, 1800).ttl_ms.unwrap();
+            assert!(IDLE_OWNER_PRUNE_AFTER.as_millis() >= u128::from(2 * max_ttl));
+        }
+        let short = serde_json::from_value(json!({"timeout_secs": 10})).unwrap();
+        let explicit = task_options("airgap_verify_pr", Some(&short), 120);
+        assert!(explicit.ttl_ms < task_options("airgap_verify_pr", None, 120).ttl_ms);
     }
 
     #[tokio::test]
