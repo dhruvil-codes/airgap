@@ -1,7 +1,11 @@
 //! Loopback-only provider benchmarks. Never loads credentials or executes guest commands.
 use airgap::{
     config::Config,
-    gmi::{agentbox::AgentBox, http_client, maas::Maas},
+    gmi::{
+        agentbox::{pack_files, AgentBox, Files, MAX_FILES_BYTES},
+        http_client,
+        maas::Maas,
+    },
     tools::{pr, sandbox, supply},
 };
 use axum::{body::Bytes, extract::State, http::Uri, routing::any, Router};
@@ -72,6 +76,43 @@ async fn respond(State(m): State<Arc<Meter>>, uri: Uri, body: Bytes) -> String {
     output
 }
 
+async fn snapshots(agent: &AgentBox, meter: &Meter, repeats: usize) -> anyhow::Result<()> {
+    for (count, size) in [(8, 32768), (256, 1048576), (2000, MAX_FILES_BYTES)] {
+        let mut files = Files::new();
+        for i in 0..count {
+            let name = format!("src/module{i}.js");
+            let len = size / count + usize::from(i < size % count) - name.len();
+            let mut body = String::new();
+            while body.len() < len {
+                body.push_str(&format!("export const item{} = {i};\n", body.len()));
+            }
+            body.truncate(len);
+            files.insert(name, body);
+        }
+        for i in 0..=repeats {
+            let mut request: sandbox::SandboxRequest =
+                serde_json::from_value(json!({"command":"echo done","timeout_secs":30}))?;
+            request.files = Some(files.clone());
+            let start = Instant::now();
+            let run = sandbox::run(agent, request, 30).await?;
+            let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+            assert!(run.execution.passed);
+            assert_eq!(run.manifest.snapshot_file_count, count);
+            let start = Instant::now();
+            let packed = pack_files(&files)?;
+            println!(
+                "snapshot {count} {i} {elapsed:.3} {:.3} {} {} {} {}",
+                start.elapsed().as_secs_f64() * 1000.0,
+                packed.len(),
+                meter.count.swap(0, SeqCst),
+                meter.tx.swap(0, SeqCst),
+                meter.rx.swap(0, SeqCst)
+            );
+        }
+    }
+    Ok(())
+}
+
 #[tokio::main(worker_threads = 2)]
 async fn main() -> anyhow::Result<()> {
     let meter = Arc::new(Meter::default());
@@ -95,6 +136,11 @@ async fn main() -> anyhow::Result<()> {
         .nth(1)
         .unwrap_or_else(|| "100".into())
         .parse()?;
+    if std::env::args().nth(2).as_deref() == Some("snapshots") {
+        let result = snapshots(&agent, &meter, repeats).await;
+        agent.shutdown().await;
+        return result;
+    }
     let mut kept = None;
     for case in ["fresh", "kept", "registry", "advisories", "pr"] {
         for i in 0..=repeats {
