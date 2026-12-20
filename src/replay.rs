@@ -273,9 +273,18 @@ pub fn describe(spec: &Spec, signer: Option<&str>) -> String {
         (_, Some(git_ref)) => format!("git_ref {git_ref:?}"),
         _ => "no files".into(),
     };
-    let network = spec.network.clone().unwrap_or_default().describe();
+    let network = spec
+        .network
+        .as_ref()
+        .map_or_else(|| "policy default".into(), NetworkPolicy::describe);
+    let setup = spec.setup_command.as_ref().map_or_else(String::new, |cmd| {
+        format!(
+            "  setup     {cmd:?}\n  lock_network_after_setup: {}\n",
+            spec.lock_network_after_setup.unwrap_or(false)
+        )
+    });
     let mut out = format!(
-        "airgap replay token v{} for airgap_sandbox_run, {}\n  source    {source}\n  snapshot  sha256:{}\n  command   {:?}\n  image     {}\n  network   {network:?}\n  timeout   {}s\n",
+        "airgap replay token v{} for airgap_sandbox_run, {}\n  source    {source}\n  snapshot  sha256:{}\n{setup}  command   {:?}\n  image     {}\n  network   {network:?}\n  timeout   {}s\n",
         spec.v,
         signer.map_or("unsigned".to_owned(), |key| format!("signed by {key}")),
         spec.snapshot,
@@ -336,8 +345,12 @@ pub fn run(args: &[String]) -> Result<i32> {
         println!("{HELP}");
         return Ok(0);
     };
-    let (spec, signer) = decode(&parsed.token, parsed.public_key.as_deref())?;
+    let (mut spec, signer) = decode(&parsed.token, parsed.public_key.as_deref())?;
+    let config = Arc::new(Config::discover()?);
+    spec.network
+        .get_or_insert_with(|| config.policy.default_network());
     print!("{}", describe(&spec, signer.as_deref()));
+    std::io::stdout().flush()?;
     if parsed.dry_run {
         return Ok(0);
     }
@@ -355,7 +368,6 @@ pub fn run(args: &[String]) -> Result<i32> {
             return Ok(1);
         }
     }
-    let config = Config::discover()?;
     config
         .compute_ready()
         .map_err(|error| anyhow!("{error}; run airgap doctor to check"))?;
@@ -363,8 +375,16 @@ pub fn run(args: &[String]) -> Result<i32> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    runtime.block_on(async {
-        let agentbox = AgentBox::new(http_client()?, Arc::new(config))
+    let audit = crate::audit_log::Run::sandbox(
+        "replay",
+        Some(&spec.command),
+        spec.git_ref.as_deref(),
+        spec.network.as_ref(),
+    )
+    .cli();
+    let started = std::time::Instant::now();
+    let outcome = runtime.block_on(async {
+        let agentbox = AgentBox::new(http_client()?, config.clone())
             .with_honeytokens(Arc::new(Honeytokens::load()));
         let execute = sandbox::run_checked(
             &agentbox,
@@ -377,8 +397,21 @@ pub fn run(args: &[String]) -> Result<i32> {
             _ = tokio::signal::ctrl_c() => Err(anyhow!("interrupted; the sandbox was deleted")),
         };
         agentbox.shutdown().await;
-        outcome.map(report)
-    })
+        outcome
+    });
+    let value = outcome.as_ref().map(|run| {
+        serde_json::json!({
+            "exit_code": run.execution.exit_code,
+            "est_cost_usd": run.execution.est_cost_usd,
+        })
+    });
+    crate::audit_log::record(
+        &audit,
+        &config,
+        value.as_ref().map_err(|error| *error),
+        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    );
+    outcome.map(report)
 }
 
 fn report(result: RunResult) -> i32 {
