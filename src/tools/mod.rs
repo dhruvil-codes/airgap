@@ -144,6 +144,10 @@ impl Airgap {
         self.agentbox.shutdown().await;
     }
 
+    pub(crate) fn default_backend(&self) -> crate::config::Backend {
+        self.base_config.backend
+    }
+
     pub(crate) fn policy_allowed_backends(&self) -> Option<Vec<crate::config::Backend>> {
         self.base_config.policy.allowed_backends.clone()
     }

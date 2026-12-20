@@ -297,6 +297,27 @@ fn serve_cli_option_parsing_and_fail_closed_security() {
 }
 
 #[tokio::test]
+async fn mandatory_byok_refuses_server_owned_compute() {
+    for backend in ["apple", "ssh"] {
+        let cfg = Config::from_values(BTreeMap::from([
+            ("AIRGAP_SANDBOX_BACKEND".into(), backend.into()),
+            ("AIRGAP_SSH_HOST".into(), "example.invalid".into()),
+        ]))
+        .unwrap();
+        let server = Airgap::with_tenant_isolation(cfg, 1).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let opts = ServeOptions {
+            require_byok: true,
+            ..ServeOptions::default()
+        };
+        let err = serve_with_listener(listener, server, opts, async {})
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("--require-byok"), "{err}");
+    }
+}
+
+#[tokio::test]
 async fn streamable_http_health_auth_and_mcp_roundtrip() {
     let options = ServeOptions {
         auth_keys: vec!["secret-token-1".into()],
@@ -1040,6 +1061,8 @@ async fn http_cloud_byok_header_validation_and_policy_enforcement() {
         .to_str()
         .unwrap();
     for expected in [
+        "Mcp-Method",
+        "Mcp-Name",
         "X-Airgap-Backend",
         "X-E2B-API-Key",
         "X-Daytona-API-Key",

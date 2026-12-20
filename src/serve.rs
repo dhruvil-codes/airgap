@@ -53,7 +53,7 @@ const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HEADER_CREDENTIAL_LEN: usize = 4096;
 
 const CORS_ALLOW_METHODS: &str = "GET, POST, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS: &str = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID, X-Airgap-Backend, X-GMI-AgentBox-Key, X-GMI-MaaS-Key, X-GMI-API-Key, X-E2B-API-Key, X-Daytona-API-Key, X-Runloop-API-Key, X-Blaxel-API-Key, X-Blaxel-Workspace, X-Vercel-Token, X-Vercel-Team-Id, X-Vercel-Project-Id, X-GitHub-Token";
+const CORS_ALLOW_HEADERS: &str = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, X-Airgap-Backend, X-GMI-AgentBox-Key, X-GMI-MaaS-Key, X-GMI-API-Key, X-E2B-API-Key, X-Daytona-API-Key, X-Runloop-API-Key, X-Blaxel-API-Key, X-Blaxel-Workspace, X-Vercel-Token, X-Vercel-Team-Id, X-Vercel-Project-Id, X-GitHub-Token";
 const CORS_EXPOSE_HEADERS: &str = "Mcp-Session-Id, Mcp-Protocol-Version";
 
 // Do not derive Debug: holds server bearer auth keys.
@@ -92,6 +92,15 @@ impl Default for ServeOptions {
 }
 
 impl ServeOptions {
+    fn check_byok(&self, backend: Backend) -> Result<()> {
+        ensure!(
+            !self.require_byok || !backend.keyless(),
+            "--require-byok needs a cloud default backend, not {}",
+            backend.name()
+        );
+        Ok(())
+    }
+
     pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Option<Self>> {
         let mut host = env_nonempty(env, "AIRGAP_HOST").unwrap_or_else(|| "127.0.0.1".into());
         let mut port: u16 =
@@ -307,6 +316,9 @@ struct MiddlewareState {
 }
 
 pub fn build_router(server: Airgap, options: &ServeOptions, cancel: CancellationToken) -> Router {
+    if options.check_byok(server.default_backend()).is_err() {
+        return Router::new().fallback(|| async { StatusCode::SERVICE_UNAVAILABLE });
+    }
     let mut http_config = StreamableHttpServerConfig::default()
         .with_sse_keep_alive(Some(Duration::from_secs(15)))
         .with_sse_retry(Some(Duration::from_secs(3)))
@@ -776,6 +788,7 @@ pub async fn serve_with_listener(
     options: ServeOptions,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
+    options.check_byok(server.default_backend())?;
     let cancel = CancellationToken::new();
     let router = build_router(server.clone(), &options, cancel.clone());
     let shutdown_cancel = cancel.clone();
@@ -804,6 +817,7 @@ pub async fn run(
     };
     let config = Config::discover()?;
     crate::backend::check_serve(&config)?;
+    options.check_byok(config.backend)?;
     let server = Airgap::with_tenant_isolation(config, options.max_slots_per_tenant)?;
     let bind_addr = format!("{}:{}", options.host, options.port);
     let listener = TcpListener::bind(&bind_addr)
