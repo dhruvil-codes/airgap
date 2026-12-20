@@ -1,6 +1,8 @@
 mod formats;
 mod reputation;
 
+use std::sync::LazyLock;
+
 pub use reputation::{DEFAULT_NPM_REGISTRY_URL, MAX_REPUTATION_LOOKUPS};
 
 use anyhow::{Context, Result};
@@ -780,46 +782,59 @@ fn normalize(manifest_type: &ManifestType, name: &str) -> String {
     }
 }
 
+type Catalog = Vec<(&'static str, Vec<char>)>;
+
+fn catalog(kind: ManifestType, names: &[&'static str]) -> Catalog {
+    names
+        .iter()
+        .map(|&name| (name, normalize(&kind, name).chars().collect::<Vec<_>>()))
+        .filter(|(_, chars)| chars.len() >= 5)
+        .collect()
+}
+
 /// Short names are skipped on both sides: at four characters or fewer, one edit lands on
 /// too many unrelated real packages (`qs`/`ms`, `http`/`https`).
 fn typosquat(manifest_type: &ManifestType, name: &str) -> Option<&'static str> {
+    static NPM: LazyLock<Catalog> = LazyLock::new(|| catalog(ManifestType::Npm, POPULAR_NPM));
+    static PYPI: LazyLock<Catalog> = LazyLock::new(|| catalog(ManifestType::Python, POPULAR_PYPI));
+    static CRATES: LazyLock<Catalog> =
+        LazyLock::new(|| catalog(ManifestType::Cargo, POPULAR_CRATES));
     let popular = match manifest_type {
-        ManifestType::Npm => POPULAR_NPM,
-        ManifestType::Python => POPULAR_PYPI,
-        ManifestType::Cargo => POPULAR_CRATES,
+        ManifestType::Npm => &*NPM,
+        ManifestType::Python => &*PYPI,
+        ManifestType::Cargo => &*CRATES,
         _ => return None,
     };
     let name = normalize(manifest_type, name);
-    if name.chars().count() < 5
-        || popular
-            .iter()
-            .any(|known| normalize(manifest_type, known) == name)
-    {
+    let len = name.chars().count();
+    if len < 5 || !popular.iter().any(|(_, s)| s.len().abs_diff(len) <= 1) {
         return None;
     }
-    popular.iter().copied().find(|known| {
-        let known = normalize(manifest_type, known);
-        known.chars().count() >= 5 && one_edit_apart(&name, &known)
-    })
+    let name: Vec<_> = name.chars().collect();
+    // An exact match anywhere outranks even the first near match in catalog order.
+    let mut candidate = None;
+    for (original, known) in popular {
+        if *known == name {
+            return None;
+        }
+        if candidate.is_none() && one_edit_apart(&name, known) {
+            candidate = Some(*original);
+        }
+    }
+    candidate
 }
 
 /// One substitution, insertion, deletion, or adjacent transposition.
-fn one_edit_apart(a: &str, b: &str) -> bool {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
+fn one_edit_apart(a: &[char], b: &[char]) -> bool {
     if a.len() == b.len() {
-        let diff: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
-        return match diff.as_slice() {
-            [_] => true,
-            [i, j] => *j == i + 1 && a[*i] == b[*j] && a[*j] == b[*i],
+        let mut diff = (0..a.len()).filter(|&i| a[i] != b[i]);
+        return match (diff.next(), diff.next(), diff.next()) {
+            (Some(_), None, _) => true,
+            (Some(i), Some(j), None) => j == i + 1 && a[i] == b[j] && a[j] == b[i],
             _ => false,
         };
     }
-    let (long, short) = if a.len() > b.len() {
-        (&a, &b)
-    } else {
-        (&b, &a)
-    };
+    let (long, short) = if a.len() > b.len() { (a, b) } else { (b, a) };
     if long.len() - short.len() != 1 {
         return false;
     }
@@ -1358,6 +1373,33 @@ mod tests {
     }
 
     #[test]
+    fn lookup_matches_catalog_order_and_unicode_edit_rules() {
+        for (kind, popular) in [
+            (ManifestType::Npm, POPULAR_NPM),
+            (ManifestType::Python, POPULAR_PYPI),
+            (ManifestType::Cargo, POPULAR_CRATES),
+        ] {
+            for name in popular {
+                assert_eq!(typosquat(&kind, name), None);
+                let canonical = normalize(&kind, name);
+                if canonical.chars().count() >= 5 {
+                    let expected = popular
+                        .iter()
+                        .copied()
+                        .find(|known| normalize(&kind, known) == canonical);
+                    assert_eq!(typosquat(&kind, &format!("é{name}")), expected);
+                }
+            }
+        }
+        assert_eq!(
+            typosquat(&ManifestType::Python, "REQ_..UESTS"),
+            Some("requests")
+        );
+        assert_eq!(typosquat(&ManifestType::Npm, "éodash"), Some("lodash"));
+        assert_eq!(typosquat(&ManifestType::Npm, &"x".repeat(100_000)), None);
+    }
+
+    #[test]
     fn flags_one_edit_typosquats() {
         for (kind, name, target) in [
             (ManifestType::Npm, "lodahs", "lodash"),
@@ -1553,6 +1595,12 @@ mod tests {
 
     #[test]
     fn edit_distance_rules() {
+        let one_edit_apart = |a: &str, b: &str| {
+            super::one_edit_apart(
+                &a.chars().collect::<Vec<_>>(),
+                &b.chars().collect::<Vec<_>>(),
+            )
+        };
         assert!(one_edit_apart("lodash", "lodahs"));
         assert!(one_edit_apart("express", "expres"));
         assert!(one_edit_apart("express", "expresss"));
