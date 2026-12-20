@@ -412,6 +412,48 @@ fn files(path: &str) -> Files {
 }
 
 #[tokio::test]
+async fn sequential_commands_can_reuse_immediately_after_completion() {
+    use std::future::{poll_fn, Future};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Wake, Waker};
+
+    // Observe the lease synchronously at notification, not after a scheduler delay.
+    struct Completion(AgentBox, Waker, Arc<AtomicBool>);
+    impl Wake for Completion {
+        fn wake(self: Arc<Self>) {
+            self.2.store(self.0.list_kept()[0].busy, Ordering::SeqCst);
+            self.1.wake_by_ref();
+        }
+    }
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let agent = agentbox(&server);
+    let (_, kept) = agent
+        .start_kept("true".into(), Files::new(), None, 30, 120)
+        .await
+        .unwrap();
+    let id = &kept.sandbox_id;
+    for _ in 0..2 {
+        let busy = Arc::new(AtomicBool::new(true));
+        let mut run =
+            std::pin::pin!(agent.reuse_kept(id, "true".into(), Files::new(), None, 30, None));
+        poll_fn(|cx| {
+            let wake = Waker::from(Arc::new(Completion(
+                agent.clone(),
+                cx.waker().clone(),
+                busy.clone(),
+            )));
+            run.as_mut().poll(&mut Context::from_waker(&wake))
+        })
+        .await
+        .unwrap();
+        assert!(!busy.load(Ordering::SeqCst));
+    }
+    agent.close_kept(id).await.unwrap();
+    assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
+}
+
+#[tokio::test]
 async fn kept_sandbox_survives_runs_is_owner_scoped_and_closes() {
     let server = MockServer::start().await;
     provider(&server).await;

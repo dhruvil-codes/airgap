@@ -376,7 +376,6 @@ impl AgentBox {
         let worker_cancel = cancel.clone();
         let guard = cancel.drop_guard();
         self.jobs.spawn(async move {
-            let _busy = busy;
             let start = Instant::now();
             let job = async {
                 if let Some(archive) = archive {
@@ -439,6 +438,8 @@ impl AgentBox {
                 )),
                 (Err(error), None) => Err(error),
             };
+            // Sending wakes the next caller, which may immediately try to acquire this lease.
+            drop(busy);
             let _ = sender.send(result);
         });
         let result = receiver.await.context("sandbox worker stopped")?;
@@ -491,7 +492,6 @@ impl AgentBox {
         let worker_cancel = cancel.clone();
         let guard = cancel.drop_guard();
         self.jobs.spawn(async move {
-            let _busy = busy;
             let job = async {
                 let label = format!("Reading workspace from kept sandbox {id}");
                 this.report_progress(label.clone()).await;
@@ -533,6 +533,7 @@ impl AgentBox {
                 )),
                 (Err(error), None) => Err(error),
             };
+            drop(busy);
             let _ = sender.send(result);
         });
         let result = receiver.await.context("sandbox read worker stopped")?;
