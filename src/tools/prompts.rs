@@ -135,10 +135,10 @@ pub(super) fn get(params: GetPromptRequestParams) -> Result<GetPromptResponse, M
             let focus = get_opt("focus");
             let mut instructions = format!(
                 "Run a security audit of {path:?} using `airgap_audit_repo`.\n\
-                 - Pass `dir: {path:?}` (or `files` if connected remotely)."
+                 - Pass only the relevant source files as a map of relative paths to UTF-8 content, for example `{{\"files\":{{\"src/main.rs\":\"fn main() {{}}\"}}}}`. Exclude secrets and stay within 8 MiB. Ask for the files if unavailable."
             );
             if let Some(f) = focus {
-                instructions.push_str(&format!("\n- Pass `focus: {f:?}`."));
+                instructions.push_str(&format!("\n- When reviewing the findings, focus on {f:?}."));
             }
             instructions.push_str(
                 "\n- Report only confirmed findings backed by exact file paths and line numbers, ordered by severity, with concrete fixes.",
@@ -229,6 +229,23 @@ mod tests {
         let args = verify.arguments.as_ref().unwrap();
         assert_eq!(args[0].name, "pr_url");
         assert_eq!(args[0].required, Some(true));
+    }
+
+    #[test]
+    fn audit_prompt_example_is_an_accepted_tool_request() {
+        let params = GetPromptRequestParams::new(PROMPT_SECURITY_AUDIT)
+            .with_arguments(map(&[("path", "src"), ("focus", "input validation")]));
+        let GetPromptResponse::Complete(res) = get(params).unwrap() else {
+            panic!("expected complete prompt");
+        };
+        let ContentBlock::Text(body) = &res.messages[0].content else {
+            panic!("expected text message");
+        };
+        let example = body.text.split('`').find(|s| s.starts_with('{')).unwrap();
+        let request: crate::tools::audit::AuditRequest = serde_json::from_str(example).unwrap();
+        assert!(!request.files.is_empty());
+        assert!(body.text.contains("input validation"));
+        assert!(!body.text.contains("`dir:") && !body.text.contains("`focus:"));
     }
 
     #[test]
