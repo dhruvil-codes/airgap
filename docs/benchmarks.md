@@ -1,5 +1,7 @@
 # Security benchmarks
 
+For release-build latency, CPU, memory and request counts, see the [performance measurements](performance.md).
+
 The fixture suite measures local prompt-injection heuristics, manifest auditing, secret redaction and honeytoken handling against a loopback AgentBox mock. It uses synthetic data and never runs a fixture command, evaluates a prompt or installs a fixture package.
 
 ## Reproduce
