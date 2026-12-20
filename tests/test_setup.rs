@@ -357,6 +357,27 @@ fn configured_paths_name_each_client_and_scope_with_native_separators() {
 }
 
 #[test]
+fn setup_in_home_writes_overlapping_configs_once_at_user_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::create_dir(home.join(".claude")).unwrap();
+    let mut opts = options(&[Editor::Cursor, Editor::Factory, Editor::Claude]);
+    opts.claude_hook = true;
+    let apply = || setup::apply(home, Some(home), &opts, &config(), "airgap").unwrap();
+    let written = apply();
+    for name in [".cursor/mcp.json", ".factory/mcp.json"] {
+        let path = home.join(name);
+        assert_eq!(written.iter().filter(|p| **p == path).count(), 1);
+        assert_eq!(
+            read(path)["mcpServers"]["airgap"]["env"]["GMI_MAAS_API_KEY"],
+            "synthetic-inference"
+        );
+    }
+    assert!(read(home.join(".claude/settings.json"))["hooks"].is_object());
+    assert!(apply().is_empty());
+}
+
+#[test]
 fn test_setup_idempotency() {
     let temp = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();

@@ -224,6 +224,8 @@ pub fn config_paths(
     editor: Editor,
 ) -> Vec<(PathBuf, &'static str, bool)> {
     let mut paths = match editor {
+        // In the home directory the user entry below already owns this file.
+        Editor::Cursor | Editor::Factory if workspace_is_home(workspace, home) => Vec::new(),
         Editor::Antigravity | Editor::Codex | Editor::Gemini => Vec::new(),
         Editor::Cursor => vec![(
             workspace.join(".cursor").join("mcp.json"),
@@ -279,6 +281,12 @@ pub fn config_paths(
         }
     }
     paths
+}
+
+fn workspace_is_home(workspace: &Path, home: Option<&Path>) -> bool {
+    home.is_some_and(|dir| {
+        dir == workspace || same_file::is_same_file(workspace, dir).unwrap_or(false)
+    })
 }
 
 pub fn detect(workspace: &Path, home: Option<&Path>) -> BTreeSet<Editor> {
@@ -1205,7 +1213,7 @@ pub fn apply(
             .map(|home| home.join(".claude").join("settings.json"))
             .into_iter()
             .collect();
-        if workspace.join(".claude").is_dir() {
+        if !workspace_is_home(workspace, home) && workspace.join(".claude").is_dir() {
             settings.push(workspace.join(".claude").join("settings.json"));
         }
         let hook = (options.claude_hook && !options.rules_only)
