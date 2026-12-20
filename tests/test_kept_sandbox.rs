@@ -412,6 +412,51 @@ fn files(path: &str) -> Files {
 }
 
 #[tokio::test]
+async fn cancellation_during_execution_retires_the_kept_workspace() {
+    use airgap::tools::sandbox_read::{read, ReadRequest};
+    use tokio_util::sync::CancellationToken;
+
+    for reading in [false, true] {
+        let server = MockServer::start().await;
+        provider(&server).await;
+        let agent = agentbox(&server);
+        let (_, kept) = agent
+            .start_kept("true".into(), Files::new(), None, 30, 120)
+            .await
+            .unwrap();
+        let id = kept.sandbox_id;
+        let token = CancellationToken::new();
+        let caller = agent.clone().with_cancel(token.clone());
+        Mock::given(method("POST"))
+            .and(path("/tasks/test-box/executions"))
+            .respond_with(move |_: &Request| {
+                token.cancel();
+                ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(10))
+            })
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let error = if reading {
+            let request: ReadRequest =
+                serde_json::from_value(json!({"sandbox_id": id, "path": "out"})).unwrap();
+            read(&caller, request).await.unwrap_err()
+        } else {
+            caller
+                .reuse_kept(&id, "sleep 10".into(), Files::new(), None, 30, None)
+                .await
+                .unwrap_err()
+        };
+        assert!(error.to_string().contains("cancelled"), "{error}");
+        assert_eq!(count(&server, "DELETE", "/tasks/test-box").await, 1);
+        let retry = agent
+            .reuse_kept(&id, "true".into(), Files::new(), None, 30, None)
+            .await
+            .unwrap_err();
+        assert!(retry.to_string().contains("unknown or expired"));
+    }
+}
+
+#[tokio::test]
 async fn sequential_commands_can_reuse_immediately_after_completion() {
     use std::future::{poll_fn, Future};
     use std::sync::atomic::{AtomicBool, Ordering};

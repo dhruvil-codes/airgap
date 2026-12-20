@@ -304,6 +304,29 @@ impl AgentBox {
         .await
     }
 
+    async fn run_kept_job<T>(
+        &self,
+        id: &str,
+        cancel: CancellationToken,
+        deadline: Duration,
+        job: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let error = tokio::select! {
+            _ = self.cancelled() => anyhow::anyhow!("sandbox request cancelled"),
+            _ = cancel.cancelled() => anyhow::anyhow!("caller cancelled sandbox request"),
+            _ = tokio::time::sleep(deadline) => anyhow::anyhow!("sandbox execution deadline exceeded"),
+            result = job => match result {
+                Err(error) if is_tripwire(&error) || is_unstopped(&error) => error,
+                other => return other,
+            },
+        };
+        // Dropping a provider request does not stop the remote process.
+        if let Err(cleanup) = self.close_kept(id).await {
+            return Err(error.context(format!("sandbox {id} retired: {cleanup}")));
+        }
+        Err(error)
+    }
+
     pub(crate) async fn reuse_snapshot(
         &self,
         sandbox_id: &str,
@@ -352,13 +375,12 @@ impl AgentBox {
             (
                 kept.sandbox.clone(),
                 kept.config.clone(),
-                kept.busy.clone(),
+                kept.busy.clone().try_lock_owned().map_err(|_| {
+                    anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
+                })?,
                 kept.created,
             )
         };
-        let busy = busy.try_lock_owned().map_err(|_| {
-            anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
-        })?;
         let remaining = KEPT_LIFETIME_SECS.saturating_sub(created.elapsed().as_secs());
         ensure!(
             timeout_seconds + 60 <= remaining,
@@ -393,34 +415,8 @@ impl AgentBox {
                 this.execute_in_workspace(&task_id, &command, timeout_seconds)
                     .await
             };
-            let req_cancel = this.request_cancel.clone();
-            let req_cancelled = async move {
-                match req_cancel {
-                    Some(token) => token.cancelled().await,
-                    None => std::future::pending::<()>().await,
-                }
-            };
-            let result = tokio::select! {
-                _ = this.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
-                _ = worker_cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
-                _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox request")),
-                result = tokio::time::timeout(Duration::from_secs(timeout_seconds + 120), job) => result.context("sandbox execution deadline exceeded").and_then(|r| r),
-            };
-            if result
-                .as_ref()
-                .is_err_and(|error| is_tripwire(error) || is_unstopped(error))
-            {
-                // A sandbox that returned a honeytoken, or may still run a timed-out
-                // command, is never reused.
-                let removed = this.kept.lock().sandboxes.remove(&id);
-                if let Some(kept) = removed {
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(30),
-                        this.cleanup(Some(&kept.sandbox)),
-                    )
-                    .await;
-                }
-            }
+            let deadline = Duration::from_secs(timeout_seconds + 120);
+            let result = this.run_kept_job(&id, worker_cancel, deadline, job).await;
             let info = {
                 let mut state = this.kept.lock();
                 state.sandboxes.get_mut(&id).map(|kept| {
@@ -473,13 +469,12 @@ impl AgentBox {
             (
                 kept.sandbox.clone(),
                 kept.config.clone(),
-                kept.busy.clone(),
+                kept.busy.clone().try_lock_owned().map_err(|_| {
+                    anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
+                })?,
                 kept.created,
             )
         };
-        let busy = busy.try_lock_owned().map_err(|_| {
-            anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
-        })?;
         let remaining = KEPT_LIFETIME_SECS.saturating_sub(created.elapsed().as_secs());
         ensure!(
             timeout_seconds + 15 <= remaining,
@@ -501,21 +496,8 @@ impl AgentBox {
                 this.run_archived_raw(&task_id, "airgap-read", script, timeout_seconds)
                     .await
             };
-            let req_cancel = this.request_cancel.clone();
-            let req_cancelled = async move {
-                match req_cancel {
-                    Some(token) => token.cancelled().await,
-                    None => std::future::pending::<()>().await,
-                }
-            };
-            let result = tokio::select! {
-                _ = this.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox read cancelled")),
-                _ = worker_cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox read")),
-                _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox read")),
-                result = tokio::time::timeout(Duration::from_secs(timeout_seconds + 30), job) => {
-                    result.context("sandbox read deadline exceeded").and_then(|r| r)
-                }
-            };
+            let deadline = Duration::from_secs(timeout_seconds + 30);
+            let result = this.run_kept_job(&id, worker_cancel, deadline, job).await;
             let info = {
                 let mut state = this.kept.lock();
                 state.sandboxes.get_mut(&id).map(|kept| {
