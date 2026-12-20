@@ -987,8 +987,17 @@ async fn audit_pr_manifests(
                     if tokio::time::Instant::now() >= deadline {
                         return None;
                     }
-                    let lookup = supply::osv_lookup_with_slots(http, osv_base, request, slots);
-                    tokio::time::timeout_at(deadline, lookup).await.ok()
+                    let batch = supply::osv_batch(http, osv_base, request, slots);
+                    let mut outcome = match tokio::time::timeout_at(deadline, batch).await {
+                        Ok(Ok(outcome)) => outcome,
+                        Ok(Err(error)) => return Some(Err(error)),
+                        Err(_) => return None,
+                    };
+                    // Batch IDs are enough to block MAL packages even if enrichment fails.
+                    let details = supply::osv_details(http, osv_base, &mut outcome, slots);
+                    let enriched =
+                        matches!(tokio::time::timeout_at(deadline, details).await, Ok(Ok(())));
+                    Some(Ok((outcome, enriched)))
                 }
             })
             .buffered(supply::METADATA_CONCURRENCY)
@@ -996,10 +1005,17 @@ async fn audit_pr_manifests(
             .await;
         // A later manifest may have finished with a blocking finding before an earlier timeout.
         let last_finished = outcomes.iter().rposition(Option::is_some);
+        let mut partial = Vec::new();
         for (i, outcome) in outcomes.into_iter().enumerate() {
             let path = osv_requests[i].0;
             match outcome {
-                Some(Ok(outcome)) => {
+                Some(Ok((outcome, enriched))) => {
+                    if !enriched {
+                        complete = false;
+                        warnings.push(format!(
+                            "OSV advisory details for `{path}` failed or timed out. Batch IDs were retained without severity or summary."
+                        ));
+                    }
                     osv_queries += outcome.queries;
                     if !outcome.notes.is_empty() {
                         notes.push_str(&format!(" {path}:{}", outcome.notes));
@@ -1008,7 +1024,11 @@ async fn audit_pr_manifests(
                         if advisory.is_malicious_package() {
                             flagged.push(format!("{path}: {}", advisory.flag()));
                         }
-                        advisories.push(advisory);
+                        if enriched {
+                            advisories.push(advisory);
+                        } else {
+                            partial.push(advisory);
+                        }
                     }
                 }
                 Some(Err(error)) => {
@@ -1034,6 +1054,7 @@ async fn audit_pr_manifests(
                 }
             }
         }
+        advisories.extend(partial);
         osv_scanned = complete;
     }
 

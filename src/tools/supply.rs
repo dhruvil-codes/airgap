@@ -337,10 +337,12 @@ pub async fn osv_lookup(
     request: &SupplyRequest,
 ) -> Result<OsvOutcome> {
     let slots = tokio::sync::Semaphore::new(METADATA_CONCURRENCY);
-    osv_lookup_with_slots(client, api_base, request, &slots).await
+    let mut outcome = osv_batch(client, api_base, request, &slots).await?;
+    osv_details(client, api_base, &mut outcome, &slots).await?;
+    Ok(outcome)
 }
 
-pub(super) async fn osv_lookup_with_slots(
+pub(super) async fn osv_batch(
     client: &reqwest::Client,
     api_base: &str,
     request: &SupplyRequest,
@@ -374,10 +376,38 @@ pub(super) async fn osv_lookup_with_slots(
         let _slot = slots.acquire().await?;
         query_batch(client, api_base, dependencies).await?
     };
-    let mut unique = std::collections::BTreeSet::new();
-    for id in ids.iter().flatten() {
-        unique.insert(id.as_str());
+    let mut advisories = Vec::new();
+    for (dependency, ids) in dependencies.iter().zip(ids) {
+        for id in ids {
+            validate_advisory_id(&id)?;
+            advisories.push(Advisory {
+                ecosystem: dependency.ecosystem.into(),
+                package: dependency.name.clone(),
+                version: dependency.version.clone(),
+                id,
+                severity: "unknown".into(),
+                summary: None,
+            });
+        }
     }
+    advisories
+        .sort_by(|a, b| (&a.package, &a.version, &a.id).cmp(&(&b.package, &b.version, &b.id)));
+    advisories.dedup_by(|a, b| a.package == b.package && a.version == b.version && a.id == b.id);
+    Ok(OsvOutcome {
+        advisories,
+        queries,
+        notes,
+    })
+}
+
+pub(super) async fn osv_details(
+    client: &reqwest::Client,
+    api_base: &str,
+    outcome: &mut OsvOutcome,
+    slots: &tokio::sync::Semaphore,
+) -> Result<()> {
+    let unique: std::collections::BTreeSet<_> =
+        outcome.advisories.iter().map(|a| a.id.as_str()).collect();
     let mut details = std::collections::BTreeMap::new();
     let unique_count = unique.len();
     // Bound the detail fan-out in both count and time.
@@ -402,36 +432,17 @@ pub(super) async fn osv_lookup_with_slots(
         details.insert(id, detail);
     }
     let unresolved = unique_count - details.len();
-    let mut advisories = Vec::new();
-    for (index, dependency) in dependencies.iter().enumerate() {
-        for id in &ids[index] {
-            let (severity, summary) = details
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| ("unknown".into(), None));
-            advisories.push(Advisory {
-                ecosystem: dependency.ecosystem.into(),
-                package: dependency.name.clone(),
-                version: dependency.version.clone(),
-                id: id.clone(),
-                severity,
-                summary,
-            });
+    for advisory in &mut outcome.advisories {
+        if let Some(detail) = details.get(&advisory.id) {
+            (advisory.severity, advisory.summary) = detail.clone();
         }
     }
-    advisories
-        .sort_by(|a, b| (&a.package, &a.version, &a.id).cmp(&(&b.package, &b.version, &b.id)));
-    advisories.dedup_by(|a, b| a.package == b.package && a.version == b.version && a.id == b.id);
     if unresolved > 0 {
-        notes.push_str(&format!(
+        outcome.notes.push_str(&format!(
             " OSV: {unresolved} advisory IDs were not looked up within the {MAX_ADVISORY_LOOKUPS}-lookup or 30-second limit; their severity is unknown."
         ));
     }
-    Ok(OsvOutcome {
-        advisories,
-        queries,
-        notes,
-    })
+    Ok(())
 }
 
 async fn query_batch(
@@ -490,17 +501,21 @@ async fn query_batch(
         .collect())
 }
 
-async fn advisory_detail(
-    client: &reqwest::Client,
-    api_base: &str,
-    id: &str,
-) -> Result<(String, Option<String>)> {
+fn validate_advisory_id(id: &str) -> Result<()> {
     anyhow::ensure!(
         !id.is_empty()
             && id.len() <= 64
             && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
         "OSV returned an invalid advisory id"
     );
+    Ok(())
+}
+
+async fn advisory_detail(
+    client: &reqwest::Client,
+    api_base: &str,
+    id: &str,
+) -> Result<(String, Option<String>)> {
     let response = client
         .get(format!("{api_base}/v1/vulns/{id}"))
         .timeout(std::time::Duration::from_secs(20))

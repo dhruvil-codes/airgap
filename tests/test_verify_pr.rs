@@ -923,6 +923,35 @@ async fn pr_verify_blocks_a_malicious_package_advisory_by_default() {
 }
 
 #[tokio::test]
+async fn pr_keeps_malicious_batch_ids_when_advisory_details_fail() {
+    let server = MockServer::start().await;
+    mount_blocked_pr(
+        &server,
+        26,
+        &[("package.json", r#"{"dependencies":{"pkg":"1.0.0"}}"#.into())],
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/querybatch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "results":[{"vulns":[{"id":"MAL-123"}]}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/vulns/MAL-123"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    let res = verify_blocked_pr(&server, 26, true).await;
+    assert!(!res.supply_audit.osv_scanned);
+    assert_eq!(res.supply_audit.osv_queries, 1);
+    assert_eq!(res.supply_audit.advisories[0].id, "MAL-123");
+    assert_eq!(res.supply_audit.advisories[0].severity, "unknown");
+    assert!(res.warnings[0].contains("package.json"));
+}
+
+#[tokio::test]
 #[ignore = "waits for the full 20-second PR advisory deadline"]
 async fn pr_timeout_does_not_discard_a_later_completed_malicious_finding() {
     let server = MockServer::start().await;
