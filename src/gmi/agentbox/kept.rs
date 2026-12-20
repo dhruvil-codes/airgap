@@ -381,6 +381,8 @@ impl AgentBox {
                 kept.created,
             )
         };
+        // A paid reused command bills like a fresh one; enforce the same budget.
+        crate::audit_log::check_budget(&config)?;
         let remaining = KEPT_LIFETIME_SECS.saturating_sub(created.elapsed().as_secs());
         ensure!(
             timeout_seconds + 60 <= remaining,

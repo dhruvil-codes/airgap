@@ -384,6 +384,10 @@ fn fill_from_result(entry: &mut Entry, value: &Value) -> Option<f64> {
     }
     findings.truncate(MAX_FINDINGS);
     entry.findings = findings;
+    // A PR blocked before its sandbox starts has nothing to bill.
+    if value.get("status").and_then(Value::as_str) == Some("blocked") {
+        return Some(0.0);
+    }
     reported_cost
 }
 
@@ -993,11 +997,8 @@ mod tests {
             .unwrap();
         assert_eq!(advisory.severity, "medium");
         assert_eq!(advisory.path.as_deref(), Some("package.json"));
-        // No execution reported: priced from wall time.
-        assert_eq!(
-            entry.est_cost_usd,
-            cost::estimate(Backend::AgentBox, "gmi.sandbox.medium", 500)
-        );
+        // A PR blocked before its sandbox starts is not billed.
+        assert_eq!(entry.est_cost_usd, 0.0);
     }
 
     #[test]
