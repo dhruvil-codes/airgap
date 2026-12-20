@@ -382,31 +382,24 @@ if [ "$REL" != "." ] && {{ [ -e "$BASE/$REL" ] || [ -L "$BASE/$REL" ]; }}; then
   esac
   check_no_git "$REAL"
 fi
-TMP_DIFF="/tmp/airgap-read-diff.$$"
-TMP_UNTRACKED="/tmp/airgap-read-untracked.$$"
-trap 'rm -f "$TMP_DIFF" "$TMP_UNTRACKED"' EXIT
-if [ "$REL" = "." ]; then
-  if git -c safe.directory="$BASE" rev-parse --verify HEAD >/dev/null 2>&1; then
-    git -c safe.directory="$BASE" diff --no-color HEAD > "$TMP_DIFF"
-  else
-    git -c safe.directory="$BASE" diff --no-color > "$TMP_DIFF"
-  fi
-  git -c safe.directory="$BASE" ls-files --others --exclude-standard | head -n 200 > "$TMP_UNTRACKED"
-else
-  if git -c safe.directory="$BASE" rev-parse --verify HEAD >/dev/null 2>&1; then
-    git -c safe.directory="$BASE" diff --no-color HEAD -- "$REL" > "$TMP_DIFF"
-  else
-    git -c safe.directory="$BASE" diff --no-color -- "$REL" > "$TMP_DIFF"
-  fi
-  git -c safe.directory="$BASE" ls-files --others --exclude-standard -- "$REL" | head -n 200 > "$TMP_UNTRACKED"
+TMP="$(mktemp -d)" || exit 26
+TMP_DIFF="$TMP/diff"
+TMP_UNTRACKED="$TMP/untracked"
+trap 'rm -f "$TMP_DIFF" "$TMP_UNTRACKED"; rmdir "$TMP"' EXIT
+repo_git() {{ git -c safe.directory="$BASE" --literal-pathspecs "$@"; }}
+if ! TREE="$(repo_git rev-parse --verify HEAD 2>/dev/null)"; then
+  repo_git symbolic-ref -q HEAD >/dev/null || exit 25
+  TREE="$(repo_git hash-object -t tree --stdin </dev/null)" || exit 25
 fi
+repo_git diff --no-color "$TREE" -- "$REL" > "$TMP_DIFF" || exit 26
+repo_git ls-files --others --exclude-standard -- "$REL" > "$TMP_UNTRACKED" || exit 26
 SIZE="$(file_size "$TMP_DIFF")"
 printf 'AIRGAP_READ_%s:SIZE=%s\n' "$NONCE" "$SIZE"
 printf 'AIRGAP_READ_%s:BEGIN\n' "$NONCE"
 head -c {max_bytes} "$TMP_DIFF" | base64 | tr -d '\r\n'
 printf '\nAIRGAP_READ_%s:END\n' "$NONCE"
 printf 'AIRGAP_READ_%s:UNTRACKED_BEGIN\n' "$NONCE"
-base64 < "$TMP_UNTRACKED" | tr -d '\r\n'
+head -n 200 "$TMP_UNTRACKED" | base64 | tr -d '\r\n'
 printf '\nAIRGAP_READ_%s:UNTRACKED_END\n' "$NONCE"
 "#
         ),
@@ -983,6 +976,14 @@ mod tests {
             run_git(&["config", "user.email", "test@example.com"]);
             run_git(&["config", "user.name", "Test"]);
             run_git(&["add", "src/hello.txt"]);
+            for path in [".", "src/hello.txt"] {
+                let out = run_sh(ReadMode::Diff, path, 4096, 100, "first");
+                assert!(out.status.success(), "{out:?}");
+                let framed =
+                    parse_framed_output(&String::from_utf8_lossy(&out.stdout), "first", true)
+                        .unwrap();
+                assert!(String::from_utf8_lossy(&framed.payload).contains("+hello world"));
+            }
             run_git(&["commit", "-q", "-m", "init"]);
             std::fs::write(ws.join("src/hello.txt"), "hello updated\n").unwrap();
             std::fs::write(ws.join("new_artifact.txt"), "generated\n").unwrap();
@@ -1018,6 +1019,11 @@ mod tests {
             assert!(diff_text.contains("+hello updated"), "{diff_text}");
             let untracked = String::from_utf8(framed.untracked.unwrap()).unwrap();
             assert!(untracked.contains("new_artifact.txt"), "{untracked}");
+
+            std::fs::write(ws.join(".git/index"), "invalid index").unwrap();
+            let out = run_sh(ReadMode::Diff, ".", 4096, 100, "broken");
+            assert!(!out.status.success(), "{out:?}");
+            assert!(out.stdout.is_empty());
         }
     }
 }
