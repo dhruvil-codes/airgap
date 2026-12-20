@@ -803,10 +803,7 @@ mod tests {
         let ok = json!({"verified":true,"command_passed":true,"tests_passed":3,"tests_failed":0,"execution":{"exit_code":0,"stdout":"","stderr":"","duration_ms":120,"stdout_truncated":false,"stderr_truncated":false}});
         let out = verify(&ok);
         assert_card(&out);
-        assert!(
-            out.starts_with("╭─ ◈ AIRGAP PATCH VERIFICATION ─"),
-            "{out}"
-        );
+        assert!(out.starts_with("╭─ ◈ AIRGAP PATCH VERIFICATION ─"), "{out}");
         let lines: Vec<&str> = out.lines().collect();
         assert!(lines[1].starts_with("│  VERDICT   ✅ VERIFIED"), "{out}");
         assert!(lines[1].contains("DURATION   120ms"), "{out}");
