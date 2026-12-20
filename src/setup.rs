@@ -326,14 +326,22 @@ pub fn detect(workspace: &Path, home: Option<&Path>) -> BTreeSet<Editor> {
     editors
 }
 
-const WORKSPACE_SECRET_KEYS: [&str; 6] = [
-    "GMI_AGENTBOX_API_KEY",
-    "GMI_MAAS_API_KEY",
-    "GMI_API_KEY",
-    "E2B_API_KEY",
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-];
+fn reset_workspace_env(variables: &mut Map<String, Value>) {
+    // Omit the default backend in portable configs, but remove stale overrides.
+    variables.remove("AIRGAP_SANDBOX_BACKEND");
+    for key in crate::config::COMPUTE_KEYS.iter().copied().chain([
+        "GMI_MAAS_API_KEY",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "BL_WORKSPACE",
+        "BLAXEL_WORKSPACE",
+        "VERCEL_TEAM_ID",
+        "VERCEL_ORG_ID",
+        "VERCEL_PROJECT_ID",
+    ]) {
+        variables.remove(key);
+    }
+}
 
 fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
     let mut discovered = Map::new();
@@ -342,13 +350,20 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
             ("GMI_AGENTBOX_API_KEY", &config.agentbox_key),
             ("GMI_MAAS_API_KEY", &config.maas_key),
             ("E2B_API_KEY", &config.e2b_key),
+            ("DAYTONA_API_KEY", &config.daytona_key),
+            ("RUNLOOP_API_KEY", &config.runloop_key),
+            ("BL_API_KEY", &config.blaxel_key),
+            ("BL_WORKSPACE", &config.blaxel_workspace),
+            ("VERCEL_TOKEN", &config.vercel_token),
+            ("VERCEL_TEAM_ID", &config.vercel_team_id),
+            ("VERCEL_PROJECT_ID", &config.vercel_project_id),
         ] {
             if let Some(value) = value {
                 discovered.insert(name.into(), value.clone().into());
             }
         }
     }
-    if config.backend != crate::config::Backend::AgentBox {
+    if is_user_config || config.backend != crate::config::Backend::AgentBox {
         discovered.insert(
             "AIRGAP_SANDBOX_BACKEND".into(),
             config.backend.name().into(),
@@ -367,7 +382,9 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
             discovered.insert(name.into(), value.into());
         }
     }
-    if config.ssh_mode != crate::backend::ssh::SshMode::Docker {
+    if config.backend == crate::config::Backend::Ssh
+        || config.ssh_mode != crate::backend::ssh::SshMode::Docker
+    {
         discovered.insert("AIRGAP_SSH_MODE".into(), config.ssh_mode.name().into());
     }
     if config.e2b_template != crate::config::DEFAULT_E2B_TEMPLATE {
@@ -450,9 +467,7 @@ pub fn merge_config(
         // Strip any existing leaked API keys from workspace env.
         if let Some(env_val) = entry.get_mut("env") {
             if let Some(variables) = env_val.as_object_mut() {
-                for secret_key in WORKSPACE_SECRET_KEYS {
-                    variables.remove(secret_key);
-                }
+                reset_workspace_env(variables);
                 variables.extend(discovered);
                 if variables.is_empty() {
                     entry.remove("env");
@@ -516,9 +531,7 @@ pub fn merge_opencode_config(
         }
     } else if let Some(env_val) = entry.get_mut("environment") {
         if let Some(variables) = env_val.as_object_mut() {
-            for secret_key in WORKSPACE_SECRET_KEYS {
-                variables.remove(secret_key);
-            }
+            reset_workspace_env(variables);
             variables.extend(discovered);
             if variables.is_empty() {
                 entry.remove("environment");
@@ -1405,7 +1418,7 @@ pub fn run(args: &[String]) -> Result<()> {
         eprintln!("\n  \x1b[33m[!]\x1b[0m {}", crate::local::CAVEAT);
     } else if !options.rules_only {
         if config.compute_ready().is_err() || config.maas_key.is_none() {
-            eprintln!("\n  \x1b[33m[!]\x1b[0m Keys were not fully discovered. Set GMI_MAAS_API_KEY and the key for your sandbox backend (GMI_AGENTBOX_API_KEY, or E2B_API_KEY with AIRGAP_SANDBOX_BACKEND=e2b), then rerun setup. Existing editor credentials were preserved.");
+            eprintln!("\n  \x1b[33m[!]\x1b[0m Check your {} backend settings and GMI_MAAS_API_KEY for model checks, then rerun setup. Existing editor credentials were preserved.", config.backend.name());
         } else {
             eprintln!("\n  \x1b[90mCredentials are stored in editor configs. Keep those files out of version control; Unix config files are private to your user.\x1b[0m");
         }

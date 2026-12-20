@@ -409,6 +409,84 @@ fn vscode_preserves_inputs_and_other_servers_and_adds_portable_config() {
 }
 
 #[test]
+fn setup_replaces_stale_backend_and_ssh_mode() {
+    let old = json!({"mcpServers":{"airgap":{"env":{
+        "AIRGAP_SANDBOX_BACKEND":"docker","AIRGAP_SSH_MODE":"direct"
+    }}}});
+    let project =
+        setup::merge_config(old.clone(), "mcpServers", &config(), "airgap", false).unwrap();
+    assert!(project["mcpServers"]["airgap"]["env"]
+        .get("AIRGAP_SANDBOX_BACKEND")
+        .is_none());
+    let merged = setup::merge_config(old, "mcpServers", &config(), "airgap", true).unwrap();
+    let env = &merged["mcpServers"]["airgap"]["env"];
+    assert_eq!(env["AIRGAP_SANDBOX_BACKEND"], "agentbox");
+    let ssh = Config::from_values(BTreeMap::from([
+        ("AIRGAP_SANDBOX_BACKEND".into(), "ssh".into()),
+        ("AIRGAP_SSH_HOST".into(), "test.invalid".into()),
+    ]))
+    .unwrap();
+    let merged = setup::merge_config(merged, "mcpServers", &ssh, "airgap", true).unwrap();
+    assert_eq!(
+        merged["mcpServers"]["airgap"]["env"]["AIRGAP_SSH_MODE"],
+        "docker"
+    );
+}
+
+#[test]
+fn setup_keeps_cloud_credentials_in_user_configs_only() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().join(".cursor/mcp.json");
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let mut env = json!({"KEEP":"ok"});
+    let mut values = BTreeMap::new();
+    let keys = [
+        ("DAYTONA_API_KEY", "DAYTONA_API_KEY"),
+        ("RUNLOOP_API_KEY", "RUNLOOP_API_KEY"),
+        ("BLAXEL_API_KEY", "BL_API_KEY"),
+        ("BLAXEL_WORKSPACE", "BL_WORKSPACE"),
+        ("VERCEL_OIDC_TOKEN", "VERCEL_TOKEN"),
+        ("VERCEL_ORG_ID", "VERCEL_TEAM_ID"),
+        ("VERCEL_PROJECT_ID", "VERCEL_PROJECT_ID"),
+    ];
+    for (alias, key) in keys {
+        values.insert(alias.into(), format!("synthetic-{key}"));
+        env[alias] = json!("old-secret");
+        env[key] = json!("old-secret");
+    }
+    let config = Config::from_values(values).unwrap();
+    fs::write(
+        &path,
+        json!({"mcpServers":{"airgap":{"env":env}}}).to_string(),
+    )
+    .unwrap();
+    let apply = || {
+        setup::apply(
+            workspace.path(),
+            Some(home.path()),
+            &options(&[Editor::Cursor]),
+            &config,
+            "airgap",
+        )
+        .unwrap()
+    };
+    apply();
+    let user = read(home.path().join(".cursor/mcp.json"));
+    let project = read(path);
+    for (alias, key) in keys {
+        assert_eq!(
+            user["mcpServers"]["airgap"]["env"][key],
+            format!("synthetic-{key}")
+        );
+        let env = &project["mcpServers"]["airgap"]["env"];
+        assert!(env.get(alias).is_none() && env.get(key).is_none());
+        assert_eq!(env["KEEP"], "ok");
+    }
+    assert!(apply().is_empty());
+}
+
+#[test]
 fn missing_keys_do_not_erase_existing_editor_credentials() {
     let config = Config::from_values(BTreeMap::new()).unwrap();
     let old = json!({"mcpServers":{"airgap":{"env":{"GMI_MAAS_API_KEY":"existing"}}}});

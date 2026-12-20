@@ -108,6 +108,19 @@ impl Backend {
     }
 }
 
+pub(crate) const COMPUTE_KEYS: &[&str] = &[
+    "GMI_AGENTBOX_API_KEY",
+    "GMI_API_KEY",
+    "CLAUDE_PLUGIN_OPTION_GMI_AGENTBOX_API_KEY",
+    "E2B_API_KEY",
+    "DAYTONA_API_KEY",
+    "RUNLOOP_API_KEY",
+    "BL_API_KEY",
+    "BLAXEL_API_KEY",
+    "VERCEL_TOKEN",
+    "VERCEL_OIDC_TOKEN",
+];
+
 // Do not derive Debug: this structure holds credentials.
 #[derive(Clone)]
 pub struct Config {

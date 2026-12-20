@@ -218,17 +218,7 @@ fn decide(
     let set = |name: &str| var(name).is_some_and(|value| !value.trim().is_empty());
     let keyless = var("AIRGAP_SANDBOX_BACKEND")
         .is_some_and(|value| crate::config::Backend::parse(&value).is_ok_and(|b| b.keyless()));
-    if only_with_key
-        && !keyless
-        && ![
-            "GMI_AGENTBOX_API_KEY",
-            "GMI_API_KEY",
-            "CLAUDE_PLUGIN_OPTION_GMI_AGENTBOX_API_KEY",
-            "E2B_API_KEY",
-        ]
-        .into_iter()
-        .any(set)
-    {
+    if only_with_key && !keyless && !crate::config::COMPUTE_KEYS.iter().copied().any(set) {
         return None;
     }
     let command = event.get("tool_input")?.get("command")?.as_str()?;
@@ -883,6 +873,17 @@ mod tests {
             (name == "CLAUDE_PLUGIN_OPTION_GMI_AGENTBOX_API_KEY").then(|| "k".to_string())
         };
         assert!(respond(&event("npm install"), true, plugin_key).is_some());
+        for key in [
+            "DAYTONA_API_KEY",
+            "RUNLOOP_API_KEY",
+            "BL_API_KEY",
+            "BLAXEL_API_KEY",
+            "VERCEL_TOKEN",
+            "VERCEL_OIDC_TOKEN",
+        ] {
+            let var = |name: &str| (name == key).then(|| "synthetic".to_string());
+            assert!(respond(&event("npm install"), true, var).is_some(), "{key}");
+        }
     }
 
     fn aws_key() -> String {
