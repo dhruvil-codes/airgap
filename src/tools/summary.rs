@@ -42,7 +42,14 @@ pub(super) fn format_summary(
     }
 }
 
-const HOST_GUARDED: &str = "100% Host Guarded";
+fn execution_details(card: &mut Card, execution: &serde_json::Value, instance_type: &str) {
+    // Non-AgentBox executions carry the actual backend's note, including on kept reuse.
+    if let Some(note) = execution["sandbox_note"].as_str() {
+        card.text(&format!("COMPUTE   {note}"));
+    } else {
+        card.fields(("COMPUTE", instance_type), ("BACKEND", "AgentBox"));
+    }
+}
 
 fn sandbox_summary(
     environment: &str,
@@ -66,7 +73,7 @@ fn sandbox_summary(
         ("IMAGE", environment),
         ("DURATION", &format!("{duration_ms}ms")),
     );
-    card.fields(("COMPUTE", instance_type), ("SANDBOX", HOST_GUARDED));
+    execution_details(&mut card, value, instance_type);
     let kept = value["sandbox_id"].as_str();
     if let Some(id) = kept {
         card.fields(
@@ -76,6 +83,13 @@ fn sandbox_summary(
                 &format!("{}s", value["keep_alive_secs"].as_u64().unwrap_or(0)),
             ),
         );
+    }
+    runs_lines(&mut card, value);
+    if let Some(token) = value["replay_token"].as_str() {
+        let shown: String = token.chars().take(24).collect();
+        card.text(&format!(
+            "REPLAY {shown}… (full token in replay_token; rerun with airgap replay <token>)"
+        ));
     }
     card.divider();
     let stdout_truncated = value["stdout_truncated"].as_bool() == Some(true);
@@ -109,16 +123,19 @@ fn sandbox_summary(
             &format!("{stdout}\n{stderr}"),
             stdout_truncated || stderr_truncated,
         ));
+        failure_line(&mut card, value);
     }
     card.cleanup_warning(value);
-    card.divider();
-    if let Some(id) = kept {
-        card.text(&format!("♻️  Kept open as sandbox_id {id}: files and installed packages carry over. Reuse it with airgap_sandbox_run sandbox_id=\"{id}\"; close it with airgap_sandbox_close when done."));
+    let compacted = value["output_compacted"] == true;
+    if kept.is_some() || compacted {
+        card.divider();
     }
-    if value["output_compacted"].as_bool() == Some(true) {
+    if let Some(id) = kept {
+        card.text(&format!("♻️  Kept open as sandbox_id {id}: files and installed packages carry over. Reuse it with airgap_sandbox_run sandbox_id=\"{id}\", inspect artifacts with airgap_sandbox_read, and close it with airgap_sandbox_close when done."));
+    }
+    if compacted {
         card.text("✂️  Output was shortened to max_output_chars (head, tail, errors and test summaries kept).");
     }
-    card.text("🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local modifications.");
     card.finish()
 }
 
@@ -178,13 +195,16 @@ fn verify_summary(
         None => "no recognized test summary".into(),
     };
 
-    let mut card = Card::new("◈ AIRGAP REMOTE PATCH VERIFICATION");
+    let mut card = Card::new("◈ AIRGAP PATCH VERIFICATION");
     card.fields(
         ("VERDICT", verdict),
         ("DURATION", &format!("{duration_ms}ms")),
     );
-    card.fields(("STATUS", &status), ("COMPUTE", instance_type));
-    card.fields(("IMAGE", environment), ("SANDBOX", HOST_GUARDED));
+    card.text(&format!("STATUS    {status}"));
+    card.text(&format!("IMAGE     {environment}"));
+    execution_details(&mut card, execution, instance_type);
+    runs_lines(&mut card, value);
+    proof_lines(&mut card, value);
     card.divider();
     card.text("TEST SUITE METRICS");
     card.text(&match counts {
@@ -221,6 +241,9 @@ fn verify_summary(
         {
             reasons.push("Output was truncated, so the test summary cannot be trusted.".into());
         }
+        if value["flaky"].as_bool() == Some(true) {
+            reasons.push("Repeated runs disagreed (flaky).".into());
+        }
         match counts {
             Some((passed, failed)) => {
                 if passed == 0 {
@@ -236,6 +259,7 @@ fn verify_summary(
         for reason in &reasons {
             card.bullet(reason);
         }
+        failure_line(&mut card, value);
         let stderr = text_field(execution, "stderr");
         let output = if stderr.trim().is_empty() {
             text_field(execution, "stdout")
@@ -253,15 +277,12 @@ fn verify_summary(
     card.divider();
     if let Some(fallback) = value["fallback"].as_str() {
         card.text(&format!(
-            "FALLBACK: ran via {fallback} fallback after a provider execution error; patch applied and tested inside microVM."
+            "FALLBACK: ran via {fallback} fallback after a provider execution error."
         ));
     }
     if let Some(receipt) = receipt_line(&value["evidence_receipt"]) {
         card.text(&receipt);
     }
-    card.text(
-        "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox.",
-    );
     card.finish()
 }
 
@@ -305,11 +326,11 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
         ("VERDICT", verdict),
         ("DURATION", &format!("{duration_ms}ms")),
     );
-    card.fields(
-        ("PR", &format!("{pr_label} @ {short_sha}")),
-        ("COMPUTE", instance_type),
-    );
-    card.fields(("IMAGE", image), ("SANDBOX", HOST_GUARDED));
+    card.text(&format!("PR        {pr_label} @ {short_sha}"));
+    if let Some(execution) = value.get("execution").filter(|v| v.is_object()) {
+        card.text(&format!("IMAGE     {image}"));
+        execution_details(&mut card, execution, instance_type);
+    }
     card.divider();
     card.text("SECURITY GATES");
     card.fields(("INJECTION", inj_label), ("SUPPLY", &supply_label));
@@ -369,6 +390,7 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
                 card.text("DIAGNOSTIC TRACE (last 20 lines)");
                 card.output(&tail, None);
             }
+            failure_line(&mut card, value);
         }
         card.cleanup_warning(execution);
     }
@@ -377,9 +399,68 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
     if let Some(receipt) = receipt_line(&value["evidence_receipt"]) {
         card.text(&receipt);
     }
-    card.text("🔒 Native Remote Clone + SHA-Pinned Checkout. Zero local files read or modified.");
-    card.text("Verified by airgap · https://www.useairgap.dev");
+    card.text("Checked by airgap · https://www.useairgap.dev");
     card.finish()
+}
+
+fn runs_lines(card: &mut Card, value: &serde_json::Value) {
+    let Some(runs) = value["runs"].as_array().filter(|runs| !runs.is_empty()) else {
+        return;
+    };
+    let marks = runs
+        .iter()
+        .map(|run| {
+            let mark = if run["passed"].as_bool() == Some(true) {
+                "✅"
+            } else {
+                "❌"
+            };
+            format!("{} {mark}", run["label"].as_str().unwrap_or("?"))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let state = match value["flaky"].as_bool() {
+        Some(true) => "FLAKY: ",
+        Some(false) => "STABLE: ",
+        None => "",
+    };
+    card.text(&format!("RUNS {state}{marks}"));
+    if let Some(seed) = value["seed"].as_u64() {
+        card.text(&format!(
+            "SEED {seed} (exported as AIRGAP_SEED and PYTHONHASHSEED)"
+        ));
+    }
+    if value["incomplete"].as_bool() == Some(true) {
+        card.text("⚠️  The output ended before every run reported, so the result is not trusted.");
+    }
+}
+
+fn proof_lines(card: &mut Card, value: &serde_json::Value) {
+    let Some(verdict) = value["verdict"].as_str() else {
+        return;
+    };
+    let meaning = match verdict {
+        "PROVEN_FIX" => "the tests failed before the code changes and passed after them",
+        "VACUOUS_PASS" => "the tests already passed before the code changes, so they prove nothing",
+        "STILL_FAILING" => "the tests failed before and after the code changes",
+        "REGRESSION" => "the tests passed before the code changes and failed after them",
+        "PATCH_NOT_APPLIED" => "the patch did not apply",
+        _ => "the runs were cut off, flaky or had no recognized test summary",
+    };
+    card.text(&format!("FIX PROOF {verdict}: {meaning}"));
+    if value["before_with_patch_tests"].as_bool() == Some(false) {
+        card.text(
+            "The before run used the base tests only: no test files could be split from the patch.",
+        );
+    }
+}
+
+fn failure_line(card: &mut Card, value: &serde_json::Value) {
+    if let Some(id) = value["failure_id"].as_str() {
+        card.text(&format!(
+            "FAILURE ID {id} (the same id on a retry means the same failure)"
+        ));
+    }
 }
 
 fn receipt_line(receipt: &serde_json::Value) -> Option<String> {
@@ -583,11 +664,30 @@ mod tests {
         assert!(lines[2].contains("IMAGE     docker.io/library/python:3.12-bookworm"));
         assert!(lines[2].contains("DURATION   42ms"));
         assert!(lines[3].contains("COMPUTE   gmi.sandbox.medium"));
-        assert!(lines[3].contains("SANDBOX    100% Host Guarded"));
+        assert!(lines[3].contains("AgentBox"));
         assert!(out.contains("│  OUTPUT "), "{out}");
         assert!(out.contains("│  hello "), "{out}");
         assert!(!out.contains("REMEDY"));
-        assert!(flat(&out).ends_with("🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local modifications."));
+        assert!(!out.contains("100% Host Guarded"));
+    }
+
+    #[test]
+    fn cards_report_the_execution_boundary_instead_of_the_server_default() {
+        let execution = json!({"exit_code":0,"stdout":"ok","passed":true,
+            "sandbox_note":"ran in a local Docker container, which shares the host kernel"});
+        let verified = json!({"status":"verified","verified":true,"execution":execution});
+        for out in [
+            sandbox(&execution),
+            verify(&verified),
+            pr_verify_summary("gmi.sandbox.medium", &verified, 1),
+        ] {
+            assert_card(&out);
+            let text = flat(&out);
+            assert!(text.contains("shares the host kernel"), "{text}");
+            for claim in ["gmi.sandbox", "Host Guarded", "cloud sandbox", "microVM"] {
+                assert!(!text.contains(claim), "{text}");
+            }
+        }
     }
 
     #[test]
@@ -703,10 +803,7 @@ mod tests {
         let ok = json!({"verified":true,"command_passed":true,"tests_passed":3,"tests_failed":0,"execution":{"exit_code":0,"stdout":"","stderr":"","duration_ms":120,"stdout_truncated":false,"stderr_truncated":false}});
         let out = verify(&ok);
         assert_card(&out);
-        assert!(
-            out.starts_with("╭─ ◈ AIRGAP REMOTE PATCH VERIFICATION ─"),
-            "{out}"
-        );
+        assert!(out.starts_with("╭─ ◈ AIRGAP PATCH VERIFICATION ─"), "{out}");
         let lines: Vec<&str> = out.lines().collect();
         assert!(lines[1].starts_with("│  VERDICT   ✅ VERIFIED"), "{out}");
         assert!(lines[1].contains("DURATION   120ms"), "{out}");
@@ -714,9 +811,9 @@ mod tests {
             lines[2].starts_with("│  STATUS    3 passed · 0 failed"),
             "{out}"
         );
-        assert!(lines[2].contains("COMPUTE    gmi.sandbox.medium"), "{out}");
+        assert!(lines[4].contains("COMPUTE   gmi.sandbox.medium"), "{out}");
         assert!(lines[3].starts_with("│  IMAGE     docker.io/library/rust:1-bookworm"));
-        assert!(lines[3].contains("SANDBOX    100% Host Guarded"), "{out}");
+        assert!(lines[4].contains("AgentBox"), "{out}");
         assert!(out.contains(&format!(
             "│  Pass Rate: 100% [{}] 3/3 ",
             "█".repeat(PROGRESS_WIDTH)
@@ -725,9 +822,7 @@ mod tests {
         assert!(text.contains("TEST SUITE METRICS"));
         assert!(text.contains("✅ Patch applied cleanly"));
         assert!(!text.contains("FALLBACK:"));
-        assert!(text.ends_with(
-            "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox."
-        ));
+        assert!(!text.contains("Zero Host Contamination"));
     }
 
     #[test]
@@ -757,9 +852,7 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(text.ends_with(
-            "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox."
-        ));
+        assert!(!text.contains("Zero Host Contamination"));
     }
 
     #[test]
@@ -780,6 +873,87 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("⚠️ CLEANUP remote cleanup failed"), "{text}");
+    }
+
+    #[test]
+    fn repeated_runs_show_flakiness_and_seed() {
+        let value = json!({"exit_code":0,"stdout":"","stderr":"","duration_ms":7,"passed":false,"stdout_truncated":false,"stderr_truncated":false,"flaky":true,"seed":7,"runs":[{"label":"run1","passed":true},{"label":"run2","passed":false}]});
+        let out = sandbox(&value);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(text.contains("RUNS FLAKY: run1 ✅ · run2 ❌"), "{text}");
+        assert!(
+            text.contains("SEED 7 (exported as AIRGAP_SEED and PYTHONHASHSEED)"),
+            "{text}"
+        );
+        let bad = json!({"verified":false,"command_passed":false,"tests_passed":2,"tests_failed":1,"flaky":true,"incomplete":true,"runs":[{"label":"run1","passed":true},{"label":"run2","passed":false}],"execution":{"exit_code":1,"stdout":"","stderr":"x","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        let out = verify(&bad);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(
+            text.contains("• Repeated runs disagreed (flaky)."),
+            "{text}"
+        );
+        assert!(text.contains("the result is not trusted"), "{text}");
+        assert!(
+            !flat(&sandbox(&json!({"exit_code":0,"stdout":"","passed":true}))).contains("RUNS")
+        );
+    }
+
+    #[test]
+    fn replay_tokens_get_a_short_line_on_sandbox_cards() {
+        let prefix = format!("agv1_{}", "a".repeat(19));
+        let token = format!("{prefix}tail");
+        let value = json!({"exit_code":0,"stdout":"","passed":true,"replay_token":token});
+        let out = sandbox(&value);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(text.contains(&format!("REPLAY {prefix}…")), "{text}");
+        assert!(!text.contains("tail"), "{text}");
+        assert!(!flat(&sandbox(&json!({"exit_code":0,"passed":true}))).contains("REPLAY"));
+    }
+
+    #[test]
+    fn fix_proof_verdicts_appear_on_verify_cards() {
+        let proven = json!({"verified":true,"command_passed":true,"tests_passed":2,"tests_failed":0,"verdict":"PROVEN_FIX","before_with_patch_tests":true,"execution":{"exit_code":0,"stdout":"","stderr":"","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        let out = verify(&proven);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(
+            text.contains("FIX PROOF PROVEN_FIX: the tests failed before the code changes"),
+            "{text}"
+        );
+        assert!(!text.contains("base tests only"), "{text}");
+        let vacuous = json!({"verified":true,"command_passed":true,"tests_passed":2,"tests_failed":0,"verdict":"VACUOUS_PASS","before_with_patch_tests":false,"execution":{"exit_code":0,"stdout":"","stderr":"","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        let out = verify(&vacuous);
+        assert_card(&out);
+        let text = flat(&out);
+        assert!(text.contains("FIX PROOF VACUOUS_PASS"), "{text}");
+        assert!(text.contains("base tests only"), "{text}");
+        let plain = json!({"verified":true,"command_passed":true,"tests_passed":2,"tests_failed":0,"execution":{"exit_code":0,"stdout":"","stderr":"","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        assert!(!flat(&verify(&plain)).contains("FIX PROOF"));
+    }
+
+    #[test]
+    fn failure_ids_appear_on_failed_cards_only() {
+        let failed = json!({"exit_code":1,"stdout":"","stderr":"boom","duration_ms":7,"passed":false,"stdout_truncated":false,"stderr_truncated":false,"failure_id":"fail_0123456789abcdef"});
+        let out = sandbox(&failed);
+        assert_card(&out);
+        assert!(
+            flat(&out).contains(
+                "FAILURE ID fail_0123456789abcdef (the same id on a retry means the same failure)"
+            ),
+            "{out}"
+        );
+        let bad = json!({"verified":false,"command_passed":false,"tests_passed":0,"tests_failed":1,"failure_id":"fail_0123456789abcdef","execution":{"exit_code":1,"stdout":"","stderr":"x","duration_ms":5,"stdout_truncated":false,"stderr_truncated":false}});
+        let out = verify(&bad);
+        assert_card(&out);
+        assert!(
+            flat(&out).contains("FAILURE ID fail_0123456789abcdef"),
+            "{out}"
+        );
+        let passed = json!({"exit_code":0,"stdout":"ok","stderr":"","duration_ms":7,"passed":true,"stdout_truncated":false,"stderr_truncated":false});
+        assert!(!sandbox(&passed).contains("FAILURE ID"));
     }
 
     #[test]
@@ -1042,6 +1216,7 @@ mod tests {
         assert_card(&out);
         let text = flat(&out);
         assert!(text.contains("VERDICT 🚨 BLOCKED"), "{text}");
+        assert!(!text.contains("Checkout") && !text.contains("gmi.sandbox"));
         assert!(text.contains("SUPPLY 🚨 HIGH (1)"), "{text}");
         assert!(
             text.contains("BLOCKED BEFORE SANDBOX PROVISIONING"),

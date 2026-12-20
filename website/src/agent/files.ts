@@ -6,7 +6,7 @@ const A2A_URL = `${O}/a2a`;
 export const MCP_PROTOCOL_VERSION = "2025-11-25";
 
 const DOCS_MCP_DESCRIPTION =
-  "Read-only documentation server for airgap, the Rust MCP server that runs AI coding agent commands in disposable GMI Cloud microVMs. Search the docs, look up the 10 airgap tools, and get install and client setup instructions. It does not run code; install the airgap binary for sandboxes.";
+  "Read-only documentation server for airgap, the Rust MCP server that runs AI coding agent commands in disposable GMI Cloud microVMs. Search the docs, look up the 12 airgap tools, and get install and client setup instructions. It does not run code; install the airgap binary for sandboxes.";
 
 export const DOCS_MCP_TOOLS = [
   {
@@ -28,7 +28,7 @@ export const DOCS_MCP_TOOLS = [
   {
     name: "list_airgap_tools",
     title: "List airgap tools",
-    description: "List the 10 tools of the airgap MCP server with when to use each one, what it needs and its input schema, plus the routing rules agents should follow.",
+    description: "List the 12 tools of the airgap MCP server with when to use each one, what it needs and its input schema, plus the routing rules agents should follow.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -79,7 +79,7 @@ export function openApi() {
     externalDocs: { description: "llms.txt", url: `${O}/llms.txt` },
     servers: [{ url: O }],
     tags: [
-      { name: "tools", description: "The 10 tools of the airgap MCP server" },
+      { name: "tools", description: "The 12 tools of the airgap MCP server" },
       { name: "docs", description: "Search and question answering over the docs" },
       { name: "setup", description: "Install and client setup" },
       { name: "meta", description: "Service status" },
@@ -218,7 +218,7 @@ export function mcpServerJsonCard() {
     $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
     name: "dev.useairgap/airgap-docs",
     title: "airgap docs",
-    description: "Read-only airgap docs: search pages, list the 10 airgap tools, get install and client setup.",
+    description: "Read-only airgap docs: search pages, list the 12 airgap tools, get install and client setup.",
     version: SITE.version,
     websiteUrl: O,
     icons: [
@@ -359,7 +359,7 @@ export function ardCatalog() {
         "airgap sandbox MCP server",
         "application/mcp-server-card+json",
         `${O}/agent/airgap-server.json`,
-        `${SITE.summary} Runs locally over stdio (airgap --mcp) or as Streamable HTTP (airgap serve); needs your own GMI Cloud keys.`,
+        `${SITE.summary} Runs locally over stdio (airgap --mcp) or as Streamable HTTP (airgap serve); requires credentials for cloud services.`,
         TOOLS.map((t) => t.name),
         ["run tests in a disposable sandbox", "verify a pull request without running it locally", "scan an issue for prompt injection", "redact secrets from logs"],
       ),

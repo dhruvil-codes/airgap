@@ -18,9 +18,11 @@ fn options(editors: &[Editor]) -> Options {
         yes: true,
         rules_only: false,
         project: false,
+        local: false,
         claude_bypass_permissions: false,
         claude_hook: false,
         honeypot: false,
+        yolo_safe: false,
         editors: editors.iter().copied().collect(),
     }
 }
@@ -355,6 +357,27 @@ fn configured_paths_name_each_client_and_scope_with_native_separators() {
 }
 
 #[test]
+fn setup_in_home_writes_overlapping_configs_once_at_user_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::create_dir(home.join(".claude")).unwrap();
+    let mut opts = options(&[Editor::Cursor, Editor::Factory, Editor::Claude]);
+    opts.claude_hook = true;
+    let apply = || setup::apply(home, Some(home), &opts, &config(), "airgap").unwrap();
+    let written = apply();
+    for name in [".cursor/mcp.json", ".factory/mcp.json"] {
+        let path = home.join(name);
+        assert_eq!(written.iter().filter(|p| **p == path).count(), 1);
+        assert_eq!(
+            read(path)["mcpServers"]["airgap"]["env"]["GMI_MAAS_API_KEY"],
+            "synthetic-inference"
+        );
+    }
+    assert!(read(home.join(".claude/settings.json"))["hooks"].is_object());
+    assert!(apply().is_empty());
+}
+
+#[test]
 fn test_setup_idempotency() {
     let temp = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -404,6 +427,84 @@ fn vscode_preserves_inputs_and_other_servers_and_adds_portable_config() {
         .path()
         .join(".github/copilot-instructions.md")
         .is_file());
+}
+
+#[test]
+fn setup_replaces_stale_backend_and_ssh_mode() {
+    let old = json!({"mcpServers":{"airgap":{"env":{
+        "AIRGAP_SANDBOX_BACKEND":"docker","AIRGAP_SSH_MODE":"direct"
+    }}}});
+    let project =
+        setup::merge_config(old.clone(), "mcpServers", &config(), "airgap", false).unwrap();
+    assert!(project["mcpServers"]["airgap"]["env"]
+        .get("AIRGAP_SANDBOX_BACKEND")
+        .is_none());
+    let merged = setup::merge_config(old, "mcpServers", &config(), "airgap", true).unwrap();
+    let env = &merged["mcpServers"]["airgap"]["env"];
+    assert_eq!(env["AIRGAP_SANDBOX_BACKEND"], "agentbox");
+    let ssh = Config::from_values(BTreeMap::from([
+        ("AIRGAP_SANDBOX_BACKEND".into(), "ssh".into()),
+        ("AIRGAP_SSH_HOST".into(), "test.invalid".into()),
+    ]))
+    .unwrap();
+    let merged = setup::merge_config(merged, "mcpServers", &ssh, "airgap", true).unwrap();
+    assert_eq!(
+        merged["mcpServers"]["airgap"]["env"]["AIRGAP_SSH_MODE"],
+        "docker"
+    );
+}
+
+#[test]
+fn setup_keeps_cloud_credentials_in_user_configs_only() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let path = workspace.path().join(".cursor/mcp.json");
+    fs::create_dir(path.parent().unwrap()).unwrap();
+    let mut env = json!({"KEEP":"ok"});
+    let mut values = BTreeMap::new();
+    let keys = [
+        ("DAYTONA_API_KEY", "DAYTONA_API_KEY"),
+        ("RUNLOOP_API_KEY", "RUNLOOP_API_KEY"),
+        ("BLAXEL_API_KEY", "BL_API_KEY"),
+        ("BLAXEL_WORKSPACE", "BL_WORKSPACE"),
+        ("VERCEL_OIDC_TOKEN", "VERCEL_TOKEN"),
+        ("VERCEL_ORG_ID", "VERCEL_TEAM_ID"),
+        ("VERCEL_PROJECT_ID", "VERCEL_PROJECT_ID"),
+    ];
+    for (alias, key) in keys {
+        values.insert(alias.into(), format!("synthetic-{key}"));
+        env[alias] = json!("old-secret");
+        env[key] = json!("old-secret");
+    }
+    let config = Config::from_values(values).unwrap();
+    fs::write(
+        &path,
+        json!({"mcpServers":{"airgap":{"env":env}}}).to_string(),
+    )
+    .unwrap();
+    let apply = || {
+        setup::apply(
+            workspace.path(),
+            Some(home.path()),
+            &options(&[Editor::Cursor]),
+            &config,
+            "airgap",
+        )
+        .unwrap()
+    };
+    apply();
+    let user = read(home.path().join(".cursor/mcp.json"));
+    let project = read(path);
+    for (alias, key) in keys {
+        assert_eq!(
+            user["mcpServers"]["airgap"]["env"][key],
+            format!("synthetic-{key}")
+        );
+        let env = &project["mcpServers"]["airgap"]["env"];
+        assert!(env.get(alias).is_none() && env.get(key).is_none());
+        assert_eq!(env["KEEP"], "ok");
+    }
+    assert!(apply().is_empty());
 }
 
 #[test]
@@ -491,9 +592,11 @@ fn rules_only_does_not_read_or_change_editor_configs() {
         yes: true,
         rules_only: true,
         project: false,
+        local: false,
         claude_bypass_permissions: false,
         claude_hook: false,
         honeypot: false,
+        yolo_safe: false,
         editors: Default::default(),
     };
     let paths = setup::apply(temp.path(), None, &options, &config(), "airgap").unwrap();
@@ -643,7 +746,7 @@ fn claude_hook_merges_into_user_settings_once_and_keeps_other_hooks() {
     let groups = user["hooks"]["PreToolUse"].as_array().unwrap();
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0]["hooks"][0]["command"], "lint.sh");
-    assert_eq!(groups[1]["matcher"], "Bash|PowerShell|Read");
+    assert_eq!(groups[1]["matcher"], setup::CLAUDE_HOOK_MATCHERS[0].1);
     assert_eq!(
         groups[1]["hooks"][0]["command"],
         "\"/opt/airgap/airgap\" hook claude"
@@ -692,7 +795,7 @@ fn claude_hook_merges_into_user_settings_once_and_keeps_other_hooks() {
     assert_eq!(merged["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
     assert_eq!(
         merged["hooks"]["PreToolUse"][0]["matcher"],
-        "Bash|PowerShell|Read"
+        setup::CLAUDE_HOOK_MATCHERS[0].1
     );
     assert_eq!(merged["hooks"]["PostToolUse"][0]["matcher"], "*");
 }
@@ -785,7 +888,7 @@ fn droid_hooks_merge_into_user_hooks_json_with_opt_out() {
     assert_eq!(pre[1]["commandRegex"], setup::DROID_COMMAND_REGEX);
     assert_eq!(pre[1]["hooks"][0]["command"], command);
     assert_eq!(pre[1]["hooks"][0]["onFailure"], "block");
-    assert_eq!(pre[2]["matcher"], "Read");
+    assert_eq!(pre[2]["matcher"], setup::DROID_READ_MATCHER);
     assert!(pre[2]["hooks"][0].get("onFailure").is_none());
     let post = hooks["PostToolUse"].as_array().unwrap();
     assert_eq!(post.len(), 1);
@@ -821,4 +924,326 @@ fn droid_hooks_merge_into_user_hooks_json_with_opt_out() {
     assert!(home.path().join(".factory").join("mcp.json").exists());
     assert!(setup::merge_droid_hook(json!([]), "\"airgap\" hook droid").is_err());
     assert!(setup::merge_droid_hook(json!({"PreToolUse":{}}), "\"airgap\" hook droid").is_err());
+}
+#[test]
+fn cursor_hooks_merge_into_user_hooks_json_with_opt_out() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".cursor")).unwrap();
+    let path = home.path().join(".cursor").join("hooks.json");
+    fs::write(
+        &path,
+        r#"{"version":1,"hooks":{"beforeShellExecution":[{"command":"audit.sh"},{"command":"\"/old/airgap\" hook cursor"}],"afterFileEdit":[{"command":"fmt.sh"}]}}"#,
+    )
+    .unwrap();
+    let defaults = Options::parse(&["--cursor".into(), "--yes".into()]).unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &defaults,
+        &config(),
+        "/opt/airgap/airgap",
+    )
+    .unwrap();
+    let hooks = read(&path);
+    let command = "\"/opt/airgap/airgap\" hook cursor";
+    assert_eq!(hooks["version"], 1);
+    assert_eq!(
+        hooks["hooks"]["beforeShellExecution"][0]["command"],
+        "audit.sh"
+    );
+    assert_eq!(
+        hooks["hooks"]["beforeShellExecution"][1]["command"],
+        command
+    );
+    assert_eq!(hooks["hooks"]["beforeReadFile"][0]["command"], command);
+    assert_eq!(hooks["hooks"]["afterFileEdit"][0]["command"], "fmt.sh");
+    assert_eq!(setup::installed_hooks(Some(home.path())), ["Cursor"]);
+    assert!(setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &defaults,
+        &config(),
+        "/opt/airgap/airgap"
+    )
+    .unwrap()
+    .is_empty());
+
+    let home2 = tempfile::tempdir().unwrap();
+    let no_hook = Options::parse(&["--cursor".into(), "--no-hook".into()]).unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home2.path()),
+        &no_hook,
+        &config(),
+        "airgap",
+    )
+    .unwrap();
+    assert!(!home2.path().join(".cursor").join("hooks.json").exists());
+    assert!(setup::merge_cursor_hook(json!([]), command).is_err());
+    assert!(setup::merge_cursor_hook(json!({"hooks":{"beforeReadFile":{}}}), command).is_err());
+}
+
+#[test]
+fn codex_config_toml_and_hooks_merge_idempotently_and_preserve_comments() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".codex")).unwrap();
+    let toml_path = home.path().join(".codex").join("config.toml");
+    fs::write(
+        &toml_path,
+        "# user comment kept\nmodel = \"o3\"\n\n[mcp_servers.other]\ncommand = \"other-mcp\"\n",
+    )
+    .unwrap();
+    let opts = Options::parse(&["--codex".into(), "--yes".into()]).unwrap();
+    let detected = setup::detect(temp.path(), Some(home.path()));
+    assert!(detected.contains(&Editor::Codex));
+    let written = setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opts,
+        &config(),
+        "/usr/local/bin/airgap",
+    )
+    .unwrap();
+    assert!(written.contains(&toml_path));
+    let raw = fs::read_to_string(&toml_path).unwrap();
+    assert!(raw.contains("# user comment kept"));
+    assert!(raw.contains("# airgap:begin"));
+    assert!(raw.contains("# airgap:end"));
+    let parsed: toml::Table = toml::from_str(&raw).unwrap();
+    assert_eq!(parsed["model"].as_str(), Some("o3"));
+    assert_eq!(
+        parsed["mcp_servers"]["other"]["command"].as_str(),
+        Some("other-mcp")
+    );
+    assert_eq!(
+        parsed["mcp_servers"]["airgap"]["command"].as_str(),
+        Some("/usr/local/bin/airgap")
+    );
+    assert_eq!(
+        parsed["mcp_servers"]["airgap"]["env"]["GMI_AGENTBOX_API_KEY"].as_str(),
+        Some("synthetic-compute")
+    );
+    // Re-running with empty config preserves existing credentials.
+    let empty_cfg = Config::from_values(BTreeMap::new()).unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opts,
+        &empty_cfg,
+        "/usr/local/bin/airgap",
+    )
+    .unwrap();
+    let after: toml::Table = toml::from_str(&fs::read_to_string(&toml_path).unwrap()).unwrap();
+    assert_eq!(
+        after["mcp_servers"]["airgap"]["env"]["GMI_AGENTBOX_API_KEY"].as_str(),
+        Some("synthetic-compute")
+    );
+    // Idempotent on second identical call.
+    assert!(setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opts,
+        &config(),
+        "/usr/local/bin/airgap"
+    )
+    .unwrap()
+    .is_empty());
+
+    assert!(setup::configured_paths(temp.path(), Some(home.path()))
+        .iter()
+        .any(|(label, path)| *label == "Codex (user)" && path == &toml_path));
+    assert_eq!(setup::installed_hooks(Some(home.path())), ["Codex"]);
+    let hooks = read(home.path().join(".codex").join("hooks.json"));
+    assert_eq!(
+        hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        "\"/usr/local/bin/airgap\" hook codex"
+    );
+    assert_eq!(
+        hooks["hooks"]["PostToolUse"][0]["hooks"][0]["command"],
+        "\"/usr/local/bin/airgap\" hook codex"
+    );
+
+    // Unmarked existing [mcp_servers.airgap] updates cleanly too.
+    let updated = setup::merge_codex_config(
+        "[mcp_servers.airgap]\ncommand = \"old\"\nurl = \"https://stale\"\n[mcp_servers.airgap.env]\nCUSTOM = \"1\"\n",
+        &config(),
+        "airgap",
+    )
+    .unwrap();
+    let table: toml::Table = toml::from_str(&updated).unwrap();
+    assert_eq!(
+        table["mcp_servers"]["airgap"]["command"].as_str(),
+        Some("airgap")
+    );
+    assert!(table["mcp_servers"]["airgap"].get("url").is_none());
+    assert_eq!(
+        table["mcp_servers"]["airgap"]["env"]["CUSTOM"].as_str(),
+        Some("1")
+    );
+    assert!(setup::merge_codex_config("not = [valid toml", &config(), "airgap").is_err());
+}
+
+#[test]
+fn gemini_cli_settings_merges_mcp_and_hooks_atomically() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".gemini")).unwrap();
+    let settings_path = home.path().join(".gemini").join("settings.json");
+    fs::write(
+        &settings_path,
+        r#"{"theme":"dark","mcpServers":{"keep":{"command":"x"}},"hooks":{"BeforeTool":[{"matcher":"*","hooks":[{"type":"command","command":"other"}]}]}}"#,
+    )
+    .unwrap();
+    let detected = setup::detect(temp.path(), Some(home.path()));
+    assert!(detected.contains(&Editor::Gemini));
+    assert!(!detected.contains(&Editor::Antigravity));
+    let opts = Options::parse(&["--gemini".into(), "--yes".into()]).unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opts,
+        &config(),
+        "/bin/airgap",
+    )
+    .unwrap();
+    let doc = read(&settings_path);
+    assert_eq!(doc["theme"], "dark");
+    assert_eq!(doc["mcpServers"]["keep"]["command"], "x");
+    assert_eq!(doc["mcpServers"]["airgap"]["command"], "/bin/airgap");
+    assert!(doc["mcpServers"]["airgap"].get("type").is_none());
+    assert_eq!(
+        doc["mcpServers"]["airgap"]["env"]["GMI_AGENTBOX_API_KEY"],
+        "synthetic-compute"
+    );
+    assert_eq!(doc["hooks"]["BeforeTool"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        doc["hooks"]["BeforeTool"][1]["hooks"][0]["command"],
+        "\"/bin/airgap\" hook gemini"
+    );
+    assert_eq!(doc["hooks"]["BeforeTool"][1]["hooks"][0]["timeout"], 30_000);
+    assert_eq!(
+        doc["hooks"]["AfterTool"][0]["hooks"][0]["command"],
+        "\"/bin/airgap\" hook gemini"
+    );
+    assert!(setup::configured_paths(temp.path(), Some(home.path()))
+        .iter()
+        .any(|(label, path)| *label == "Gemini CLI (user)" && path == &settings_path));
+    assert_eq!(setup::installed_hooks(Some(home.path())), ["Gemini CLI"]);
+    assert!(setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opts,
+        &config(),
+        "/bin/airgap"
+    )
+    .unwrap()
+    .is_empty());
+}
+
+#[test]
+fn opencode_merges_user_and_optional_project_config_without_leaking_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir_all(home.path().join(".config").join("opencode")).unwrap();
+    let detected = setup::detect(temp.path(), Some(home.path()));
+    assert!(detected.contains(&Editor::OpenCode));
+    let opts = Options::parse(&["--opencode".into(), "--yes".into()]).unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opts,
+        &config(),
+        "/bin/airgap",
+    )
+    .unwrap();
+    let user_path = home.path().join(".config/opencode/opencode.json");
+    let project_path = temp.path().join("opencode.json");
+    assert!(user_path.is_file());
+    assert!(!project_path.exists());
+    let user = read(&user_path);
+    assert_eq!(user["mcp"]["servers"]["airgap"]["type"], "local");
+    assert_eq!(
+        user["mcp"]["servers"]["airgap"]["command"],
+        json!(["/bin/airgap", "--mcp"])
+    );
+    assert_eq!(
+        user["mcp"]["servers"]["airgap"]["environment"]["GMI_AGENTBOX_API_KEY"],
+        "synthetic-compute"
+    );
+    assert!(setup::configured_paths(temp.path(), Some(home.path()))
+        .iter()
+        .any(|(label, path)| *label == "OpenCode (user)" && path == &user_path));
+
+    // With --project, workspace opencode.json is created without secret keys.
+    fs::write(
+        &project_path,
+        r#"{"mcp":{"servers":{"airgap":{"environment":{"GMI_AGENTBOX_API_KEY":"leaked","KEEP":"ok"}}}}}"#,
+    )
+    .unwrap();
+    let project_opts =
+        Options::parse(&["--opencode".into(), "--project".into(), "--yes".into()]).unwrap();
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &project_opts,
+        &config(),
+        "/bin/airgap",
+    )
+    .unwrap();
+    let project = read(&project_path);
+    assert!(project["mcp"]["servers"]["airgap"]["environment"]
+        .get("GMI_AGENTBOX_API_KEY")
+        .is_none());
+    assert_eq!(
+        project["mcp"]["servers"]["airgap"]["environment"]["KEEP"],
+        "ok"
+    );
+    assert!(setup::configured_paths(temp.path(), Some(home.path()))
+        .iter()
+        .any(|(label, path)| *label == "OpenCode (project)" && path == &project_path));
+}
+
+#[test]
+fn yolo_safe_validates_flags_and_enables_hooks_across_clients() {
+    assert!(Options::parse(&["--yolo-safe".into(), "--no-hook".into()]).is_err());
+    assert!(Options::parse(&["--yolo-safe".into(), "--no-honeypot".into()]).is_err());
+    assert!(Options::parse(&["--yolo-safe".into(), "--rules-only".into()]).is_err());
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let no_hook_client = Options::parse(&["--yolo-safe".into(), "--vscode".into()]).unwrap();
+    assert!(setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &no_hook_client,
+        &config(),
+        "/bin/airgap"
+    )
+    .is_err());
+
+    let opts = Options::parse(&[
+        "--yolo-safe".into(),
+        "--claude".into(),
+        "--droid".into(),
+        "--cursor".into(),
+        "--codex".into(),
+        "--gemini".into(),
+        "--yes".into(),
+    ])
+    .unwrap();
+    assert!(opts.yolo_safe && opts.claude_hook && opts.honeypot);
+    setup::apply(
+        temp.path(),
+        Some(home.path()),
+        &opts,
+        &config(),
+        "/bin/airgap",
+    )
+    .unwrap();
+    assert_eq!(
+        setup::installed_hooks(Some(home.path())),
+        ["Claude Code", "Droid", "Cursor", "Codex", "Gemini CLI"]
+    );
 }

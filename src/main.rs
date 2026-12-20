@@ -1,27 +1,30 @@
+mod cli;
+
+use std::io::{self, IsTerminal};
+
 use airgap::{config::Config, doctor, exec, hook, setup, tools::Airgap};
 use rmcp::{transport::io::stdio_pipes, ServiceExt};
 
-const HELP: &str = "Usage: airgap <command>
-
-  setup      Register airgap with Claude Code, Cursor, VS Code and Droid
-  doctor     Check version, backend, keys, honeytokens and clients
-  exec       Run a command or a warm session in a fresh sandbox
-  verify-pr  Verify a GitHub pull request and comment the result card
-  honeypot   Show or rotate the honeytoken tripwire
-  verify-receipt  Check a receipt file's digest and ed25519 signature
-  serve      Serve MCP over Streamable HTTP for remote hosting
-  --mcp      Serve MCP over stdio (the default with no command)
-
-Run airgap <command> --help for options.";
-
 fn main() -> anyhow::Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    if args.is_empty() && io::stdin().is_terminal() && io::stdout().is_terminal() {
+        let Some(command) = cli::choose()? else {
+            return Ok(());
+        };
+        args = command.split_ascii_whitespace().map(String::from).collect();
+    }
     match args.first().map(String::as_str) {
         Some("init" | "setup") => return setup::run(&args[1..]),
         Some("hook") => return hook::run(&args[1..]),
         Some("honeypot") => return airgap::honeypot::run(&args[1..]),
+        Some("scrub-transcripts") => return airgap::scrub::run(&args[1..]),
         Some("verify-receipt") => return airgap::receipt::run(&args[1..]),
+        Some("audit-log") => return airgap::audit_log::run(&args[1..]),
+        Some("usage") => return airgap::audit_log::usage(&args[1..]),
         Some("exec") => std::process::exit(exec::run(&args[1..])?),
+        Some("replay") => std::process::exit(airgap::replay::run(&args[1..])?),
+        Some("scan") => std::process::exit(airgap::scan::run(&args[1..])?),
+        Some("selftest") => std::process::exit(airgap::selftest::run(&args[1..])?),
         Some("verify-pr") => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -58,8 +61,15 @@ fn main() -> anyhow::Result<()> {
             return doctor::run(has(&["--verbose", "-v"]), has(&["--offline"]));
         }
         Some("--help" | "-h" | "help") if args.len() == 1 => {
-            let banner = airgap::banner("security boundary for AI coding agents");
-            println!("{banner}\n{HELP}");
+            cli::help();
+            return Ok(());
+        }
+        #[cfg(feature = "tui")]
+        Some("--licenses") if args.len() == 1 => {
+            print!(
+                "{}",
+                include_str!(concat!(env!("OPENTUI_LIB_DIR"), "/NOTICES.txt"))
+            );
             return Ok(());
         }
         Some("--version" | "-v" | "-V") if args.len() == 1 => {

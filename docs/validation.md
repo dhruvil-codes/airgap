@@ -1,5 +1,29 @@
 # Validation record
 
+## 0.4.0 candidate, 2026-12-20
+
+At `9497858`, the Linux x86-64 default suite passed 480 tests with four ignored. Formatting and strict all-target Clippy passed. Regression tests covered Vercel API URL validation, command cancellation under a proxy path and repeated setup when the workspace is the home directory. The merged website built 43 pages plus the 404 page and passed all 38 agent checks. Chromium displayed the updated Docker and Kata FAQ at 390 and 1280 pixels.
+
+The [first candidate workflow](https://github.com/dhruvil-codes/airgap/actions/runs/50637313276) built all six targets and verified their checksums at `008031a`. That run did not execute the archives. It predates the Vercel and setup fixes. Use the [release workflow for the actual tag](https://github.com/dhruvil-codes/airgap/actions/workflows/release.yml) for native smoke results.
+
+### Earlier Linux checks at `6dc41b4`
+
+Provider tests used mocks and synthetic fixtures. Running the build in a VM does not verify the candidate's cloud backends or their isolation.
+
+- Rust 1.100.0 passed formatting, locked check, all-target Clippy and rustdoc with warnings denied. Rust 1.89.0 passed the locked all-target check. The default native Linux release build reported `airgap 0.4.0` and passed the same stdio checks as the packaged binary.
+- The default suite passed 477 tests and the OpenTUI suite passed 479. Each ran 23 test binaries with zero failures and four ignored tests. Two of those passed separately: the 20-second PR advisory timeout regression and the synthetic detector benchmark (20/20 cases). The live npm reputation lookup and cloud isolation benchmark did not run.
+- Regression checks covered failing baseline evidence, partial OSV results, mandatory BYOK, cancellation of kept commands, replay previews and audit export. Result cards distinguish Docker and SSH direct mode from AgentBox and report when a blocked PR never started a sandbox. The SSH test used a simulated transport.
+- The Linux x64 musl OpenTUI archive passed its checksum and contained only the executable and both licenses. The extracted binary reported `airgap 0.4.0`, passed all four `selftest` checks and completed `setup --yes` in an empty home without keys. Terminal navigation, resizing from 100x28 to 48x14 and launching `selftest` from the menu passed.
+- All 18 version files matched v0.4.0. The 12 Node tests and 19 Action installer checks passed. PowerShell checked ZIP and tar.gz fixtures for exact members, binary integrity, checksums, version matching and overwrite protection.
+- The six-file npm tarball installed offline. On first use the launcher fetched the Linux archive and checksum from local responses for the expected GitHub URLs, then ran from cache with downloads disabled. Both the launcher and extracted binary passed stdio initialization, discovery of 12 tools, redaction, configuration and diff checks. The Action installed the same archive and found the required `verify-pr` options.
+- The Cargo package matched 140 tracked inputs plus Cargo's generated `Cargo.toml.orig`, with no website or npm files. Updating `pin-project-lite` to 0.2.19 removed the yanked dependency warning.
+
+**Earlier website checks.** On the preparation candidate `b1e5655`, Node 24 built 43 pages plus the 404 page. The analytics test and all 38 agent checks passed. Chromium checked setup command copies for four install methods, the Cursor command bundle, the docs and the mobile install guide. The website matched that server's tool names, input property names and required fields. These checks did not run again on `6dc41b4`.
+
+**Release gates.** Check CI and all six native [release jobs](releasing.md) before publishing. These checks do not establish live provider or editor behavior, or compatibility with older receipt verifiers. After publishing the GitHub assets, verify a clean launcher install against the public downloads before publishing to npm.
+
+## Historical Windows validation
+
 Recorded on 2026-11-17 with Rust 1.99.1 on Windows x86_64 GNU. These results describe one development environment and one GMI account. They are not a platform certification or a provider-isolation guarantee.
 
 ## Automated checks

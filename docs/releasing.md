@@ -1,11 +1,11 @@
 # Release process
 
-Releases are prepared by a maintainer. The workflow builds candidates and checksums; it does not publish a GitHub release or a crates.io package.
+A maintainer prepares each release. A matching version tag builds six candidates, verifies their checksums and creates a draft GitHub release. Nothing publishes to npm or crates.io automatically.
 
 ## Prepare
 
 1. Check the current [validation limits](validation.md), including the live patch-verification denial. Do not describe an untested platform or isolation property as verified.
-2. Update the version in Cargo.toml and regenerate Cargo.lock with Cargo. Move the relevant Unreleased changelog entries into a dated version section.
+2. Run `node scripts/bump-version.mjs X.Y.Z`, regenerate the root lock entry with Cargo and run `node scripts/bump-version.mjs --check --expected-tag vX.Y.Z`. Move the Unreleased changelog entries into a dated section.
 3. Run the checks in [CONTRIBUTING.md](../CONTRIBUTING.md), the packaging self-check, and `cargo package --allow-dirty --locked --no-verify`. Inspect the package contents before publishing.
 4. Merge or push the reviewed change to the default branch and wait for CI to pass.
 
@@ -24,7 +24,7 @@ It builds these targets:
 | `aarch64-apple-darwin` | macOS | `.tar.gz` |
 | `x86_64-apple-darwin` | macOS Intel | `.tar.gz` |
 
-These are configured build targets, not a claim that every runtime has been tested. Archives contain only the executable and both license texts. Each archive has a separate `.sha256` file. CI and candidate jobs use no GMI keys.
+Each runner verifies its archive checksum and contents, then runs the extracted binary's version, self-test, setup and MCP checks in a temporary home before uploading. The MCP check initializes the server, lists tools and redacts a synthetic secret. Check the workflow results for the specific revision. These checks do not use provider credentials.
 
 Windows candidates link the C runtime statically to avoid requiring a separate Visual C++ runtime installation. Linux candidates use musl. System libraries supplied by the operating system are still required.
 
@@ -51,7 +51,9 @@ sha256sum -c airgap-v0.1.0-x86_64-unknown-linux-musl.tar.gz.sha256
 
 macOS can use `shasum -a 256 -c`. On Windows, use `Get-FileHash -Algorithm SHA256` and compare it to the corresponding checksum file.
 
-Prepare release notes with changes, upgrade guidance, tested platforms, and known failures. Create a draft release through GitHub or `gh release create --draft`, attach only the checked archives and checksums, review the draft, then publish it. Do not upload `.env` files, private logs or the ignored `.artifacts/` directory.
+Review the draft and attach the release notes with upgrade guidance, tested platforms and known failures. Confirm all six archives, their checksums and `SHA256SUMS.txt` are present before publishing. Do not upload `.env` files, private logs or `.artifacts/`.
+
+Publish the GitHub release first. The npm launcher downloads the matching public GitHub asset on its first run. Download the separate `npm-launcher` workflow artifact, inspect the tarball and check a clean install against those public assets. Publish only that tested tarball with lifecycle scripts disabled. A draft release is not enough.
 
 Publishing to crates.io is a separate maintainer decision. Confirm crate-name ownership, licensing, repository metadata and package contents before running `cargo publish`. No registry credentials are stored in CI.
 

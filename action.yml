@@ -1,15 +1,18 @@
 name: Airgap verify PR
-description: Verify a pull request in an airgap microVM and post the result card
+description: Verify a pull request in an isolated sandbox and post the result card
 author: Dhruvil Mistry
 branding:
   icon: shield
   color: orange
 inputs:
   agentbox-api-key:
-    description: GMI AgentBox API key (compute scope)
-    required: true
+    description: GMI AgentBox API key (compute scope). Without it or e2b-api-key, the PR runs in a Docker container on the runner
+    required: false
+  e2b-api-key:
+    description: E2B API key, used when agentbox-api-key is not set
+    required: false
   maas-api-key:
-    description: GMI MaaS API key for the injection scan; without it only local heuristics run
+    description: GMI MaaS API key for the required PR injection scan, including when compute uses Docker
     required: false
   github-token:
     description: Token used to post or update the pull request comment
@@ -21,10 +24,22 @@ inputs:
   build-command:
     description: Command to run before the tests
     required: false
+  comment:
+    description: Post or update the result comment on the pull request
+    required: false
+    default: "true"
   fail-on-error:
     description: Fail the job when the pull request is not verified
     required: false
     default: "true"
+  sarif:
+    description: Write the findings as SARIF and upload them to GitHub code scanning (needs security-events write permission)
+    required: false
+    default: "false"
+outputs:
+  sarif-file:
+    description: Path of the SARIF file when sarif is true and the run produced one
+    value: ${{ steps.verify.outputs.sarif }}
 runs:
   using: composite
   steps:
@@ -32,31 +47,50 @@ runs:
       shell: bash
       env:
         AIRGAP_ACTION_PATH: ${{ github.action_path }}
-      run: |
-        set -euo pipefail
-        if ! command -v cargo >/dev/null 2>&1; then
-          echo "::error::airgap verify-pr needs Rust (cargo) on the runner"
-          exit 1
-        fi
-        cargo install --path "$AIRGAP_ACTION_PATH" --locked --root "$RUNNER_TEMP/airgap"
-        echo "$RUNNER_TEMP/airgap/bin" >> "$GITHUB_PATH"
-    - name: Verify the pull request in a microVM
+        AIRGAP_RELEASE_REPO: ${{ github.action_repository || 'dhruvil-codes/airgap' }}
+      run: bash "$AIRGAP_ACTION_PATH/scripts/action-install.sh"
+    - name: Verify the pull request in a sandbox
+      id: verify
       shell: bash
       env:
         GMI_AGENTBOX_API_KEY: ${{ inputs.agentbox-api-key }}
+        E2B_API_KEY: ${{ inputs.e2b-api-key }}
         GMI_MAAS_API_KEY: ${{ inputs.maas-api-key }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         AIRGAP_TEST_COMMAND: ${{ inputs.test-command }}
         AIRGAP_BUILD_COMMAND: ${{ inputs.build-command }}
         AIRGAP_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        AIRGAP_COMMENT: ${{ inputs.comment }}
+        AIRGAP_SARIF: ${{ inputs.sarif }}
         AIRGAP_PR_NUMBER: ${{ github.event.pull_request.number }}
+        AIRGAP_EVENT: ${{ github.event_name }}
       run: |
         set -euo pipefail
         if [ -z "${AIRGAP_PR_NUMBER:-}" ]; then
           echo "::error::airgap verify-pr needs a pull_request or pull_request_target event"
           exit 1
         fi
-        args=(verify-pr --repo "$GITHUB_REPOSITORY" --pr "$AIRGAP_PR_NUMBER" --comment)
+        if [ -n "${GMI_AGENTBOX_API_KEY:-}" ]; then
+          export AIRGAP_SANDBOX_BACKEND=agentbox
+        elif [ -n "${E2B_API_KEY:-}" ]; then
+          export AIRGAP_SANDBOX_BACKEND=e2b
+        else
+          export AIRGAP_SANDBOX_BACKEND=docker
+          if ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+            echo "::error title=airgap::no agentbox-api-key or e2b-api-key was given and Docker does not answer on this runner; use a GitHub-hosted Linux runner or pass a cloud key"
+            exit 1
+          fi
+          echo "::notice title=airgap::No cloud key given, so the pull request runs in a Docker container on this runner. It has no host mounts, but it shares the runner's kernel."
+          if [ "$AIRGAP_EVENT" = "pull_request_target" ]; then
+            echo "::warning title=airgap::pull_request_target runs hold a write token on the runner. With the Docker backend a container escape could reach it; pass agentbox-api-key or e2b-api-key, or use the pull_request event."
+          fi
+        fi
+        args=(verify-pr --repo "$GITHUB_REPOSITORY" --pr "$AIRGAP_PR_NUMBER")
+        if [ "${AIRGAP_COMMENT:-true}" = "true" ]; then
+          args+=(--comment)
+        else
+          args+=(--no-comment)
+        fi
         if [ -n "${AIRGAP_TEST_COMMAND:-}" ]; then
           args+=(--test-command "$AIRGAP_TEST_COMMAND")
         fi
@@ -66,4 +100,20 @@ runs:
         if [ "${AIRGAP_FAIL_ON_ERROR:-true}" != "true" ]; then
           args+=(--no-fail)
         fi
-        airgap "${args[@]}"
+        sarif_file="$RUNNER_TEMP/airgap.sarif"
+        if [ "${AIRGAP_SARIF:-false}" = "true" ]; then
+          rm -f "$sarif_file"
+          args+=(--sarif-out "$sarif_file")
+        fi
+        status=0
+        airgap "${args[@]}" || status=$?
+        if [ "${AIRGAP_SARIF:-false}" = "true" ] && [ -f "$sarif_file" ]; then
+          echo "sarif=$sarif_file" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$status"
+    - name: Upload SARIF to code scanning
+      if: ${{ !cancelled() && steps.verify.outputs.sarif != '' }}
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ steps.verify.outputs.sarif }}
+        category: airgap-verify-pr

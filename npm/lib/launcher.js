@@ -42,8 +42,8 @@ function parseChecksum(text, expectedName) {
   return sum;
 }
 
-function argsFor(argv) {
-  return argv.length ? argv : ["--mcp"];
+function argsFor(argv, interactive = process.stdin.isTTY && process.stdout.isTTY) {
+  return argv.length || interactive ? argv : ["--mcp"];
 }
 
 function log(message) {

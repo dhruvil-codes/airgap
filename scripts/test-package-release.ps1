@@ -6,6 +6,10 @@ $testRoot = Join-Path $testParent ([guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Force -Path $testRoot
 function Assert($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 try {
+    $members = & cargo package --list --allow-dirty --locked --manifest-path "$repo/Cargo.toml"
+    Assert ($LASTEXITCODE -eq 0) 'Cannot list Cargo package'
+    Assert ($members -contains 'README.md') 'Cargo package is missing the root README'
+    Assert (-not ($members -match '^(npm|website)[/\\]')) 'Cargo package includes npm or website files'
     $fixture = Join-Path $testRoot 'fixture.bin'
     [System.IO.File]::WriteAllText($fixture, 'synthetic binary fixture')
     [System.IO.File]::WriteAllText((Join-Path $testRoot '.env'), 'PRIVATE_VALUE=must-not-be-packaged')

@@ -17,7 +17,7 @@ pub struct ConfigureRequest {
     pub timeout_seconds: Option<u64>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct ConfigureResult {
     pub status: &'static str,
     pub active_model: String,
@@ -25,15 +25,19 @@ pub struct ConfigureResult {
 }
 
 /// Which credentials are set. Booleans only: values never leave the server.
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct KeysPresent {
     pub agentbox: bool,
     pub maas: bool,
     pub e2b: bool,
+    pub daytona: bool,
+    pub runloop: bool,
+    pub blaxel: bool,
+    pub vercel: bool,
     pub github: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct ConfigCheck {
     pub version: &'static str,
     pub active_backend: &'static str,
@@ -66,6 +70,10 @@ pub fn check(
             agentbox: config.agentbox_key.is_some(),
             maas: config.maas_key.is_some(),
             e2b: config.e2b_key.is_some(),
+            daytona: config.daytona_key.is_some(),
+            runloop: config.runloop_key.is_some(),
+            blaxel: config.blaxel_key.is_some(),
+            vercel: config.vercel_token.is_some(),
             github: config.github_token.is_some(),
         },
         active_model: state.model.clone(),

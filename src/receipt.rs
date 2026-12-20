@@ -5,6 +5,7 @@ use std::io::Read;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -20,7 +21,7 @@ pub fn fingerprint(value: &impl Serialize) -> Result<String> {
     Ok(out)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Receipt {
     pub schema_version: u8,
     pub provider: String,
@@ -29,6 +30,18 @@ pub struct Receipt {
     pub output_sha256: String,
     pub duration_ms: u64,
     pub provider_token_usage: Option<serde_json::Value>,
+    /// Stable id of the failing output, see `tools::failure::failure_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_id: Option<String>,
+    /// True when repeated runs disagreed on pass or fail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flaky: Option<bool>,
+    /// Fix-proof verdict, e.g. `PROVEN_FIX`, see `tools::proof::Verdict`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<String>,
+    /// Estimated sandbox cost of the run in USD; absent when no sandbox ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub est_cost_usd: Option<f64>,
     pub sha256: String,
     /// Base64 ed25519 public key that produced `signature`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,6 +49,14 @@ pub struct Receipt {
     /// Base64 ed25519 signature over the `sha256` digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+}
+
+/// Verification outcome recorded in a receipt next to the input and output digests.
+#[derive(Default)]
+pub struct Outcome {
+    pub failure_id: Option<String>,
+    pub flaky: Option<bool>,
+    pub verdict: Option<String>,
 }
 
 impl Receipt {
@@ -66,6 +87,10 @@ impl Receipt {
             output_sha256: fingerprint(output)?,
             duration_ms,
             provider_token_usage: usage,
+            failure_id: None,
+            flaky: None,
+            verdict: None,
+            est_cost_usd: None,
             sha256: String::new(),
             signer: None,
             signature: None,
@@ -75,6 +100,42 @@ impl Receipt {
             receipt.sign_with(&key)?;
         }
         Ok(receipt)
+    }
+
+    /// Adds outcome labels and recomputes the digest and signature over them. Receipts that
+    /// carry an outcome use schema_version 2; one without any outcome is returned unchanged.
+    pub fn with_outcome(mut self, outcome: Outcome) -> Result<Self> {
+        if outcome.failure_id.is_none() && outcome.flaky.is_none() && outcome.verdict.is_none() {
+            return Ok(self);
+        }
+        self.failure_id = outcome.failure_id;
+        self.flaky = outcome.flaky;
+        self.verdict = outcome.verdict;
+        self.schema_version = 2;
+        self.sha256 = fingerprint(&self.unsigned()?)?;
+        self.signer = None;
+        self.signature = None;
+        if let Some(key) = signing_key()? {
+            self.sign_with(&key)?;
+        }
+        Ok(self)
+    }
+
+    /// Adds the run's cost estimate, then recomputes the digest and signature to cover it.
+    /// Receipts extended past the launch layout, by outcome or cost, use schema_version 2.
+    pub fn with_cost(mut self, est_cost_usd: Option<f64>) -> Result<Self> {
+        if est_cost_usd.is_none() {
+            return Ok(self);
+        }
+        self.est_cost_usd = est_cost_usd;
+        self.schema_version = 2;
+        self.sha256 = fingerprint(&self.unsigned()?)?;
+        self.signer = None;
+        self.signature = None;
+        if let Some(key) = signing_key()? {
+            self.sign_with(&key)?;
+        }
+        Ok(self)
     }
 
     fn sign_with(&mut self, key: &SigningKey) -> Result<()> {
@@ -138,7 +199,7 @@ impl Receipt {
 
 /// Reads `AIRGAP_RECEIPT_KEY` from the process environment only; workspace `.env` files are
 /// never loaded into it.
-fn signing_key() -> Result<Option<SigningKey>> {
+pub(crate) fn signing_key() -> Result<Option<SigningKey>> {
     let Ok(raw) = std::env::var("AIRGAP_RECEIPT_KEY") else {
         return Ok(None);
     };
@@ -150,7 +211,13 @@ fn signing_key() -> Result<Option<SigningKey>> {
     Ok(Some(SigningKey::from_bytes(&seed)))
 }
 
-fn decode_key(raw: &str) -> Result<[u8; 32]> {
+pub(crate) fn validate_signing_key(raw: &str) -> Result<()> {
+    decode_key(raw)
+        .map(|_| ())
+        .context("AIRGAP_RECEIPT_KEY must be a 32-byte ed25519 key in hex or base64")
+}
+
+pub(crate) fn decode_key(raw: &str) -> Result<[u8; 32]> {
     let raw = raw.trim();
     let bytes = if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         (0..32)
@@ -238,6 +305,10 @@ mod tests {
             output_sha256: "b".repeat(64),
             duration_ms: 12,
             provider_token_usage: None,
+            failure_id: None,
+            flaky: None,
+            verdict: None,
+            est_cost_usd: None,
             sha256: String::new(),
             signer: None,
             signature: None,
@@ -286,6 +357,56 @@ mod tests {
         assert_eq!(decode_key(&STANDARD.encode(seed)).unwrap(), seed);
         assert!(decode_key("short").is_err());
         assert!(decode_key(&"z".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn outcomes_are_covered_by_the_digest_and_signature() {
+        let receipt = sample();
+        let same = receipt.clone().with_outcome(Outcome::default()).unwrap();
+        assert_eq!(same.sha256, receipt.sha256);
+        assert_eq!(same.schema_version, 1);
+
+        let mut labelled = receipt
+            .with_outcome(Outcome {
+                failure_id: Some("fail_0123456789abcdef".into()),
+                flaky: Some(true),
+                verdict: Some("PROVEN_FIX".into()),
+            })
+            .unwrap();
+        assert_eq!(labelled.schema_version, 2);
+        assert!(labelled.verify().unwrap());
+        let value = serde_json::to_value(&labelled).unwrap();
+        assert_eq!(value["failure_id"], "fail_0123456789abcdef");
+        assert_eq!(value["flaky"], true);
+        assert_eq!(value["verdict"], "PROVEN_FIX");
+        labelled.sign_with(&key()).unwrap();
+        assert!(labelled.verify_signature(None).unwrap().is_some());
+
+        let mut tampered = labelled.clone();
+        tampered.failure_id = Some("fail_ffffffffffffffff".into());
+        assert!(!tampered.verify().unwrap());
+        assert!(tampered.verify_signature(None).is_err());
+    }
+
+    #[test]
+    fn cost_is_covered_by_the_digest_and_signature() {
+        let receipt = sample().with_cost(None).unwrap();
+        assert!(receipt.est_cost_usd.is_none());
+        assert_eq!(receipt.schema_version, 1);
+        let priced = sample().with_cost(Some(0.0028)).unwrap();
+        assert_eq!(priced.est_cost_usd, Some(0.0028));
+        assert_eq!(priced.schema_version, 2);
+        assert_ne!(priced.sha256, sample().sha256);
+        assert!(priced.verify().unwrap());
+        let mut signed = priced.clone();
+        signed.sign_with(&key()).unwrap();
+        assert!(signed.verify_signature(None).unwrap().is_some());
+        let mut tampered = signed.clone();
+        tampered.est_cost_usd = Some(0.0);
+        assert!(!tampered.verify().unwrap());
+        let parsed: Receipt =
+            serde_json::from_str(&serde_json::to_string(&signed).unwrap()).unwrap();
+        assert!(parsed.verify_signature(None).unwrap().is_some());
     }
 
     #[test]

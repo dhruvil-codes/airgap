@@ -4,11 +4,25 @@
   "title": "airgap",
   "description": "Free MCP server: your coding agent's installs, builds and tests run in disposable cloud microVMs.",
   "websiteUrl": "https://www.useairgap.dev",
+  "icons": [
+    {
+      "src": "https://www.useairgap.dev/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"],
+      "theme": "light"
+    },
+    {
+      "src": "https://www.useairgap.dev/docs/assets/logo-400.png",
+      "mimeType": "image/png",
+      "sizes": ["400x400"],
+      "theme": "light"
+    }
+  ],
   "repository": {
     "url": "https://github.com/dhruvil-codes/airgap",
     "source": "github"
   },
-  "version": "0.3.2",
+  "version": "0.4.0",
   "keywords": [
     "sandbox",
     "security",
@@ -23,7 +37,7 @@
     {
       "registryType": "npm",
       "identifier": "airgap-mcp",
-      "version": "0.3.2",
+      "version": "0.4.0",
       "transport": {
         "type": "stdio"
       }

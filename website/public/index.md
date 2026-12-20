@@ -1,7 +1,7 @@
 ---
 title: airgap
 description: Run your coding agent's installs, builds and tests in disposable Linux microVMs, not on your machine.
-version: 0.3.2
+version: 0.4.0
 license: MIT OR Apache-2.0
 repository: https://github.com/dhruvil-codes/airgap
 url: https://www.useairgap.dev/
@@ -30,7 +30,7 @@ Register it with your client and check the setup:
 
 ```sh
 airgap setup --claude --yes     # or --cursor, --vscode, --droid
-airgap doctor
+airgap doctor --offline
 ```
 
 `airgap setup` writes routing blocks into AGENTS.md, CLAUDE.md and .cursorrules (and .github/copilot-instructions.md for VS Code). It also installs hooks for Claude Code and Factory Droid that block host installs, builds and tests (`--no-hook` skips them) and writes a honeytoken to `~/.airgap/honeytokens` (`--no-honeypot` skips it).
@@ -63,7 +63,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 4. **Build**: Node, Python or Rust image picked from the files.
 5. **Test**: changed files paired with sibling tests.
 6. **Scrub**: tokens and keys replaced with `[REDACTED]`.
-7. **Verdict**: VERIFIED or FAILED, with logs and an unsigned SHA-256 receipt.
+7. **Verdict**: VERIFIED or FAILED, with logs and a SHA-256 receipt.
 
 ## Security gates
 
@@ -78,16 +78,25 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 | Tool | Use it when | Runs on |
 | --- | --- | --- |
-| `airgap_verify_pr` | A GitHub PR needs verifying | GMI MaaS, local, microVM |
-| `airgap_verify_patch` | A local diff needs testing against clean base files | microVM |
-| `airgap_sandbox_run` | Ad-hoc run, build, test, reproduce or scrape | microVM |
-| `airgap_sandbox_close` | Delete a sandbox kept open with `keep_alive_secs` | microVM |
+| `airgap_verify_pr` | A GitHub PR needs verifying | GMI MaaS, local, sandbox |
+| `airgap_verify_patch` | A local diff needs testing against clean base files | sandbox |
+| `airgap_sandbox_run` | Ad-hoc run, build, test, reproduce or scrape | sandbox |
+| `airgap_sandbox_read` | Read a kept file, directory listing or Git diff | sandbox |
+| `airgap_sandbox_close` | Delete a sandbox kept open with `keep_alive_secs` | sandbox |
 | `airgap_scan_injection` | Before acting on untrusted issue or PR text | local, GMI MaaS |
-| `airgap_audit_supply` | Before installing from a manifest you did not write | local |
+| `airgap_audit_diff` | Review a diff or file map without execution | local |
+| `airgap_audit_supply` | Before installing from a manifest you did not write | local, optional OSV or npm |
 | `airgap_redact_secrets` | Before showing logs, diffs or env vars | local |
-| `airgap_audit_repo` | Defensive security review (six static phases) | microVM, GMI MaaS |
+| `airgap_audit_repo` | Defensive security review (six static phases) | sandbox, GMI MaaS |
 | `airgap_configure` | Change default model or request timeout | local |
 | `airgap_config_check` | Check the version, backend, which keys are set and honeytoken status | local |
+
+## What's new in 0.4.0
+
+- Run `airgap selftest` or `airgap scan` locally without a key. Use `airgap setup --local` for Docker, which shares the host kernel.
+- Inspect a kept workspace with `airgap_sandbox_read` or check changes locally with `airgap_audit_diff`. Reload your MCP client to discover all 12 tools.
+- PR verification sends pinned package names, ecosystems and versions to OSV by default. Pass `osv: false` to skip this lookup.
+- `dir` and `git_ref` uploads in `airgap_sandbox_run` now include binary files. Pass `include_binary: false` to skip them.
 
 ## What's new in 0.3.2
 
@@ -125,10 +134,10 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 - **Not physically air-gapped.** Sandboxes have outbound internet; files you send leave your machine.
 - **What leaves your machine:** only the files, command and text passed in a tool call.
 - **It does not disable your agent's own terminal.** Routing rules make the agent prefer airgap; restrict client tool permissions if all execution must go through it.
-- **Requirements:** the binary and a GMI Cloud account (AgentBox key for sandboxes, inference key for scans and audits). Local scanners need no credentials.
+- **Requirements:** local scanners need no credentials. AgentBox needs a compute key. PR verification and repository audits also require GMI MaaS.
 - **Speed:** templates are cached per image and instance type; commands default to 120 s, up to 1800 s; up to 4 sandbox jobs in parallel; a kept sandbox lives at most one hour.
 - **Cost:** airgap is free; GMI Cloud bills sandbox time and inference.
-- **VERIFIED is strong evidence, not proof.** Receipts are unsigned SHA-256 records; zero-test runs are never marked verified.
+- **VERIFIED is strong evidence, not proof.** Receipts are optionally signed SHA-256 records; zero-test runs are never marked verified.
 - **Not an official GMI Cloud product.** An independent project by [Dhruvil Mistry](https://github.com/dhruvil-codes).
 
 ## For AI agents

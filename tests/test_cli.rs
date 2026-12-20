@@ -36,6 +36,58 @@ fn help_version_and_invalid_args_do_not_start_mcp() {
 }
 
 #[test]
+fn logo_layers_are_symmetric_and_never_touch() {
+    let mut pixels = Vec::new();
+    let width = airgap::LOGO
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap();
+    for row in airgap::LOGO {
+        for half in ['▀', '▄'] {
+            let mut line: Vec<_> = row.chars().map(|c| c == '█' || c == half).collect();
+            line.resize(width, false);
+            assert!(line.iter().eq(line.iter().rev()), "{row}");
+            pixels.push(line);
+        }
+    }
+    let gap = pixels
+        .iter()
+        .position(|line| !line.contains(&true))
+        .expect("missing gap between logo layers");
+    let diamond = &pixels[..gap];
+    assert!(diamond.iter().eq(diamond.iter().rev()));
+    for column in 0..width {
+        let last = diamond.iter().rposition(|line| line[column]).unwrap();
+        let next = pixels[gap..].iter().position(|line| line[column]).unwrap();
+        assert!(gap + next >= last + 3, "layer gap at column {column}");
+    }
+}
+
+#[test]
+fn redirected_cli_output_has_no_terminal_controls() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        &["--help"][..],
+        &["serve", "--help"],
+        &["selftest"],
+        &["scan"],
+        &["doctor", "--offline"],
+        &["setup", "--yes", "--claude"],
+    ] {
+        let output = command(cwd.path(), home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.stdout.is_empty(), "{args:?}");
+        assert!(!output.stdout.contains(&0x1b), "{args:?} stdout");
+        assert!(!output.stderr.contains(&0x1b), "{args:?} stderr");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains('│'));
+    }
+}
+
+#[test]
 fn setup_clean_directory_writes_all_configs_and_is_byte_identical_on_repeat() {
     let cwd = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -88,7 +140,12 @@ fn setup_without_keys_succeeds_with_warning_and_preserves_rules() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("not fully discovered"));
+    let warning = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        warning.contains("Check your agentbox backend settings"),
+        "{warning}"
+    );
+    assert!(warning.contains("GMI_MAAS_API_KEY"), "{warning}");
     assert!(fs::read_to_string(cwd.path().join("CLAUDE.md"))
         .unwrap()
         .starts_with("# My team rules\nPreserve this.\n"));
@@ -128,7 +185,7 @@ fn hook_denies_host_installs_and_passes_other_commands() {
     let keyless = run("npm install", &["hook", "claude", "--only-with-key"]);
     assert!(keyless.status.success() && keyless.stdout.is_empty());
     let bad = command(cwd.path(), home.path())
-        .args(["hook", "cursor"])
+        .args(["hook", "unknown"])
         .output()
         .unwrap();
     assert!(!bad.status.success() && bad.stdout.is_empty());
@@ -181,6 +238,10 @@ fn verify_receipt_checks_the_digest_and_reports_unsigned() {
         output_sha256: "b".repeat(64),
         duration_ms: 12,
         provider_token_usage: None,
+        failure_id: None,
+        flaky: None,
+        verdict: None,
+        est_cost_usd: None,
         sha256: String::new(),
         signer: None,
         signature: None,

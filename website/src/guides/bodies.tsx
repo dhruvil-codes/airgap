@@ -15,10 +15,10 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       <>
         <p>
           Every guide assumes airgap is installed and registered with your client. Run {c("npx -y airgap-mcp setup --yes")}{" "}
-          (or {c("airgap setup --yes")} if you installed the standalone binary), then check {c("airgap doctor")}. If doctor
+          (or {c("airgap setup --yes")} if you installed the standalone binary), then check {c("airgap doctor --offline")}. If doctor
           prints no failures, you are ready.
         </p>
-        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
           You talk to your agent in plain words. Setup writes managed routing rules into {c("CLAUDE.md")},{" "}
           {c(".cursorrules")}, {c(".github/copilot-instructions.md")}, and {c("AGENTS.md")} so your agent knows which MCP
@@ -34,8 +34,8 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       <>
         <p>
           <strong>Short answer:</strong> Paste the prompt below into Claude Code, Cursor, VS Code, Factory Droid or Windsurf.
-          The agent installs airgap 0.3.2 or newer, registers it with that client, has you add the GMI Cloud keys in your
-          own terminal so they never pass through the chat, runs {c("airgap doctor")}, and checks the tools with a free
+          The agent installs airgap 0.4.0 or newer, registers it with that client, has you add the GMI Cloud keys in your
+          own terminal so they never pass through the chat, runs {c("airgap doctor --offline")}, and checks the tools with a free
           redaction call. Expect about five minutes.
         </p>
 
@@ -70,7 +70,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             {c(".cursorrules")} or {c(".github/copilot-instructions.md")}.
           </li>
           <li>GMI keys stored only in user-level client configs, never in the chat or in files tracked by git.</li>
-          <li>A doctor run, a check that all 10 tools are listed, and a free {c("airgap_redact_secrets")} smoke test.</li>
+          <li>A doctor run, a check that all 12 tools are listed, and a free {c("airgap_redact_secrets")} smoke test.</li>
           <li>A short report of what was installed, what works, and what is left for you to do.</li>
         </ul>
 
@@ -153,7 +153,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
           <li>
             <strong>Redacted verdict and receipt:</strong> Scrubs secrets from stdout and stderr, parses the test summary,
-            and returns {c("VERIFIED")} or {c("FAILED")} alongside an unsigned SHA-256 receipt.
+            and returns {c("VERIFIED")} or {c("FAILED")} alongside a SHA-256 receipt.
           </li>
         </ol>
 
@@ -192,7 +192,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           <strong>Credentials and caveats:</strong> {c("airgap_verify_pr")} requires both a compute-scoped{" "}
           {c("GMI_AGENTBOX_API_KEY")} and an inference {c("GMI_MAAS_API_KEY")} (plus optional {c("GITHUB_TOKEN")} for private
           repos or higher GitHub rate limits). Remember that hostile tests can forge stdout or exit codes, and receipts are
-          unsigned SHA-256 integrity records rather than provider-signed attestations. See{" "}
+          optionally signed SHA-256 integrity records rather than provider-signed attestations. See{" "}
           <a href={at(guidePath("supply-chain-hardening"))}>Blocking malicious install scripts</a> and{" "}
           <a href={at("/docs#tools")}>the full tool reference</a>.
         </p>
@@ -257,7 +257,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
           <li>
             <strong>Test execution and summary parsing:</strong> Runs your {c("test_command")} with a bounded timeout,
-            redacts secrets from output, and hashes the request, base snapshot, and result into an unsigned SHA-256 receipt.
+            redacts secrets from output, and hashes the request, base snapshot, and result into a SHA-256 receipt.
           </li>
         </ol>
 
@@ -563,7 +563,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             assigns severity.
           </li>
           <li>
-            <strong>Reporting:</strong> Returns a Markdown report, structured findings, rejected hypotheses, and an unsigned
+            <strong>Reporting:</strong> Returns a Markdown report, structured findings, rejected hypotheses, and a
             SHA-256 receipt directly over MCP (never writes a local {c("REPORT.md")}).
           </li>
         </ol>
@@ -970,15 +970,15 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             execution tools so untrusted commands cannot silently fall back to the host.
           </li>
           <li>
-            <strong>Verify with {c("airgap doctor")}:</strong> Run {c("airgap doctor")} in onboarding checks to confirm
-            binary integrity, editor registration, and credential availability.
+            <strong>Verify with {c("airgap doctor --offline")}:</strong> Run {c("airgap doctor --offline")} in onboarding checks to confirm
+            editor registration and credential availability.
           </li>
         </ol>
 
         <h3>Step 4: Shared or hosted HTTP deployment</h3>
         <p>
           For teams that prefer centralized key management over per-laptop keys, run {c("airgap serve")} to expose the same
-          10 MCP tools over Streamable HTTP behind your internal network and auth proxy. See{" "}
+          12 MCP tools over Streamable HTTP behind your internal network and auth proxy. See{" "}
           <a href={at("/docs")}>the full Docs</a> and{" "}
           <a href={LINKS.hosting} target="_blank" rel="noopener noreferrer">
             the hosting guide
@@ -1032,7 +1032,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           {c("GMI_AGENTBOX_API_KEY")} (or {c("AIRGAP_SANDBOX_BACKEND=e2b")} with {c("E2B_API_KEY")}). The manifest audit and
           secret scrubbing work with no keys.
         </p>
-        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
           <strong>2. Ask in plain words.</strong> "use airgap to verify acme/api#142" makes one {c("airgap_verify_pr")} call:
           it scans the PR title and body, audits changed manifests, clones the repo at the PR's head commit in a fresh
@@ -1040,7 +1040,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           manifest, then runs the command with {c("airgap_sandbox_run")}.
         </p>
         <p>
-          <strong>3. Read the result.</strong> A VERIFIED verdict is strong evidence, not proof; the receipt is an unsigned
+          <strong>3. Read the result.</strong> A VERIFIED verdict is strong evidence, not proof; the receipt is a
           SHA-256 record. Details: <a href={at(guidePath("verify-pr"))}>Test a pull request you don't trust</a>.
         </p>
 
@@ -1121,7 +1121,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <DocTable
           head={["", "airgap", "E2B"]}
           rows={[
-            ["What you get", "MCP server with 10 tools for a coding agent you already use", "Sandbox API and SDKs to build on"],
+            ["What you get", "MCP server with 12 tools for a coding agent you already use", "Sandbox API and SDKs to build on"],
             ["Setup", "airgap setup registers it in Claude Code, Cursor, VS Code and Factory Droid", "You integrate the SDK into your own code"],
             ["Price of the software", "Free, open source", "Hobby: free, with a $100 one-time usage credit. Pro: $150/month"],
             ["Compute price", "Billed by GMI Cloud (or E2B, if you pick that backend) to your own account", "$0.000028/s for 2 vCPU, billed per second"],
@@ -1176,7 +1176,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         </ul>
 
         <h3>Try it</h3>
-        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>Then ask your agent: "use airgap to verify acme/api#142".</p>
       </>
     ),
@@ -1277,7 +1277,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           {c("PreToolUse")} hook blocks host installs, builds, tests and reads of canary files; the {c("PostToolUse")}{" "}
           hook redacts any tool output carrying a honeytoken.
         </p>
-        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap honeypot status\nairgap doctor`}</Cmd>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nnpx -y airgap-mcp honeypot status\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
           For pull requests or untrusted repos, see{" "}
           <a href={at(guidePath("test-untrusted-repo-safely"))}>
@@ -1728,7 +1728,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             {c(".cursorrules")}, {c("AGENTS.md")}) and Claude Code / Factory Droid guard hooks.
           </li>
         </ol>
-        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nnpx -y airgap-mcp doctor --offline`}</Cmd>
 
         <h3>When to pick another MCP sandbox server</h3>
         <ul>
@@ -1867,7 +1867,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         </p>
 
         <h3>Install airgap in Cursor and Claude Code</h3>
-        <Cmd>{`npx -y airgap-mcp setup --yes\nairgap doctor`}</Cmd>
+        <Cmd>{`npx -y airgap-mcp setup --yes\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
           Read more:{" "}
           <a href={at(guidePath("cursor-claude-mcp-injection-scanner"))}>
@@ -2049,7 +2049,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           Run one command in PowerShell (Node.js 18+ via {c("npx")}, or download the standalone Windows {c("airgap.exe")}{" "}
           release binary from GitHub — no elevation required):
         </p>
-        <Cmd>{`npx -y airgap-mcp setup --cursor --claude --yes\nairgap doctor`}</Cmd>
+        <Cmd>{`npx -y airgap-mcp setup --cursor --claude --yes\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
           That registers the same {c("airgap --mcp")} stdio server in both Cursor's MCP configuration and Claude Code,
           and writes matching routing rules into {c(".cursorrules")} and {c("CLAUDE.md")} so either agent automatically
@@ -2146,7 +2146,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
               "Native MCP integration (Claude / Cursor)",
               "Manual shell wrappers or Docker Sandboxes CLI",
               "None — requires Kubernetes / containerd + KVM host",
-              "Native 10-tool MCP server (npx -y airgap-mcp setup --yes) + PreToolUse/PostToolUse hooks",
+              "Native 12-tool MCP server (npx -y airgap-mcp setup --yes) + PreToolUse/PostToolUse hooks",
             ],
             [
               "Works on macOS & Windows laptops without KVM",
@@ -2285,7 +2285,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         </ul>
 
         <h3>Team rollout checklist</h3>
-        <Cmd>{`# 1. Install and register hooks + honeytokens on each dev machine\nnpx -y airgap-mcp setup --yes\nairgap doctor\n\n# 2. Verify any untrusted PR in one MCP call (zero host checkout)\n# "use airgap to verify owner/repo#123"`}</Cmd>
+        <Cmd>{`# 1. Install and register hooks + honeytokens on each dev machine\nnpx -y airgap-mcp setup --yes\nnpx -y airgap-mcp doctor --offline\n\n# 2. Verify any untrusted PR in one MCP call (zero host checkout)\n# "use airgap to verify owner/repo#123"`}</Cmd>
         <p>
           Honest scope note: airgap's synthetic local security suite passes 19/20 manifest-only checks (20/20 with Cargo
           sibling file context) and documents all limits plainly on <a href={at("/conditions")}>Conditions of use</a>{" "}
@@ -2867,7 +2867,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         />
 
         <h3>Setup in two commands</h3>
-        <Cmd>{`# 1. Install airgap, register MCP tools, routing rules, hooks, and canary honeytokens\nnpx -y airgap-mcp setup --claude --yes\n\n# 2. Verify hooks, honeytokens, and backend connectivity\nairgap doctor`}</Cmd>
+        <Cmd>{`# 1. Install airgap, register MCP tools, routing rules, hooks, and canary honeytokens\nnpx -y airgap-mcp setup --claude --yes\n\n# 2. Verify hooks, honeytokens, and backend connectivity\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
           <strong>Important boundary note:</strong> If you run {c("--dangerously-skip-permissions")}, remember that Claude
           Code itself still runs on your machine unless you also containerize the CLI process. The {c("airgap")} hook
@@ -2949,7 +2949,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
           <li>
             <strong>Scrubbed verdict and PR comment:</strong> Returns {c("VERIFIED")} or {c("FAILED")}, scrubbed logs,
-            an unsigned SHA-256 integrity receipt, and ready-to-paste {c("pr_comment_markdown")}.
+            a SHA-256 integrity receipt, and ready-to-paste {c("pr_comment_markdown")}.
           </li>
         </ol>
 
@@ -3012,7 +3012,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             [
               "airgap (airgap_audit_supply + microVM execution)",
               "Yes: flags lifecycle hooks, git/tarball URLs, typosquats; allow_install_scripts=false by default",
-              "Yes: package.json, requirements.txt, Cargo.toml (plus sibling build.rs on main)",
+              "Yes: package.json, requirements.txt, Cargo.toml (plus sibling build.rs when reported)",
               "Yes: even if you explicitly allow install scripts for a native addon, they execute inside a disposable Linux microVM with zero host credentials",
               "$0 software (MIT/Apache-2.0); $0 local audits; pennies/run for cloud VMs",
             ],
@@ -3033,7 +3033,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
           <li>
             <strong>Layer 3 (Honest coverage):</strong> airgap's local security benchmark passes 19/20 manifest-only
-            checks in v0.3.2 (20/20 on main with sibling {c("build.rs")} detection). Static heuristics can still miss
+            checks in v0.3.2 (20/20 in v0.4.0 with sibling {c("build.rs")} detection). Static heuristics can still miss
             novel obfuscation, which is why the disposable microVM boundary matters.
           </li>
         </ul>
@@ -3100,14 +3100,14 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             [
               "Agency or startup compliance audit",
               "Local secret redaction scrubs stdout/stderr before agent context; zero CLI telemetry",
-              "SHA-pinned PR clones, default-off install scripts, unsigned SHA-256 execution receipts",
+              "SHA-pinned PR clones, default-off install scripts, optionally signed SHA-256 execution receipts",
               "Self-hostable HTTP gateway via airgap serve with bearer auth",
             ],
           ]}
         />
 
         <h3>Quick setup across Cursor, Claude Code, VS Code, and Factory Droid</h3>
-        <Cmd>{`# Works on Windows (PowerShell), macOS, and Linux with no Docker required\nnpx -y airgap-mcp setup --yes\n\n# Check setup, active hooks, and canary honeytokens\nairgap doctor`}</Cmd>
+        <Cmd>{`# Works on Windows (PowerShell), macOS, and Linux with no Docker required\nnpx -y airgap-mcp setup --yes\n\n# Check setup, active hooks, and canary honeytokens\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
           <strong>Data-residency check before deploying for client work:</strong> Files uploaded in {c("airgap")} tool
           calls leave your laptop and execute on GMI Cloud AgentBox v2 or E2B, and cloud microVMs have outbound internet

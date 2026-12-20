@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{bail, ensure, Context, Result};
+use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::{oneshot, Mutex, OwnedSemaphorePermit},
@@ -16,16 +17,15 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    backend::SandboxHandle,
-    config::{validate_timeout, Config},
+    backend::{RawOutput, SandboxHandle},
+    config::Config,
     honeypot::is_tripwire,
 };
 
 use super::{
     detached::is_unstopped,
     upload::{
-        detect_image, pack_files, validate_command, validate_files, validate_image, Files,
-        WORKSPACE_SETUP,
+        detect_image, validate_command, validate_files, validate_image, Files, WORKSPACE_SETUP,
     },
     AgentBox, ExecutionResult,
 };
@@ -47,12 +47,24 @@ fn validate_keep_alive(seconds: u64) -> Result<()> {
 
 /// A sandbox kept open by `start_kept`, as reported to the caller.
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct KeptSandbox {
     pub sandbox_id: String,
     pub image: String,
     pub keep_alive_secs: u64,
     pub lifetime_remaining_secs: u64,
+}
+
+/// Read-only view of an active kept sandbox for `airgap://sandboxes`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeptSandboxSummary {
+    pub sandbox_id: String,
+    pub image: String,
+    pub network: crate::network::NetworkPolicy,
+    pub keep_alive_secs: u64,
+    pub idle_remaining_secs: u64,
+    pub lifetime_remaining_secs: u64,
+    pub busy: bool,
 }
 
 struct Kept {
@@ -155,14 +167,44 @@ impl AgentBox {
         timeout_seconds: u64,
         keep_alive_secs: u64,
     ) -> Result<(ExecutionResult, KeptSandbox)> {
+        self.start_snapshot_with_setup(
+            command,
+            None,
+            snapshot,
+            image,
+            timeout_seconds,
+            keep_alive_secs,
+        )
+        .await
+        .map(|(execution, kept, _)| (execution, kept))
+    }
+
+    pub(crate) async fn start_snapshot_with_setup(
+        &self,
+        command: String,
+        setup: Option<super::SetupPhase>,
+        snapshot: crate::tools::snapshot::Snapshot,
+        image: Option<String>,
+        timeout_seconds: u64,
+        keep_alive_secs: u64,
+    ) -> Result<(ExecutionResult, KeptSandbox, bool)> {
         let files = snapshot.files;
-        validate_timeout(timeout_seconds)?;
+        self.check_timeout(timeout_seconds)?;
         validate_keep_alive(keep_alive_secs)?;
         validate_command(&command)?;
+        if let Some(phase) = &setup {
+            validate_command(&phase.command)?;
+            self.honeytokens
+                .check_outgoing("the setup command", &phase.command)?;
+            if phase.lock_network {
+                crate::backend::check_two_phase_network(&self.config)?;
+            }
+        }
         validate_files(&files)?;
         self.check_upload(&command, &files)?;
         self.config.compute_ready()?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
         let reservation = {
             let mut state = self.kept.lock();
             let open = state
@@ -198,22 +240,30 @@ impl AgentBox {
         self.jobs.spawn(async move {
             let _reservation = reservation;
             let result = async {
+                let mut locked = false;
                 let (execution, task_id) = this
                     .run_job(
                         command,
+                        setup,
                         archive,
                         image.clone(),
                         timeout_seconds,
                         true,
                         worker_cancel,
                         &mut None,
+                        &mut locked,
                     )
                     .await?;
                 let task_id = task_id.context("sandbox was not kept")?;
+                let kept_network = if locked {
+                    crate::network::NetworkPolicy::Mode(crate::network::NetworkMode::None)
+                } else {
+                    this.network.clone()
+                };
                 // Check shutdown under the reaper's registry lock so a VM cannot be
                 // registered after the final shutdown drain exits.
-                match this.register(task_id, image, keep_alive_secs, permit) {
-                    Ok(info) => Ok((execution, info)),
+                match this.register(task_id, image, kept_network, keep_alive_secs, permit) {
+                    Ok(info) => Ok((execution, info, locked)),
                     Err(sandbox) => {
                         let _ = tokio::time::timeout(
                             Duration::from_secs(30),
@@ -243,7 +293,51 @@ impl AgentBox {
         timeout_seconds: u64,
         keep_alive_secs: Option<u64>,
     ) -> Result<(ExecutionResult, KeptSandbox)> {
-        validate_timeout(timeout_seconds)?;
+        self.reuse_snapshot(
+            sandbox_id,
+            command,
+            crate::tools::snapshot::Snapshot::new(files)?,
+            image,
+            timeout_seconds,
+            keep_alive_secs,
+        )
+        .await
+    }
+
+    async fn run_kept_job<T>(
+        &self,
+        id: &str,
+        cancel: CancellationToken,
+        deadline: Duration,
+        job: impl std::future::Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let error = tokio::select! {
+            _ = self.cancelled() => anyhow::anyhow!("sandbox request cancelled"),
+            _ = cancel.cancelled() => anyhow::anyhow!("caller cancelled sandbox request"),
+            _ = tokio::time::sleep(deadline) => anyhow::anyhow!("sandbox execution deadline exceeded"),
+            result = job => match result {
+                Err(error) if is_tripwire(&error) || is_unstopped(&error) => error,
+                other => return other,
+            },
+        };
+        // Dropping a provider request does not stop the remote process.
+        if let Err(cleanup) = self.close_kept(id).await {
+            return Err(error.context(format!("sandbox {id} retired: {cleanup}")));
+        }
+        Err(error)
+    }
+
+    pub(crate) async fn reuse_snapshot(
+        &self,
+        sandbox_id: &str,
+        command: String,
+        snapshot: crate::tools::snapshot::Snapshot,
+        image: Option<String>,
+        timeout_seconds: u64,
+        keep_alive_secs: Option<u64>,
+    ) -> Result<(ExecutionResult, KeptSandbox)> {
+        let files = snapshot.files;
+        self.check_timeout(timeout_seconds)?;
         if let Some(seconds) = keep_alive_secs {
             validate_keep_alive(seconds)?;
         }
@@ -251,6 +345,7 @@ impl AgentBox {
         validate_files(&files)?;
         self.check_upload(&command, &files)?;
         ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
         let (task_id, config, busy, created) = {
             let mut state = self.kept.lock();
             let kept = state
@@ -280,13 +375,14 @@ impl AgentBox {
             (
                 kept.sandbox.clone(),
                 kept.config.clone(),
-                kept.busy.clone(),
+                kept.busy.clone().try_lock_owned().map_err(|_| {
+                    anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
+                })?,
                 kept.created,
             )
         };
-        let busy = busy.try_lock_owned().map_err(|_| {
-            anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
-        })?;
+        // A paid reused command bills like a fresh one; enforce the same budget.
+        crate::audit_log::check_budget(&config)?;
         let remaining = KEPT_LIFETIME_SECS.saturating_sub(created.elapsed().as_secs());
         ensure!(
             timeout_seconds + 60 <= remaining,
@@ -295,7 +391,7 @@ impl AgentBox {
         let archive = if files.is_empty() {
             None
         } else {
-            Some(pack_files(&files)?)
+            Some(self.pack_snapshot(&files, &snapshot.binary)?)
         };
         let this = self.with_config(config);
         let id = sandbox_id.to_owned();
@@ -304,37 +400,25 @@ impl AgentBox {
         let worker_cancel = cancel.clone();
         let guard = cancel.drop_guard();
         self.jobs.spawn(async move {
-            let _busy = busy;
             let start = Instant::now();
             let job = async {
                 if let Some(archive) = archive {
+                    this.report_progress(format!("Uploading files to kept sandbox {id}"))
+                        .await;
                     this.upload(&task_id, archive).await?;
                     let setup = this.execute(&task_id, WORKSPACE_SETUP.into(), 30).await?;
                     ensure!(setup.exit_code == 0, "remote workspace extraction failed");
                 }
+                let run_label = format!("Running command in kept sandbox {id}");
+                this.report_progress(run_label.clone()).await;
+                let _heartbeat = this
+                    .progress
+                    .spawn_heartbeat(run_label, super::HEARTBEAT_INTERVAL);
                 this.execute_in_workspace(&task_id, &command, timeout_seconds)
                     .await
             };
-            let result = tokio::select! {
-                _ = this.shutdown.cancelled() => Err(anyhow::anyhow!("server shutting down; sandbox cancelled")),
-                _ = worker_cancel.cancelled() => Err(anyhow::anyhow!("caller cancelled sandbox request")),
-                result = tokio::time::timeout(Duration::from_secs(timeout_seconds + 120), job) => result.context("sandbox execution deadline exceeded").and_then(|r| r),
-            };
-            if result
-                .as_ref()
-                .is_err_and(|error| is_tripwire(error) || is_unstopped(error))
-            {
-                // A sandbox that returned a honeytoken, or may still run a timed-out
-                // command, is never reused.
-                let removed = this.kept.lock().sandboxes.remove(&id);
-                if let Some(kept) = removed {
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(30),
-                        this.cleanup(Some(&kept.sandbox)),
-                    )
-                    .await;
-                }
-            }
+            let deadline = Duration::from_secs(timeout_seconds + 120);
+            let result = this.run_kept_job(&id, worker_cancel, deadline, job).await;
             let info = {
                 let mut state = this.kept.lock();
                 state.sandboxes.get_mut(&id).map(|kept| {
@@ -344,9 +428,7 @@ impl AgentBox {
             };
             let result = match (result, info) {
                 (Ok(execution), Some(info)) => {
-                    let mut execution = this.with_note(execution);
-                    execution.duration_ms = start.elapsed().as_millis() as u64;
-                    Ok((execution, info))
+                    Ok((this.priced(this.with_note(execution), start), info))
                 }
                 (Ok(_), None) => Err(anyhow::anyhow!("sandbox {id} was closed while the command ran")),
                 (Err(error), Some(_)) => Err(anyhow::anyhow!(
@@ -354,11 +436,122 @@ impl AgentBox {
                 )),
                 (Err(error), None) => Err(error),
             };
+            // Sending wakes the next caller, which may immediately try to acquire this lease.
+            drop(busy);
             let _ = sender.send(result);
         });
         let result = receiver.await.context("sandbox worker stopped")?;
         guard.disarm();
         result
+    }
+
+    /// Runs an internal helper script inside a kept sandbox and returns its raw, unredacted
+    /// output bytes. Used by `airgap_sandbox_read` so base64 framing is not corrupted by
+    /// high-entropy redaction before decoding; callers must screen decoded payloads for
+    /// honeytokens and redact secrets before returning anything.
+    pub(crate) async fn exec_raw_kept(
+        &self,
+        sandbox_id: &str,
+        script: String,
+        timeout_seconds: u64,
+    ) -> Result<(RawOutput, KeptSandbox)> {
+        self.check_timeout(timeout_seconds)?;
+        ensure!(!self.shutdown.is_cancelled(), "server is shutting down");
+        ensure!(!self.is_cancelled(), "caller cancelled sandbox request");
+        let (task_id, config, busy, created) = {
+            let mut state = self.kept.lock();
+            let kept = state
+                .sandboxes
+                .get_mut(sandbox_id)
+                .filter(|kept| kept.owner == self.owner)
+                .context(
+                    "unknown or expired sandbox_id; start a new sandbox with keep_alive_secs",
+                )?;
+            kept.last_used = Instant::now();
+            (
+                kept.sandbox.clone(),
+                kept.config.clone(),
+                kept.busy.clone().try_lock_owned().map_err(|_| {
+                    anyhow::anyhow!("sandbox {sandbox_id} is still running another command")
+                })?,
+                kept.created,
+            )
+        };
+        let remaining = KEPT_LIFETIME_SECS.saturating_sub(created.elapsed().as_secs());
+        ensure!(
+            timeout_seconds + 15 <= remaining,
+            "sandbox {sandbox_id} reaches its {KEPT_LIFETIME_SECS}s lifetime in {remaining}s, too soon for a {timeout_seconds}s read; close it and start a new one"
+        );
+        let this = self.with_config(config);
+        let id = sandbox_id.to_owned();
+        let (sender, receiver) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        let worker_cancel = cancel.clone();
+        let guard = cancel.drop_guard();
+        self.jobs.spawn(async move {
+            let job = async {
+                let label = format!("Reading workspace from kept sandbox {id}");
+                this.report_progress(label.clone()).await;
+                let _heartbeat = this
+                    .progress
+                    .spawn_heartbeat(label, super::HEARTBEAT_INTERVAL);
+                this.run_archived_raw(&task_id, "airgap-read", script, timeout_seconds)
+                    .await
+            };
+            let deadline = Duration::from_secs(timeout_seconds + 30);
+            let result = this.run_kept_job(&id, worker_cancel, deadline, job).await;
+            let info = {
+                let mut state = this.kept.lock();
+                state.sandboxes.get_mut(&id).map(|kept| {
+                    kept.last_used = Instant::now();
+                    kept.info(&id)
+                })
+            };
+            let result = match (result, info) {
+                (Ok(raw), Some(info)) => Ok((raw, info)),
+                (Ok(_), None) => Err(anyhow::anyhow!(
+                    "sandbox {id} was closed while the read ran"
+                )),
+                (Err(error), Some(_)) => Err(anyhow::anyhow!(
+                    "{error}; sandbox {id} is still open, so retry or close it with airgap_sandbox_close"
+                )),
+                (Err(error), None) => Err(error),
+            };
+            drop(busy);
+            let _ = sender.send(result);
+        });
+        let result = receiver.await.context("sandbox read worker stopped")?;
+        guard.disarm();
+        result
+    }
+
+    /// Lists non-expired kept sandboxes owned by the current caller, sorted by `sandbox_id`.
+    pub fn list_kept(&self) -> Vec<KeptSandboxSummary> {
+        let now = Instant::now();
+        let state = self.kept.lock();
+        let mut items: Vec<KeptSandboxSummary> = state
+            .sandboxes
+            .iter()
+            .filter(|(_, kept)| kept.owner == self.owner && !kept.expired(now))
+            .map(|(id, kept)| {
+                let busy = kept.busy.try_lock().is_err();
+                let idle_elapsed = now.saturating_duration_since(kept.last_used);
+                let idle_remaining_secs = kept.keep_alive.saturating_sub(idle_elapsed).as_secs();
+                let lifetime_remaining_secs = KEPT_LIFETIME_SECS
+                    .saturating_sub(now.saturating_duration_since(kept.created).as_secs());
+                KeptSandboxSummary {
+                    sandbox_id: id.clone(),
+                    image: kept.image.clone(),
+                    network: kept.network.clone(),
+                    keep_alive_secs: kept.keep_alive.as_secs(),
+                    idle_remaining_secs,
+                    lifetime_remaining_secs,
+                    busy,
+                }
+            })
+            .collect();
+        items.sort_by(|a, b| a.sandbox_id.cmp(&b.sandbox_id));
+        items
     }
 
     /// Deletes a sandbox kept open by `start_kept`, even while a command is running in it.
@@ -391,6 +584,7 @@ impl AgentBox {
         &self,
         sandbox: SandboxHandle,
         image: String,
+        network: crate::network::NetworkPolicy,
         keep_alive_secs: u64,
         permit: OwnedSemaphorePermit,
     ) -> std::result::Result<KeptSandbox, SandboxHandle> {
@@ -404,7 +598,7 @@ impl AgentBox {
             owner: self.owner.clone(),
             sandbox,
             image,
-            network: self.network.clone(),
+            network,
             config: self.config.clone(),
             created: now,
             keep_alive: Duration::from_secs(keep_alive_secs),

@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use anstream::println;
 use anyhow::{bail, ensure, Result};
 use reqwest::Client;
 use serde_json::Value;
@@ -11,6 +12,7 @@ use crate::{
         self,
         agentbox::{AgentBox, Files},
     },
+    report::{self, Table, GREEN, RED},
     setup,
 };
 
@@ -53,8 +55,7 @@ pub async fn check(config: &Config, client: &Client) -> Report {
     let compute = async {
         match config.backend {
             Backend::AgentBox => agentbox_eligible.await == Some(true),
-            Backend::E2b => backend::e2b::reachable(client, config).await,
-            Backend::Docker => backend::docker::reachable().await,
+            _ => backend::reachable(client, config).await,
         }
     };
     let (models, compute) = tokio::join!(models, compute);
@@ -197,7 +198,7 @@ async fn with_spinner<F: std::future::Future>(work: F) -> F::Output {
     use std::io::{IsTerminal, Write};
 
     let mut stderr = std::io::stderr();
-    if !stderr.is_terminal() {
+    if !stderr.is_terminal() || !crate::terminal_styles() {
         return work.await;
     }
     tokio::pin!(work);
@@ -233,10 +234,6 @@ fn client_names(paths: &[(&'static str, std::path::PathBuf)]) -> Vec<&'static st
         }
     }
     names
-}
-
-fn row(label: &str, value: &str) {
-    println!("  \x1b[1m{label:<12}\x1b[0m {value}");
 }
 
 const OK: &str = "\x1b[32m✓\x1b[0m";
@@ -278,23 +275,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     let paths = setup::configured_paths(&workspace, home.as_deref());
     let model = config.model.rsplit('/').next().unwrap_or(&config.model);
 
-    let (compute_label, compute_detail, compute_remedy) = match config.backend {
-        Backend::AgentBox => (
-            "AgentBox compute",
-            "compute eligibility confirmed",
-            "check GMI_AGENTBOX_API_KEY and that AgentBox is enabled for this account",
-        ),
-        Backend::E2b => (
-            "E2B sandboxes",
-            "E2B API accepted the key",
-            "check E2B_API_KEY and network access to the E2B API",
-        ),
-        Backend::Docker => (
-            "Docker daemon",
-            "running; containers share this machine's kernel",
-            "start Docker and make sure `docker` is on PATH",
-        ),
-    };
+    let (compute_label, compute_detail, compute_remedy) = backend::doctor_labels(&config);
     let key = |label: &str, present: bool, required: bool, remedy: &'static str| Check {
         ok: present || !required,
         label: format!("{label} key"),
@@ -326,6 +307,30 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "set E2B_API_KEY, then run airgap setup --yes",
         ),
         key(
+            "Daytona",
+            config.daytona_key.is_some(),
+            config.backend == Backend::Daytona,
+            "set DAYTONA_API_KEY, then run airgap setup --yes",
+        ),
+        key(
+            "Runloop",
+            config.runloop_key.is_some(),
+            config.backend == Backend::Runloop,
+            "set RUNLOOP_API_KEY, then run airgap setup --yes",
+        ),
+        key(
+            "Blaxel",
+            config.blaxel_key.is_some(),
+            config.backend == Backend::Blaxel,
+            "set BL_API_KEY (or BLAXEL_API_KEY), then run airgap setup --yes",
+        ),
+        key(
+            "Vercel",
+            config.vercel_token.is_some(),
+            config.backend == Backend::Vercel,
+            "set VERCEL_TOKEN (with VERCEL_TEAM_ID and VERCEL_PROJECT_ID) or VERCEL_OIDC_TOKEN, then run airgap setup --yes",
+        ),
+        key(
             "GitHub",
             config.github_token.is_some(),
             false,
@@ -346,7 +351,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             ok: report.compute_ok,
             label: compute_label.into(),
             detail: if report.compute_ok {
-                compute_detail
+                compute_detail.as_str()
             } else {
                 "compute access not confirmed"
             }
@@ -391,8 +396,18 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     }
     let failed = checks.iter().filter(|check| !check.ok).count();
 
+    let width = report::width();
+    let mut summary = width.map(|w| Table::new(w, ["Group", "Setting", "Details"], [10, 12]));
+    let mut row = |group: &str, label: &str, value: &str| {
+        if let Some(table) = &mut summary {
+            table.row([group, label, value], "");
+        } else {
+            println!("  \x1b[1m{label:<12}\x1b[0m {value}");
+        }
+    };
     let version = format!("v{}", env!("CARGO_PKG_VERSION"));
     row(
+        "Runtime",
         "Version",
         &match &update {
             Update::UpToDate => format!("{version} · {OK} Up to date"),
@@ -405,6 +420,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     );
     let supported: Vec<_> = Backend::ALL.iter().map(|b| b.name()).collect();
     row(
+        "",
         "Backend",
         &format!(
             "{} {DIM}(active) · supported: {}{RESET}",
@@ -412,8 +428,17 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             supported.join(", ")
         ),
     );
-    let keys: Vec<String> = checks[..4]
+    let keys: Vec<String> = checks
         .iter()
+        .filter(|check| {
+            check.label.ends_with(" key")
+                && (check.detail == "present"
+                    || !check.ok
+                    || matches!(
+                        check.label.as_str(),
+                        "AgentBox key" | "MaaS key" | "GitHub key"
+                    ))
+        })
         .map(|check| {
             let name = check.label.trim_end_matches(" key");
             match (check.ok, check.detail.as_str()) {
@@ -423,12 +448,13 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             }
         })
         .collect();
-    row("Keys", &keys.join("  "));
+    row("Access", "Keys", &keys.join("  "));
     let gateways_ok = report.maas_ok
         && report.compute_ok
         && report.model_available
         && execution.as_ref().is_none_or(Result::is_ok);
     row(
+        "",
         "Gateways",
         &if gateways_ok {
             format!("{OK} {compute_label} & MaaS model access confirmed {DIM}({model}){RESET}")
@@ -439,6 +465,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     let tokens = crate::honeypot::Honeytokens::load().len();
     let honeypot = crate::honeypot::state_label(tokens);
     row(
+        "Protection",
         "Honeytokens",
         &if tokens == 0 {
             format!("\x1b[33m{honeypot}{RESET}")
@@ -448,6 +475,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     );
     let hooks = setup::installed_hooks(home.as_deref());
     row(
+        "",
         "Hooks",
         &if hooks.is_empty() {
             format!("\x1b[33mnone -> run airgap setup{RESET}")
@@ -456,6 +484,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         },
     );
     row(
+        "Editors",
         "Clients",
         &if paths.is_empty() {
             format!("{BAD} none -> run airgap setup --yes")
@@ -467,28 +496,42 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             )
         },
     );
+    if let Some(table) = summary {
+        anstream::print!("{}", table.finish());
+    }
     println!();
-    if verbose {
-        for check in &checks {
-            check_line(check);
+    if verbose || failed > 0 {
+        let mut details =
+            width.map(|w| Table::new(w, ["Check", "Result", "Details and next steps"], [16, 6]));
+        for check in checks.iter().filter(|check| verbose || !check.ok) {
+            if let Some(table) = &mut details {
+                if check.ok {
+                    table.row([&check.label, "OK", &check.detail], GREEN);
+                } else {
+                    let message = format!("{}\n→ {}", check.detail, check.remedy);
+                    table.row([&check.label, "FAIL", &message], RED);
+                }
+            } else {
+                check_line(check);
+            }
         }
-        println!();
-    } else if failed > 0 {
-        for check in checks.iter().filter(|check| !check.ok) {
-            check_line(check);
+        if let Some(table) = details {
+            anstream::print!("{}", table.finish());
         }
         println!();
     }
-    println!("  {}\n", setup::STAR_LINE);
+    println!("  {}\n", report::paragraph(setup::STAR_LINE, width));
+    let hint = if verbose {
+        ""
+    } else if width.is_some_and(|w| w < 64) {
+        "\n  Run airgap doctor --verbose\n  for all checks"
+    } else {
+        "; run airgap doctor --verbose for all checks"
+    };
     ensure!(
         failed == 0,
-        "{failed} check{} failed{}",
+        "{failed} check{} failed{hint}",
         if failed == 1 { "" } else { "s" },
-        if verbose {
-            ""
-        } else {
-            "; run airgap doctor --verbose for all checks"
-        }
     );
     Ok(())
 }

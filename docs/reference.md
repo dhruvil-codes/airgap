@@ -18,7 +18,23 @@ cargo install --path . --locked
 airgap
 ```
 
-`airgap` speaks newline-delimited MCP JSON-RPC on stdin/stdout. It waits for an MCP client, rather than displaying a terminal interface. Diagnostics go to stderr. On Windows the binary is `target/release/airgap.exe`.
+With either stream redirected, `airgap` speaks newline-delimited MCP JSON-RPC on stdin/stdout. `airgap --mcp` always selects this mode. Diagnostics go to stderr. On Windows the binary is `target/release/airgap.exe`.
+
+In a terminal, release builds open a command menu. Use the arrow keys or `j` and `k` to preview a command, Enter to run it, or `q` or Esc to quit. Setup still asks for confirmation. `airgap --help`, `TERM=dumb`, a nonempty `NO_COLOR`, and builds without OpenTUI show the command list instead.
+
+To build the interactive menu from source, use Python 3 to fetch the pinned native library for your platform. The script verifies its checksum before extraction. Python is not needed at runtime.
+
+```sh
+export OPENTUI_LIB_DIR="$(python3 scripts/fetch-opentui.py)"
+cargo run --locked --features tui
+```
+
+```powershell
+$env:OPENTUI_LIB_DIR = python scripts/fetch-opentui.py
+cargo run --locked --features tui
+```
+
+For a cross-build, pass the Rust target triple to `scripts/fetch-opentui.py` and use the same `--target` with Cargo. `airgap --licenses` prints the bundled OpenTUI notices.
 
 Set credentials in the environment that starts the MCP client. AgentBox usually needs a compute-scoped key; an inference-only key may not authorize sandbox operations.
 
@@ -62,12 +78,15 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 
 | Tool | Inputs | Behavior |
 | --- | --- | --- |
-| `airgap_sandbox_run` | `command`; one optional source from `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `keep_alive_secs`, `sandbox_id`, `network` | Reuses a ready template, uploads an in-memory tar.gz, executes remotely and redacts output. Returns execution evidence and a bounded snapshot manifest. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). `network` sets the egress policy where the backend enforces it. |
+| `airgap_verify_pr` | `pr_url` or `repo` and `pr_number`; optional `test_command`, `build_command`, `build_first`, `image`, `timeout_secs`, `max_output_chars`, `fail_on_supply_risk`, `allow_install_scripts`, `network`, `lock_network_for_tests`, `osv` | Scans PR text with MaaS, checks manifests and added lines, then builds and tests the pinned head SHA if the gates pass. OSV receives pinned package names, ecosystems and versions by default. Pass `osv: false` to skip it. Check `warnings` for incomplete lookups. |
+| `airgap_sandbox_run` | `command`; one optional source from `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `max_output_chars`, `keep_alive_secs`, `sandbox_id`, `network`, `setup_command`, `lock_network_after_setup`, `repeat`, `seed`, `include_binary`, `replay` | Reuses a ready template, uploads an in-memory tar.gz, executes remotely and redacts output. Returns execution evidence and a bounded snapshot manifest. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). `network` sets the egress policy where the backend enforces it; `setup_command` with `lock_network_after_setup: true` runs setup under `network` and then locks egress to `"none"` before running `command`. `repeat` (2 to 5) runs the command that many times in the same sandbox, lists each run in `runs` and sets `flaky` when they disagree; `seed` is exported as `AIRGAP_SEED` and `PYTHONHASHSEED`. `replay: true` returns a `replay_token` (agv1_) recording the run's inputs and snapshot digest for the [`airgap replay`](#terminal-airgap-replay) CLI; a secret-looking command, source or image never gets a token. |
+| `airgap_sandbox_read` | `sandbox_id`; optional `mode` (`"file"`, `"list"`, `"diff"`), `path`, `max_bytes`, `max_entries`, `timeout_secs` | Reads a regular file (UTF-8 or base64 for binary), lists directory entries or returns a unified `git diff` plus untracked paths from a kept sandbox under `/workspace`. Enforces path checks, byte caps (1024 to 524288, default 131072), entry caps (1 to 2000, default 500), honeytoken screening and secret redaction. |
 | `airgap_sandbox_close` | `sandbox_id` | Deletes a sandbox kept open by `airgap_sandbox_run`. Returns `closed: true`. |
-| `airgap_verify_patch` | `diff`, `test_command`; exactly one of `files`, `dir`, `git_ref`; optional `image`, `timeout_secs` | Applies a diff to the selected base snapshot using `git apply --check` and `git apply`, then runs tests. Returns execution evidence, the bounded snapshot manifest and a SHA-256 receipt, signed when `AIRGAP_RECEIPT_KEY` is set. |
+| `airgap_verify_patch` | `diff`, `test_command`; exactly one of `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `max_output_chars`, `repeat`, `seed`, `prove_fix` | Applies a diff to the selected base snapshot using `git apply --check` and `git apply`, then runs tests (`repeat` times when set; disagreeing runs are `flaky` and never verified). With `prove_fix: true` the tests also run first with only the patch's test files applied, and `verdict` reports `PROVEN_FIX`, `VACUOUS_PASS`, `STILL_FAILING`, `REGRESSION`, `PATCH_NOT_APPLIED` or `INCONCLUSIVE`. Returns execution evidence, the bounded snapshot manifest and a SHA-256 receipt, signed when `AIRGAP_RECEIPT_KEY` is set. |
 | `airgap_scan_injection` | `text_content`; optional `source_label` | MaaS classification into clean, suspicious, or malicious, plus local pattern heuristics reported in `heuristic_findings`. Invalid, truncated or refused output is an error, never a clean verdict, and any heuristic hit upgrades clean to suspicious. Without `GMI_MAAS_API_KEY` only the heuristics run: `model_scanned` is false and the verdict is `suspicious` or `unknown`. |
 | `airgap_redact_secrets` | `raw_text` | Local regex and entropy scrubbing with a merged-match count. |
-| `airgap_audit_supply` | `manifest_type`: npm/python/cargo; `manifest_content`; optional `osv`, `cargo_build_rs` (main) | Local review of lifecycle hooks, explicit build scripts and implicit Cargo hooks when the caller reports a sibling `build.rs`, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). With `osv: true`, queries OSV.dev for exact pinned versions and returns `advisories` (ID, severity, summary), `osv_scanned` and `osv_queries`. A failed OSV call is an error, not a partial result. |
+| `airgap_audit_diff` | exactly one of `diff`, `files` | Local static scan of added diff lines, or of every line of the given files. Returns `risk_level`, `findings` (file, line, rule_id, severity, message, redacted excerpt), `files_scanned`, `added_lines_scanned` and `limitations`. `airgap_verify_patch` and `airgap_verify_pr` run the same scan; high findings block patches and block PRs by default. |
+| `airgap_audit_supply` | `manifest_type`: npm/python/cargo/package-lock/pnpm-lock/yarn-lock/pyproject/uv-lock/makefile/github-workflow; `manifest_content`; optional `osv`, `reputation`, `cargo_build_rs` | Local review of lifecycle hooks, explicit build scripts and implicit Cargo hooks when the caller reports a sibling `build.rs`, alternate dependency sources and possible typosquats (one edit from an embedded list of popular npm, PyPI and crates.io names; names under five characters are skipped). With `osv: true`, queries OSV.dev for exact pinned versions and returns `advisories` (ID, severity, summary), `osv_scanned` and `osv_queries`. A failed OSV call is an error, not a partial result. With `reputation: true` (npm `package.json` only), checks up to 30 dependencies against the npm registry and flags versions or packages published in the last 7 days, install scripts the previous version lacked and publishers who did not maintain the previous version; a failed registry call is an error. |
 | `airgap_configure` | optional `model`, `timeout_seconds` | Atomically changes defaults for subsequent requests. Does not change provider URLs or credentials. |
 | `airgap_config_check` | none | Returns `version`, `active_backend`, `supported_backends`, `sandbox_ready`, `honeypot_active`, `honeypot_tokens`, `keys_present` (booleans only), `active_model` and `timeout_seconds`. No network calls. |
 | `airgap_audit_repo` | `files`; optional `image` | Fixed remote inventory followed by six defensive static-review phases. Returns report Markdown, source-reviewed findings, rejected hypotheses and a receipt. |
@@ -89,7 +108,7 @@ Local discovery is available to stdio callers only. Remote HTTP tenants must use
 
 Directory walks honor `.gitignore`, `.git/info/exclude` and standard global excludes. They do not run Git commands or repository hooks. Git snapshots run only fixed `git rev-parse --verify`, `git ls-tree` and `git cat-file --batch` commands. Raw committed blobs are read without Git attribute processing. Discovered snapshots never follow symlinks or junctions. A committed symlink or submodule rejects the Git snapshot. Dirty and untracked files never enter a Git snapshot.
 
-Both discovered sources always exclude `.git`, `.airgap`, `.env`, `.env.*`, private-key names and extensions, and common credential stores including `.ssh`, `.gnupg`, `.aws`, `.docker`, `.kube`, `.config/gcloud`, `.netrc`, `.npmrc`, `.pypirc` and Terraform `*.tfstate` files, plus `node_modules` and `target` directories. Ignore negations cannot override these exclusions. The server checks exclusions before opening file contents. Directory snapshots skip non-UTF-8 files and files over 1 MiB. A Git snapshot fails if an otherwise eligible committed file exceeds 1 MiB. Explicit `files` retain their original behavior and are not filtered for secrets.
+Both discovered sources always exclude `.git`, `.airgap`, `.env`, `.env.*`, private-key names and extensions, and common credential stores including `.ssh`, `.gnupg`, `.aws`, `.docker`, `.kube`, `.config/gcloud`, `.netrc`, `.npmrc`, `.pypirc` and Terraform `*.tfstate` files, plus `node_modules` and `target` directories. Ignore negations cannot override these exclusions. The server checks exclusions before opening file contents. Directory snapshots skip files over 1 MiB, and non-UTF-8 files everywhere except `airgap_sandbox_run` (see [binary fixtures](#binary-fixtures-and-warm-commands-main-only)). A Git snapshot fails if an otherwise eligible committed file exceeds 1 MiB. Explicit `files` retain their original behavior and are not filtered for secrets.
 
 Successful structured results include `snapshot_file_count`, `snapshot_total_bytes`, up to 200 `snapshot_file_paths`, and `snapshot_paths_truncated`. The byte total includes path and content bytes and matches the aggregate snapshot limit. Paths use forward slashes and are relative to the uploaded workspace. Verification counts only base files, not the internal `.airgap/patch.diff`. Provider errors report the file count without the path list and never report successful verification.
 
@@ -109,9 +128,9 @@ airgap exec --file package.json --file src/index.js -- "npm ci && npm test"
 
 Runs one command with `sh -c` from `/workspace` in a fresh microVM and deletes it afterwards. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C deletes the VM before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
 
-### Binary fixtures and warm commands (main only)
+### Binary fixtures and warm commands
 
-By default, both `--dir` and `--git-ref` skip non-UTF-8 files. The CLI warns on stderr. MCP snapshot manifests report `skipped_binary_count` and up to 20 paths in `skipped_binary_files`. To send a ZIP fixture with its original bytes, use `--include-binary` with either source. The same exclusions, file count and byte limits apply. Airgap checks the raw upload for honeytokens, not the contents of compressed archives.
+By default, both `--dir` and `--git-ref` skip non-UTF-8 files. The CLI warns on stderr. MCP snapshot manifests report `skipped_binary_count` and up to 20 paths in `skipped_binary_files`. To send a ZIP fixture with its original bytes, use `--include-binary` with either source. `airgap_sandbox_run` includes binary files from `dir` and `git_ref` by default, for new and kept sandboxes; pass `include_binary: false` to skip them. Inline `files` stay UTF-8 text, and `airgap_verify_patch` still skips binary files. The same exclusions, file count and byte limits apply. Airgap checks the raw upload for honeytokens, not the contents of compressed archives.
 
 ```sh
 airgap exec --git-ref HEAD --include-binary -- "pytest tests"
@@ -126,11 +145,11 @@ printf '%s\n' 'cargo test --locked' 'cargo test --locked --lib' | airgap exec --
 airgap verify-pr --repo OWNER/REPO --pr NUMBER [--test-command CMD] [--build-command CMD]   [--image IMAGE] [--timeout SECS] [--no-comment] [--no-fail]
 ```
 
-Runs the same verification as `airgap_verify_pr` and prints the result card. With a GitHub token it posts the card as one marker comment and updates that comment on later runs instead of posting again; `--no-comment` skips the API call. It exits 1 when the PR is not verified and `--no-fail` is not set; a failed call exits non-zero with the reason. `action.yml` wraps this command for GitHub Actions: it installs the pinned checkout with `cargo install --locked`, passes the API keys from action inputs, and verifies `github.event.pull_request.number`. Use `pull_request_target` and never check out the PR in that workflow, since all PR execution happens inside the microVM.
+Runs the same verification as `airgap_verify_pr` and prints the result card. With a GitHub token it posts the card as one marker comment and updates that comment on later runs instead of posting again; `--no-comment` skips the API call. It exits 1 when the PR is not verified and `--no-fail` is not set; a failed call exits non-zero with the reason. The [GitHub Action](github-action.md) downloads a release binary and verifies its checksum. The PR scan requires a MaaS key even when using Docker.
 
 ## Configuration
 
-The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. `GMI_AGENTBOX_BASE_URL`, `GMI_MAAS_BASE_URL`, `AIRGAP_SANDBOX_BACKEND`, `E2B_API_URL`, `E2B_SANDBOX_URL`, `AIRGAP_E2B_TEMPLATE` and `AIRGAP_OSV_API_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.
+The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. Provider base URLs, `AIRGAP_SANDBOX_BACKEND`, template/snapshot/blueprint/image/region/workspace/team/project overrides, SSH settings, `AIRGAP_DOCKER_RUNTIME` and `AIRGAP_OSV_API_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.
 
 | Variable | Default / meaning |
 | --- | --- |
@@ -142,13 +161,38 @@ The loader searches the current directory and four parents. In each directory it
 | `GMI_MODEL` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 | `GMI_AGENTBOX_BASE_URL` | `https://api.gmi-serving.com/v1/agents` |
 | `GMI_MAAS_BASE_URL` | `https://api.gmi-serving.com/v1` |
-| `AIRGAP_SANDBOX_BACKEND` | `agentbox` (default), `e2b` or `docker`. See [sandbox backends](#sandbox-backends) |
+| `AIRGAP_SANDBOX_BACKEND` | `agentbox` (default), `e2b`, `daytona`, `runloop`, `blaxel`, `vercel`, `docker`, `podman`, `apple` or `ssh`. See [sandbox backends](#sandbox-backends) |
+| `AIRGAP_DOCKER_RUNTIME` | Optional OCI runtime for `docker`, `podman` and `ssh` docker mode, e.g. `runsc` (gVisor) or `kata-runtime` (Kata Containers) |
+| `AIRGAP_SSH_HOST` | `host` or `user@host`, required with `AIRGAP_SANDBOX_BACKEND=ssh` |
+| `AIRGAP_SSH_PORT` | Optional SSH port |
+| `AIRGAP_SSH_KEY` | Optional path to the SSH private key file |
+| `AIRGAP_SSH_MODE` | `docker` (default) or `direct`. Direct mode is not isolation |
 | `E2B_API_KEY` | E2B API key, required with `AIRGAP_SANDBOX_BACKEND=e2b` |
 | `AIRGAP_E2B_TEMPLATE` | `base`. E2B template every sandbox starts from |
 | `E2B_API_URL` | `https://api.e2b.app` |
 | `E2B_SANDBOX_URL` | `https://sandbox.e2b.app` (envd traffic, routed by sandbox ID) |
-| `AIRGAP_OSV_API_URL` | `https://api.osv.dev`. Base URL for the opt-in OSV.dev advisory query |
+| `DAYTONA_API_KEY` | Daytona API key, required with `AIRGAP_SANDBOX_BACKEND=daytona` |
+| `AIRGAP_DAYTONA_SNAPSHOT` | Optional Daytona snapshot name |
+| `DAYTONA_API_URL` | `https://app.daytona.io/api` |
+| `DAYTONA_TOOLBOX_URL` | `https://proxy.app.daytona.io/toolbox` (fallback when sandbox detail omits `toolboxProxyUrl`) |
+| `RUNLOOP_API_KEY` | Runloop API key, required with `AIRGAP_SANDBOX_BACKEND=runloop` |
+| `AIRGAP_RUNLOOP_BLUEPRINT` | Optional Runloop blueprint ID |
+| `RUNLOOP_API_URL` | `https://api.runloop.ai` |
+| `BL_API_KEY` | Blaxel API key (fallback `BLAXEL_API_KEY`), required with `AIRGAP_SANDBOX_BACKEND=blaxel` |
+| `BL_WORKSPACE` | Optional Blaxel workspace header (fallback `BLAXEL_WORKSPACE`) |
+| `AIRGAP_BLAXEL_IMAGE` | `blaxel/base-image:latest`. Blaxel sandbox image |
+| `AIRGAP_BLAXEL_REGION` | Optional Blaxel region (for example `us-pdx-1`) |
+| `BLAXEL_API_URL` | `https://api.blaxel.ai/v0` |
+| `VERCEL_TOKEN` | Vercel token (or `VERCEL_OIDC_TOKEN` JWT carrying `owner_id` and `project_id`), required with `AIRGAP_SANDBOX_BACKEND=vercel` |
+| `VERCEL_TEAM_ID` | Vercel team ID (fallback `VERCEL_ORG_ID`); optional when embedded in `VERCEL_OIDC_TOKEN` |
+| `VERCEL_PROJECT_ID` | Vercel project ID; optional when embedded in `VERCEL_OIDC_TOKEN` |
+| `AIRGAP_VERCEL_IMAGE` | Optional Vercel Container Registry image (defaults to Vercel's `universal` image) |
+| `AIRGAP_VERCEL_REGION` | Optional Vercel region (for example `iad1`) |
+| `VERCEL_SANDBOX_API_URL` | `https://api.vercel.com` |
+| `AIRGAP_OSV_API_URL` | `https://api.osv.dev`. Base URL for OSV advisories, on by default for PR verification and opt-in for `airgap_audit_supply` |
 | `AIRGAP_RECEIPT_KEY` | Optional 32-byte ed25519 key, hex or base64, read from the process environment only. Signs every new receipt |
+| `AIRGAP_AUDIT_LOG` | On by default. `0`, `false`, `off` or `no` stops writing `~/.airgap/audit.jsonl`. Read from the process environment only |
+| `AIRGAP_MONTHLY_BUDGET_USD` | Optional cap on estimated paid cloud sandbox spend per UTC month. The lower of this and the policy `monthly_budget_usd` applies |
 
 Model identifiers and regions must be available to your account. The requested default model is configurable; availability is not assumed or checked at startup. The MaaS base includes `/v1`, and the client appends `/chat/completions` once.
 
@@ -164,19 +208,68 @@ At most four sandbox jobs and four inference requests run concurrently. Saturate
 | --- | --- | --- | --- |
 | `agentbox` (default) | `GMI_AGENTBOX_API_KEY` | GMI Cloud microVM | Any container image; a template is built once per image |
 | `e2b` | `E2B_API_KEY` | E2B Firecracker microVM | Always `AIRGAP_E2B_TEMPLATE` (default `base`) |
-| `docker` | A running Docker daemon and `docker` on `PATH` | Local container that **shares your kernel** | Any image Docker can pull |
+| `daytona` | `DAYTONA_API_KEY` | Daytona cloud sandbox | Default snapshot or `AIRGAP_DAYTONA_SNAPSHOT` |
+| `runloop` | `RUNLOOP_API_KEY` | Runloop cloud devbox | Default blueprint or `AIRGAP_RUNLOOP_BLUEPRINT` |
+| `blaxel` | `BL_API_KEY` (optional `BL_WORKSPACE`) | Blaxel cloud microVM | Always `AIRGAP_BLAXEL_IMAGE` (default `blaxel/base-image:latest`) |
+| `vercel` | `VERCEL_TOKEN` + `VERCEL_TEAM_ID` + `VERCEL_PROJECT_ID` (or `VERCEL_OIDC_TOKEN`) | Vercel Sandbox cloud microVM | Default `universal` image or `AIRGAP_VERCEL_IMAGE` |
+| `docker` | A running Docker daemon and `docker` on `PATH` | Local container that **shares your kernel** (unless `AIRGAP_DOCKER_RUNTIME` says otherwise) | Any image Docker can pull |
+| `podman` | `podman` on `PATH` (and a running `podman machine` on macOS or Windows) | Local container with the Docker flags; **shares your kernel** unless a runtime is set | Any image Podman can pull |
+| `apple` | macOS with Apple's [`container`](https://github.com/apple/container) CLI and `container system start` | One lightweight VM with its own kernel per container | Any image the CLI can pull |
+| `ssh` | `ssh` on `PATH`, `AIRGAP_SSH_HOST`, key-based login, and Docker on the host for docker mode | docker mode: container on the remote host that shares **that host's** kernel; direct mode: **no isolation** | docker mode: any image; direct mode: whatever the host has installed |
 
-`airgap_sandbox_run` and `airgap_verify_pr` take a `network` policy: `"open"` (the default), `"none"`, or an allowlist such as `{"allow": ["registry.npmjs.org", "*.github.com"]}`. Enforcement depends on the backend: GMI AgentBox exposes no egress control and rejects anything but `"open"`; Docker starts a `"none"` container with `--network none` and rejects allowlists; E2B maps `"none"` to `allow_internet_access: false` and an allowlist to `network.allowOut` with `denyOut: ["0.0.0.0/0"]`. A backend that cannot enforce the requested policy fails the call instead of running with open network. A kept sandbox keeps the policy it was created with; reuse through `sandbox_id` rejects a non-open `network` request, and `image` cannot change.
+`airgap_sandbox_run` and `airgap_verify_pr` take a `network` policy: `"open"` (the default), `"none"`, or an allowlist such as `{"allow": ["preset:npm", "*.github.com"]}`. Enforcement depends on the backend: GMI AgentBox, `apple` and `ssh` direct mode expose no egress control and reject anything but `"open"`; Docker, Podman and `ssh` docker mode start a `"none"` container with `--network none` and reject allowlists; E2B, Daytona, Runloop, Blaxel and Vercel enforce `"none"` and allowlists at the provider layer. E2B, Runloop and Vercel accept mixed domain and CIDR allowlists; Daytona enforces either domains or IPv4 CIDRs per sandbox (failing closed on mixed lists or IPv6); Blaxel enforces domains and wildcards only (failing closed on IP/CIDR entries). In `"open"` mode E2B also gets `network.denyOut` with the private and metadata IPv4 ranges below. A backend that cannot enforce the requested policy fails the call instead of running with open network, and the error lists the backends that can.
+
+| Mode | agentbox | e2b | daytona / runloop / blaxel / vercel | docker / podman | apple | ssh (docker) | ssh (direct) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `"open"` | yes | yes (private and metadata IPv4 ranges denied) | yes | yes | yes | yes | yes |
+| `"none"` | refused | yes | yes | yes | refused | yes | refused |
+| allowlist | refused | yes | yes (see backend notes) | refused | refused | refused | refused |
+| two-phase lock | refused | yes | daytona, vercel (runloop, blaxel refused) | docker, podman (netavark) | refused | yes | refused |
+
+Two-phase network lock lets you install dependencies with network access, then cut outbound internet to `"none"` before untrusted tests or commands run. Pass `setup_command` with `lock_network_after_setup: true` to `airgap_sandbox_run`, or `lock_network_for_tests: true` to `airgap_verify_pr`. Backends that cannot lock an existing sandbox in place fail closed before starting Phase 1.
+
+Allowlist entries are hostnames, `*.` wildcard domains, IPv4 or IPv6 addresses, CIDR blocks, or presets, at most 64 after presets expand:
+
+| Preset | Hostnames |
+| --- | --- |
+| `preset:npm` | `registry.npmjs.org`, `registry.yarnpkg.com` |
+| `preset:pypi` | `pypi.org`, `files.pythonhosted.org` |
+| `preset:cargo` | `crates.io`, `index.crates.io`, `static.crates.io` |
+| `preset:github` | `github.com`, `api.github.com`, `codeload.github.com`, `objects.githubusercontent.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com` |
+| `preset:go` | `proxy.golang.org`, `sum.golang.org` |
+| `preset:rubygems` | `rubygems.org`, `index.rubygems.org` |
+
+An allowlist entry that is or contains a private, loopback or cloud metadata destination is rejected: `0.0.0.0/8`, `10.0.0.0/8`, `100.100.100.200`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `::`, `::1`, `64:ff9b::/96`, `fc00::/7` (including `fd00:ec2::254`), `fe80::/10`, IPv4-mapped forms of these, and `localhost`, `metadata` and `metadata.google.internal` with their subdomains, so `0.0.0.0/0` and `*.internal` are rejected too. Numeric hostnames such as `2852039166` or `0xa9fea9fe` are rejected as malformed. Set `AIRGAP_ALLOW_PRIVATE_EGRESS=1` in the server's process environment to allow these entries; it also stops E2B `"open"` mode from denying them. Hostnames are checked as written, not resolved, so a public name that resolves to a private address is not caught here. A kept sandbox keeps the policy it was created with; reuse through `sandbox_id` rejects a non-open `network` request, and `image` cannot change.
 
 E2B runs templates, not container images, so the `image` argument and image auto-detection do not apply there. Results then carry a `sandbox_note` naming the template that ran. Build a custom E2B template with the toolchains you need (for example Rust) and set `AIRGAP_E2B_TEMPLATE` to it. Commands run as `root` through envd. Kept sandboxes are created with E2B's 3600-second timeout, which matches the Hobby plan's maximum runtime.
 
+The other four cloud REST backends follow the same model: each runs the provider's configured snapshot, blueprint or image rather than arbitrary Docker Hub images (and reports a `sandbox_note` when an `image` argument is overridden):
+
+- `daytona`: runs the default snapshot or `AIRGAP_DAYTONA_SNAPSHOT`. Enforces `"none"` (`networkBlockAll`), domain allowlists (`domainAllowList`), or IPv4 CIDR allowlists (`networkAllowList`), and rejects mixed domain+IP allowlists or IPv6 entries.
+- `runloop`: runs the default blueprint or `AIRGAP_RUNLOOP_BLUEPRINT`. Creates a per-run network policy for `"none"` or allowlists (domains and CIDRs together) and deletes it on cleanup.
+- `blaxel`: runs `AIRGAP_BLAXEL_IMAGE` (default `blaxel/base-image:latest`) in optional `AIRGAP_BLAXEL_REGION`. Enforces `"none"` and domain/wildcard allowlists through Blaxel's proxy firewall, and rejects IP/CIDR allowlist entries.
+- `vercel`: runs Vercel's `universal` image or `AIRGAP_VERCEL_IMAGE` in optional `AIRGAP_VERCEL_REGION`. Authenticates with `VERCEL_TOKEN` plus `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`, or `VERCEL_OIDC_TOKEN` (whose JWT claims supply team and project IDs). Enforces `"none"` and combined domain + IPv4/IPv6 CIDR allowlists.
+
 The `docker` backend is for trying airgap without a cloud account. Each container is started with `--rm`, no volumes or bind mounts, no host environment variables, `--cap-drop ALL` plus the few capabilities package managers need as root, `no-new-privileges`, 2 CPUs, 4 GiB of memory and 1024 processes. It keeps the default bridge network, so commands have outbound internet unless the call passes `network: "none"`, which starts the container with `--network none`. A container still shares the host kernel and Docker daemon, so a kernel or container escape reaches your machine. Results carry a `sandbox_note` saying so, and `airgap serve` refuses to start with this backend.
+
+`podman` uses the same flags as `docker` with the `podman` binary, so the same limits and caveats apply.
+
+`AIRGAP_DOCKER_RUNTIME` passes an OCI runtime to `docker run --runtime` (or to Podman's global `--runtime` option), for example `runsc` for gVisor or `kata-runtime` for Kata Containers. The runtime must already be installed and registered with the engine. gVisor runs a user-space kernel that intercepts the container's system calls; it narrows the host kernel's attack surface but is not a VM. Kata runs each container in a lightweight VM with its own guest kernel. airgap does not verify which runtime actually ran, so `airgap serve` still refuses `docker` and `podman` with any runtime. Only plain runtime names (letters, digits, `.`, `-`, `_`) are accepted.
+
+The `apple` backend drives Apple's `container` CLI on macOS: `container run --detach --rm --name airgap-<id>`, then `container exec` and `container delete --force`. Each container runs in its own lightweight VM, so it does not share the Mac's kernel. It only accepts network `"open"`, starts with 2 CPUs and 4 GiB of memory, and fails with a clear error on other operating systems.
+
+The `ssh` backend runs on any Linux host through your `ssh` client with `BatchMode=yes`, `StrictHostKeyChecking=accept-new`, `ConnectTimeout=15` and agent, X11 and port forwarding off. Set up key-based login first; airgap never prompts and never puts a secret on the command line (`AIRGAP_SSH_KEY` is a file path passed to `ssh -i`). Files are streamed over stdin.
+
+- `AIRGAP_SSH_MODE=docker` (default) runs the same hardened `docker run` as the local backend on the remote host, including `--network none` and `AIRGAP_DOCKER_RUNTIME`. The SSH user must be able to run `docker` there. The container shares the remote host's kernel, so use a dedicated host.
+- `AIRGAP_SSH_MODE=direct` creates a fresh `/tmp/airgap.XXXXXXXXXX` directory, maps `/workspace`, `/root` and `/tmp` paths in airgap's commands under it, and runs commands with `timeout` as the SSH user. **This is not isolation**: the code can read and change anything that user can. Every run prints a warning, results carry a `sandbox_note`, the `image` argument is ignored, only network `"open"` is accepted, and `airgap serve` refuses this mode. The host needs `sh`, `mktemp`, `tar` and GNU `timeout`.
+
+The SSH settings and `AIRGAP_DOCKER_RUNTIME` are read only from the process environment, like the backend choice.
 
 ## Cleanup and evidence
 
 ### Kept sandboxes
 
-`airgap_sandbox_run` with `keep_alive_secs` (60 to 1800) keeps the microVM open after the command and returns `sandbox_id`, `image`, `keep_alive_secs` and `lifetime_remaining_secs`. Pass `sandbox_id` on later calls to run in the same VM: files, installed packages and build output carry over, and any `files` you pass are extracted over `/workspace` first. `image` cannot change, and passing `keep_alive_secs` again replaces the idle timeout. `airgap_sandbox_close` deletes the VM, even while a command is running in it.
+`airgap_sandbox_run` with `keep_alive_secs` (60 to 1800) keeps the microVM open after the command and returns `sandbox_id`, `image`, `keep_alive_secs` and `lifetime_remaining_secs`. Pass `sandbox_id` on later calls to run in the same VM: files, installed packages and build output carry over, and any `files` you pass are extracted over `/workspace` first. `image` cannot change, and passing `keep_alive_secs` again replaces the idle timeout. Use `airgap_sandbox_read` to inspect generated files, directory listings or `git diff` output without shell-scraping stdout. `airgap_sandbox_close` deletes the VM, even while a command is running in it.
 
 A kept VM is deleted when any of these happens:
 
@@ -198,6 +291,42 @@ When `AIRGAP_RECEIPT_KEY` holds a 32-byte ed25519 key (64 hex characters or base
 
 Secret scrubbing detects credential assignments, AWS access IDs, common GitHub/OpenAI/Slack tokens, JWTs, private keys and high-entropy strings. It can miss secrets and can redact harmless strings. It does not promise vectorization. Explicit files for sandbox execution and verification are uploaded unchanged. Audit source is heuristically scrubbed before upload and inference. Prompt classification is fallible and must never authorize sensitive actions by itself. Manifest checks do not download dependencies, inspect package code, or resolve transitive dependencies; `airgap_audit_supply` queries OSV.dev only when `osv: true`.
 
+## Policy files
+
+Airgap reads an optional system policy and an optional repository policy at startup:
+
+- System: `/etc/airgap/policy.toml`, or `%ProgramData%\airgap\policy.toml` on Windows.
+- Repository: the first `.airgap.toml` found in the working directory or up to four parent directories.
+
+```toml
+allowed_backends = ["agentbox", "docker"]
+require_signed_receipts = true
+block_on_supply_severity = "high"   # low, medium, high or critical
+max_timeout_seconds = 600
+monthly_budget_usd = 25.0
+
+[network]
+default = "none"   # applied when a call does not set network
+max = "allowlist"  # none, allowlist or open
+```
+
+The system policy wins: the repository file can only tighten it (backend lists are intersected, limits take the lower value, booleans can only turn on). A file that cannot be read or parsed, or that has an unknown key, stops the server from starting. A backend outside `allowed_backends`, a network request above `max`, or a timeout above `max_timeout_seconds` fails the call. `require_signed_receipts` requires a valid `AIRGAP_RECEIPT_KEY`. `block_on_supply_severity` marks a PR as blocked in `airgap_verify_pr` when a supply-chain finding reaches that severity; flagged install scripts count as high.
+
+## Audit log, usage and budget
+
+An audited run appends one JSON line to `~/.airgap/audit.jsonl`: tool, source (MCP or CLI), repository and pinned SHA when known, redacted command, backend, network policy, result, exit code, duration, estimated cost, finding counts and short finding summaries, and the receipt digest. The log excludes MCP configuration calls, `airgap_sandbox_close` and `airgap_audit_diff`. Review redacted text before sharing it. Each line carries `prev_hash`, the SHA-256 of the line before it. Set `AIRGAP_AUDIT_LOG=0` to stop writing the log; a write failure prints a warning and does not fail the run.
+
+```sh
+airgap audit-log verify
+airgap audit-log export --format sarif --out airgap.sarif
+airgap usage --month 2026-05
+```
+
+`audit-log verify` checks the chain and prints the entry count and head hash. The chain detects edits and removed lines in the middle, but not removal of the newest lines, so keep the head hash elsewhere if that matters. `audit-log export` verifies first, then writes JSON lines or SARIF 2.1.0 for GitHub code scanning.
+
+Sandbox results and receipts carry `est_cost_usd`, estimated from list prices (GMI AgentBox per started minute by instance size; E2B, Daytona, Runloop, Blaxel and Vercel per second; local and SSH backends $0); it is an estimate, not a bill. `airgap usage` totals runs, sandbox time and estimated cost by backend for a UTC month.
+
+`AIRGAP_MONTHLY_BUDGET_USD` or the policy `monthly_budget_usd` caps estimated paid cloud backend spend per UTC month. Before each paid run, airgap verifies the audit log and refuses the run when this month's spend has reached the cap, when the log is turned off, or when the chain does not verify. Concurrent runs can overshoot the cap by the cost of the runs already started.
 ## Terminal: `airgap verify-receipt`
 
 ```sh
@@ -205,6 +334,14 @@ airgap verify-receipt --file receipt.json --public-key <hex-or-base64-key>
 ```
 
 Checks a receipt file's digest and, when present, its ed25519 signature. `--public-key` is the base64 or hex ed25519 public key to require (a signed receipt's `signer`), not the private seed in `AIRGAP_RECEIPT_KEY`; omit it to verify against the key embedded in the receipt. An unsigned receipt passes the digest check and prints `Signature unsigned`. The command exits non-zero when the digest or signature does not verify.
+
+## MCP protocol capabilities
+
+- **Output schemas.** All 12 tools publish a Draft 2020-12 `outputSchema` that matches their `structuredContent` JSON object, along with a top-level `title` and dark/light SVG and 64x64 PNG icons.
+- **Progress and cancellation.** When a client supplies `_meta.progressToken`, long-running tools emit monotonic `notifications/progress` updates per stage plus 10-second elapsed heartbeats. Sending `notifications/cancelled` stops in-flight execution and tears down the microVM.
+- **Read-only resources.** `resources/list` and `resources/read` return JSON snapshots for `airgap://status` (runtime config and readiness), `airgap://sandboxes` (caller's active kept sandboxes), `airgap://policy` (effective policy limits) and `airgap://audit/recent` (last 20 audit log entries, local stdio only).
+- **Workflow prompts.** `prompts/list` and `prompts/get` provide four reusable templates: `verify-pr`, `security-audit`, `sandbox-repro` and `triage-issue`.
+- **Async tasks (SEP-2663).** The server advertises `io.modelcontextprotocol/tasks`. When a client also declares that extension, `airgap_sandbox_run`, `airgap_verify_pr`, `airgap_verify_patch` and `airgap_audit_repo` return a `CreateTaskResult` handle immediately. Clients poll `tasks/get` (stage progress and 10-second heartbeats appear in `statusMessage`) and can cancel cooperatively via `tasks/cancel`, which requests cleanup of the sandbox. Tasks are isolated per owner (32 active tasks per tenant). The returned `ttlMs` covers provisioning, execution and cleanup, plus time for PR checks, a patch retry or six audit phases as applicable. Fast tools and clients without the tasks extension stay synchronous.
 
 ## Verification
 
@@ -216,7 +353,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked
 ```
 
-Tests use a real child process for MCP initialize/list/call, local HTTP mocks for lifecycle, failure, cancellation, timeouts and inference parsing, and unit tests for path validation, archives, configuration, receipts and scanners. They need no GMI credentials and create no billable resources. Mock coverage does not prove live provider compatibility. Separate credentialed smoke checks verified live sandbox execution, file upload, redaction, injection classification and the six-phase audit. The v0.3.2 release reports an AgentBox execution HTTP 403 without retrying. Main retries eligible execution errors through the sandbox runner. See the [validation record](validation.md).
+Tests use a real child process for MCP initialize/list/call, local HTTP mocks for lifecycle, failure, cancellation, timeouts and inference parsing, and unit tests for path validation, archives, configuration, receipts and scanners. They need no GMI credentials and create no billable resources. Mock coverage does not prove live provider compatibility. Separate credentialed smoke checks verified live sandbox execution, file upload, redaction, injection classification and the six-phase audit. The v0.3.2 release reports an AgentBox execution HTTP 403 without retrying. Version 0.4.0 retries eligible execution errors through the sandbox runner. See the [validation record](validation.md).
 
 Release builds use LTO, one codegen unit, stripped symbols and abort-on-panic. A Linux static build requires a musl target and its linker:
 

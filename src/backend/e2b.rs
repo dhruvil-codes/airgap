@@ -12,7 +12,7 @@ use super::{push_capped, RawOutput, SandboxHandle};
 use crate::{
     config::Config,
     gmi::response_json,
-    network::{NetworkMode, NetworkPolicy},
+    network::{private_egress_allowed, NetworkMode, NetworkPolicy, PRIVATE_IPV4},
 };
 
 const ENVD_PORT: &str = "49983";
@@ -59,6 +59,26 @@ pub fn frame(message: &Value) -> Vec<u8> {
     framed
 }
 
+/// E2B denyOut takes only IPv4 addresses and CIDR blocks, and allowOut wins over denyOut.
+fn apply_network(body: &mut Value, network: &NetworkPolicy, allow_private: bool) -> Result<()> {
+    match network {
+        NetworkPolicy::Mode(NetworkMode::Open) => {
+            if !allow_private {
+                body["network"] = json!({"denyOut": PRIVATE_IPV4});
+            }
+        }
+        NetworkPolicy::Mode(NetworkMode::None) => body["allow_internet_access"] = json!(false),
+        // 0.0.0.0/0 already denies the private ranges, and validation keeps them out of allowOut.
+        NetworkPolicy::Allow(list) => {
+            body["network"] = json!({
+                "allowOut": list.destinations()?,
+                "denyOut": ["0.0.0.0/0"],
+            });
+        }
+    }
+    Ok(())
+}
+
 pub async fn create(
     client: &Client,
     config: &Config,
@@ -70,16 +90,7 @@ pub async fn create(
         "timeout": lifetime_secs,
         "metadata": {"application": "airgap"}
     });
-    match network {
-        NetworkPolicy::Mode(NetworkMode::Open) => {}
-        NetworkPolicy::Mode(NetworkMode::None) => body["allow_internet_access"] = json!(false),
-        NetworkPolicy::Allow(list) => {
-            body["network"] = json!({
-                "allowOut": list.allow,
-                "denyOut": ["0.0.0.0/0"],
-            });
-        }
-    }
+    apply_network(&mut body, network, private_egress_allowed())?;
     let response = client
         .post(format!("{}/v2/sandboxes", config.e2b_api_url))
         .header("X-API-Key", api_key(config)?)
@@ -111,6 +122,7 @@ pub async fn create(
             .get("envdAccessToken")
             .and_then(Value::as_str)
             .map(str::to_owned),
+        endpoint: None,
     })
 }
 
@@ -268,6 +280,29 @@ async fn run_process(
     }
 }
 
+/// Atomically replaces a running E2B sandbox's network configuration to block all egress.
+pub async fn lock_network(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
+    let response = client
+        .put(format!(
+            "{}/sandboxes/{}/network",
+            config.e2b_api_url, sandbox.id
+        ))
+        .header("X-API-Key", api_key(config)?)
+        .json(&json!({
+            "allow_internet_access": false,
+            "denyOut": ["0.0.0.0/0"],
+        }))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(|_| anyhow!("E2B PUT /sandboxes/.../network: network request failed"))?;
+    if response.status().is_success() {
+        return Ok(());
+    }
+    let _ = response_json(response, "E2B PUT /sandboxes/.../network").await?;
+    bail!("E2B PUT /sandboxes/.../network failed")
+}
+
 pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
     for attempt in 0..5 {
         let response = client
@@ -300,4 +335,64 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         .send()
         .await
         .is_ok_and(|response| response.status().is_success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::network::NetworkAllowlist;
+
+    fn fields(network: &NetworkPolicy, allow_private: bool) -> Value {
+        let mut body = json!({});
+        apply_network(&mut body, network, allow_private).unwrap();
+        body
+    }
+
+    #[test]
+    fn open_mode_denies_private_and_metadata_ranges() {
+        let body = fields(&NetworkPolicy::default(), false);
+        assert_eq!(body["network"]["denyOut"], json!(PRIVATE_IPV4));
+        for range in [
+            "169.254.0.0/16",
+            "100.100.100.200/32",
+            "10.0.0.0/8",
+            "127.0.0.0/8",
+        ] {
+            assert!(PRIVATE_IPV4.contains(&range), "{range}");
+        }
+        assert!(body["network"].get("allowOut").is_none());
+        assert!(body.get("allow_internet_access").is_none());
+        assert_eq!(fields(&NetworkPolicy::default(), true), json!({}));
+    }
+
+    #[test]
+    fn none_and_allowlist_modes_keep_their_request_shape() {
+        assert_eq!(
+            fields(&NetworkPolicy::Mode(NetworkMode::None), false),
+            json!({"allow_internet_access": false})
+        );
+        let allow = NetworkPolicy::Allow(NetworkAllowlist {
+            allow: vec!["preset:pypi".into(), "example.com".into()],
+        });
+        assert_eq!(
+            fields(&allow, false),
+            json!({"network": {
+                "allowOut": ["pypi.org", "files.pythonhosted.org", "example.com"],
+                "denyOut": ["0.0.0.0/0"],
+            }})
+        );
+    }
+
+    #[test]
+    fn allowlist_with_private_destination_fails_before_any_request() {
+        let allow = NetworkPolicy::Allow(NetworkAllowlist {
+            allow: vec!["169.254.169.254".into()],
+        });
+        let mut body = json!({});
+        let error = apply_network(&mut body, &allow, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("AIRGAP_ALLOW_PRIVATE_EGRESS"), "{error}");
+        assert_eq!(body, json!({}));
+    }
 }

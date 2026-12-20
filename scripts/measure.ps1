@@ -42,7 +42,7 @@ for ($sample = 0; $sample -lt $Samples; $sample++) {
             $process.StandardInput.WriteLine('{"jsonrpc":"2.0","id":' + $request + ',"method":"tools/list","params":{}}')
             $response = Read-Response $process
             $watch.Stop()
-            if ($response.result.tools.Count -ne 7) { throw 'Expected seven tools' }
+            if ($response.result.tools.Count -ne 12) { throw 'Expected twelve tools' }
             $latency.Add($watch.Elapsed.TotalMilliseconds)
         }
         $process.Refresh()

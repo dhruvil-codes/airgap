@@ -96,7 +96,7 @@ const pick = <T extends Obj>(list: T[], key: string, value: unknown) => list.fin
 function installAnswer(k: Obj, platform?: string) {
   const list = platform ? (k.install as Obj[]).filter((i) => i.platform === platform) : (k.install as Obj[]);
   const npm = platform === "npm";
-  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor" : "airgap doctor", "Set GMI_AGENTBOX_API_KEY (sandboxes) and GMI_MAAS_API_KEY (scans and audits)."] };
+  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", "Set GMI_AGENTBOX_API_KEY (sandboxes) and GMI_MAAS_API_KEY (scans and audits)."] };
 }
 
 function answer(data: Data, query: string) {
@@ -105,7 +105,7 @@ function answer(data: Data, query: string) {
   const sources = search(data, query, 4);
   const lines: string[] = [];
   if (/\binstall|download|binary\b/.test(q)) {
-    lines.push("Install airgap:", ...(k.install as Obj[]).map((i) => `- ${i.label}: \`${i.command}\``), "", "Then run `airgap setup --yes` and `airgap doctor`.");
+    lines.push("Install airgap:", ...(k.install as Obj[]).map((i) => `- ${i.label}: \`${i.command}\``), "", "Then run `airgap setup --yes` and `airgap doctor --offline`.");
   } else if (/\bset ?up|configure|register|claude|cursor|vs ?code|droid|windsurf|mcp\.json\b/.test(q)) {
     lines.push("Register airgap with your MCP client:");
     for (const c of k.clientSetup as Obj[]) lines.push(c.command ? `- ${c.label}: \`${c.command}\`` : `- ${c.label}: \`${JSON.stringify(c.config)}\``);
@@ -248,7 +248,7 @@ async function mcpCall(data: Data, origin: string, msg: Obj): Promise<Obj | null
           const client = args.client ? String(args.client) : undefined;
           const list = client ? (k.clientSetup as Obj[]).filter((c) => c.client === client) : k.clientSetup;
           if (client && !list.length) return rpcResult(id, textResult(`Unknown client "${client}"`, true));
-          return rpcResult(id, textResult({ setup: list, then: "airgap doctor" }));
+          return rpcResult(id, textResult({ setup: list, then: "airgap doctor --offline" }));
         }
         default:
           return rpcError(id, -32602, `Unknown tool: ${name}`);
@@ -360,7 +360,7 @@ function rest(route: string, url: URL, data: Data) {
     const client = url.searchParams.get("client");
     const list = client ? (k.clientSetup as Obj[]).filter((c) => c.client === client) : k.clientSetup;
     if (client && !list.length) return apiError(404, "unknown_client", "client must be one of claude-code, cursor, vscode, factory-droid, other.");
-    return json({ setup: list, then: "airgap doctor" });
+    return json({ setup: list, then: "airgap doctor --offline" });
   }
   return apiError(404, "not_found", `No API endpoint at ${path}. GET /api/v1 lists the endpoints.`);
 }

@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use anstream::{eprintln, println};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Map, Value};
 
@@ -67,7 +68,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
 
 pub const STAR_LINE: &str = "⭐ Star airgap: github.com/dhruvil-codes/airgap";
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare all five if none are detected.\nSelected editors receive workspace configuration and Cursor/Claude/Factory Droid/Antigravity user configuration.\nClaude Code is registered in ~/.claude.json only. A keyless project .mcp.json would take precedence\nover those user-scope keys, so setup creates one only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\nWhen Claude Code is configured, airgap hooks go into ~/.claude/settings.json: PreToolUse (Bash,\nPowerShell, Read) blocks host installs, builds, tests and canary reads; PostToolUse (all tools)\nreplaces results that contain a honeytoken. --no-hook skips them; AIRGAP_HOOK_ALLOW=1 disables them\nfor a session. --claude-hook still selects Claude Code and its hooks.\nWhen Factory Droid is configured, the same hooks go into ~/.factory/hooks.json: PreToolUse on Execute\n(commandRegex-filtered, onFailure block) and Read, PostToolUse on all tools. --no-hook skips them too.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--local] [--yolo-safe] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--codex] [--gemini] [--opencode] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare the default five if none are detected.\nSelected editors receive workspace configuration and user configuration where supported\n(Cursor, Claude Code, Factory Droid, Antigravity, Codex CLI, Gemini CLI, OpenCode).\nClaude Code is registered in ~/.claude.json only, and OpenCode in ~/.config/opencode/opencode.json.\nA keyless project file (.mcp.json or opencode.json) would override user-scope keys, so setup creates\none only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--local needs no API key: it checks that `docker version` reaches a daemon, then sets\nAIRGAP_SANDBOX_BACKEND=docker and writes no cloud keys. Containers share this machine's kernel.\n--yolo-safe is a preset that turns on hooks, the secret-file deny list, PostToolUse secret redaction\nand honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI)\nand prints every protection and file changed. Cannot be combined with --no-hook, --no-honeypot or --rules-only.\nHooks are installed by default (opt out with --no-hook; bypass a session with AIRGAP_HOOK_ALLOW=1):\n- Claude Code: ~/.claude/settings.json (PreToolUse + PostToolUse)\n- Factory Droid: ~/.factory/hooks.json (PreToolUse + PostToolUse)\n- Cursor: ~/.cursor/hooks.json (beforeShellExecution + beforeReadFile)\n- Codex CLI: ~/.codex/hooks.json (PreToolUse + PostToolUse)\n- Gemini CLI: ~/.gemini/settings.json (BeforeTool + AfterTool)\nHooks block host installs, builds, tests, canary reads and secret-file reads (.env, ~/.aws, ~/.ssh,\n*.pem, *.key and more; AIRGAP_HOOK_ALLOW_SECRET_READS=1 allows them), and redact honeytokens and\nhigh-confidence secrets from tool results. --claude-hook still selects Claude Code and its hooks.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -76,20 +77,48 @@ pub enum Editor {
     VsCode,
     Factory,
     Antigravity,
+    Codex,
+    Gemini,
+    OpenCode,
+}
+
+impl Editor {
+    pub fn supports_hooks(self) -> bool {
+        matches!(
+            self,
+            Self::Claude | Self::Factory | Self::Cursor | Self::Codex | Self::Gemini
+        )
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Cursor => "Cursor",
+            Self::Claude => "Claude Code",
+            Self::VsCode => "VS Code",
+            Self::Factory => "Droid",
+            Self::Antigravity => "Antigravity",
+            Self::Codex => "Codex",
+            Self::Gemini => "Gemini CLI",
+            Self::OpenCode => "OpenCode",
+        }
+    }
 }
 
 #[derive(Debug)]
 pub struct Options {
     pub yes: bool,
     pub rules_only: bool,
-    /// Also create the workspace `.mcp.json` when Claude Code is configured.
+    /// Also create the workspace `.mcp.json` / `opencode.json` when Claude Code or OpenCode is configured.
     pub project: bool,
     pub claude_bypass_permissions: bool,
-    /// Install the Claude Code and Factory Droid hooks for the agents being configured
-    /// (default on; `--no-hook` turns both off).
+    /// Install hooks for every selected hook-capable agent (default on; `--no-hook` turns off).
     pub claude_hook: bool,
     /// Create the default honeytoken and canary file (default on).
     pub honeypot: bool,
+    /// Enable the full unattended-session safety preset (hooks, secret-file deny list, redaction, honeytokens).
+    pub yolo_safe: bool,
+    /// Configure the keyless Docker backend (`--local`).
+    pub local: bool,
     pub editors: BTreeSet<Editor>,
 }
 
@@ -102,6 +131,8 @@ impl Default for Options {
             claude_bypass_permissions: false,
             claude_hook: true,
             honeypot: true,
+            yolo_safe: false,
+            local: false,
             editors: BTreeSet::new(),
         }
     }
@@ -117,12 +148,14 @@ impl Options {
                 "--rules-only" => options.rules_only = true,
                 "--project" => options.project = true,
                 "--claude-bypass-permissions" => options.claude_bypass_permissions = true,
+                "--yolo-safe" => options.yolo_safe = true,
                 "--claude-hook" => {
                     explicit_hook = true;
                     options.editors.insert(Editor::Claude);
                 }
                 "--no-hook" => options.claude_hook = false,
                 "--no-honeypot" => options.honeypot = false,
+                "--local" => options.local = true,
                 "--cursor" => {
                     options.editors.insert(Editor::Cursor);
                 }
@@ -138,6 +171,15 @@ impl Options {
                 "--factory" | "--droid" => {
                     options.editors.insert(Editor::Factory);
                 }
+                "--codex" => {
+                    options.editors.insert(Editor::Codex);
+                }
+                "--gemini" => {
+                    options.editors.insert(Editor::Gemini);
+                }
+                "--opencode" => {
+                    options.editors.insert(Editor::OpenCode);
+                }
                 _ => bail!("unknown setup option; run airgap setup --help"),
             }
         }
@@ -146,8 +188,24 @@ impl Options {
             "--claude-hook cannot be combined with --rules-only"
         );
         ensure!(
+            !(options.rules_only && options.local),
+            "--local cannot be combined with --rules-only"
+        );
+        ensure!(
             options.claude_hook || !explicit_hook,
             "--claude-hook cannot be combined with --no-hook"
+        );
+        ensure!(
+            !(options.yolo_safe && options.rules_only),
+            "--yolo-safe cannot be combined with --rules-only"
+        );
+        ensure!(
+            !(options.yolo_safe && !options.claude_hook),
+            "--yolo-safe cannot be combined with --no-hook"
+        );
+        ensure!(
+            !(options.yolo_safe && !options.honeypot),
+            "--yolo-safe cannot be combined with --no-honeypot"
         );
         Ok(options)
     }
@@ -166,7 +224,9 @@ pub fn config_paths(
     editor: Editor,
 ) -> Vec<(PathBuf, &'static str, bool)> {
     let mut paths = match editor {
-        Editor::Antigravity => Vec::new(),
+        // In the home directory the user entry below already owns this file.
+        Editor::Cursor | Editor::Factory if workspace_is_home(workspace, home) => Vec::new(),
+        Editor::Antigravity | Editor::Codex | Editor::Gemini => Vec::new(),
         Editor::Cursor => vec![(
             workspace.join(".cursor").join("mcp.json"),
             "mcpServers",
@@ -183,6 +243,7 @@ pub fn config_paths(
             "mcpServers",
             false,
         )],
+        Editor::OpenCode => vec![(workspace.join("opencode.json"), "mcp.servers", false)],
     };
     if let Some(home) = home {
         match editor {
@@ -203,10 +264,29 @@ pub fn config_paths(
             Editor::Factory => {
                 paths.push((home.join(".factory").join("mcp.json"), "mcpServers", true))
             }
+            Editor::Codex => {
+                paths.push((home.join(".codex").join("config.toml"), "mcp_servers", true))
+            }
+            Editor::Gemini => paths.push((
+                home.join(".gemini").join("settings.json"),
+                "mcpServers",
+                true,
+            )),
+            Editor::OpenCode => paths.push((
+                home.join(".config").join("opencode").join("opencode.json"),
+                "mcp.servers",
+                true,
+            )),
             Editor::VsCode => {}
         }
     }
     paths
+}
+
+fn workspace_is_home(workspace: &Path, home: Option<&Path>) -> bool {
+    home.is_some_and(|dir| {
+        dir == workspace || same_file::is_same_file(workspace, dir).unwrap_or(false)
+    })
 }
 
 pub fn detect(workspace: &Path, home: Option<&Path>) -> BTreeSet<Editor> {
@@ -217,14 +297,19 @@ pub fn detect(workspace: &Path, home: Option<&Path>) -> BTreeSet<Editor> {
         (Editor::VsCode, ".vscode", "code"),
         (Editor::Factory, ".factory", "droid"),
         (Editor::Antigravity, ".agents/mcp_config.json", "agy"),
+        (Editor::Codex, ".codex", "codex"),
+        (Editor::Gemini, ".gemini/settings.json", "gemini"),
+        (Editor::OpenCode, "opencode.json", "opencode"),
     ] {
-        let workspace_marker = workspace.join(marker).exists();
+        let workspace_marker = workspace.join(marker).exists()
+            || (editor == Editor::OpenCode && workspace.join(".opencode").exists());
         let home_marker = home.is_some_and(|home| {
             home.join(marker).exists()
                 || (editor == Editor::Antigravity
                     && (home.join(".gemini/antigravity").is_dir()
                         || home.join(".gemini/config/mcp_config.json").is_file()))
                 || (editor == Editor::Claude && home.join(".claude.json").exists())
+                || (editor == Editor::OpenCode && home.join(".config/opencode").exists())
         });
         let on_path = env::var_os("PATH").is_some_and(|path| {
             env::split_paths(&path).any(|dir| {
@@ -249,51 +334,66 @@ pub fn detect(workspace: &Path, home: Option<&Path>) -> BTreeSet<Editor> {
     editors
 }
 
-/// Merge owned launch fields and discovered credentials, retaining other server fields and env.
-pub fn merge_config(
-    mut document: Value,
-    section: &str,
-    config: &Config,
-    command: &str,
-    is_user_config: bool,
-) -> Result<Value> {
-    let root = document
-        .as_object_mut()
-        .context("editor config must be a JSON object")?;
-    let servers = root
-        .entry(section)
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .context("editor server section must be a JSON object")?;
-    let entry = servers
-        .entry("airgap")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .context("existing airgap entry must be a JSON object")?;
-    entry.insert("command".into(), command.into());
-    entry.insert("args".into(), json!(["--mcp"]));
-    entry.insert("type".into(), "stdio".into());
-    // A stale URL can make clients select remote transport over the local command.
-    for field in ["url", "serverUrl", "headers", "oauth", "headersHelper"] {
-        entry.remove(field);
+fn reset_workspace_env(variables: &mut Map<String, Value>) {
+    // Omit the default backend in portable configs, but remove stale overrides.
+    variables.remove("AIRGAP_SANDBOX_BACKEND");
+    for key in crate::config::COMPUTE_KEYS.iter().copied().chain([
+        "GMI_MAAS_API_KEY",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "BL_WORKSPACE",
+        "BLAXEL_WORKSPACE",
+        "VERCEL_TEAM_ID",
+        "VERCEL_ORG_ID",
+        "VERCEL_PROJECT_ID",
+    ]) {
+        variables.remove(key);
     }
+}
+
+fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
     let mut discovered = Map::new();
     if is_user_config {
         for (name, value) in [
             ("GMI_AGENTBOX_API_KEY", &config.agentbox_key),
             ("GMI_MAAS_API_KEY", &config.maas_key),
             ("E2B_API_KEY", &config.e2b_key),
+            ("DAYTONA_API_KEY", &config.daytona_key),
+            ("RUNLOOP_API_KEY", &config.runloop_key),
+            ("BL_API_KEY", &config.blaxel_key),
+            ("BL_WORKSPACE", &config.blaxel_workspace),
+            ("VERCEL_TOKEN", &config.vercel_token),
+            ("VERCEL_TEAM_ID", &config.vercel_team_id),
+            ("VERCEL_PROJECT_ID", &config.vercel_project_id),
         ] {
             if let Some(value) = value {
                 discovered.insert(name.into(), value.clone().into());
             }
         }
     }
-    if config.backend != crate::config::Backend::AgentBox {
+    if is_user_config || config.backend != crate::config::Backend::AgentBox {
         discovered.insert(
             "AIRGAP_SANDBOX_BACKEND".into(),
             config.backend.name().into(),
         );
+    }
+    for (name, value) in [
+        ("AIRGAP_DOCKER_RUNTIME", config.docker_runtime.clone()),
+        ("AIRGAP_SSH_HOST", config.ssh_host.clone()),
+        (
+            "AIRGAP_SSH_PORT",
+            config.ssh_port.map(|port| port.to_string()),
+        ),
+        ("AIRGAP_SSH_KEY", config.ssh_key.clone()),
+    ] {
+        if let Some(value) = value {
+            discovered.insert(name.into(), value.into());
+        }
+    }
+    if config.backend == crate::config::Backend::Ssh
+        || config.ssh_mode != crate::backend::ssh::SshMode::Docker
+    {
+        discovered.insert("AIRGAP_SSH_MODE".into(), config.ssh_mode.name().into());
     }
     if config.e2b_template != crate::config::DEFAULT_E2B_TEMPLATE {
         discovered.insert(
@@ -329,6 +429,38 @@ pub fn merge_config(
             discovered.insert(name.into(), value.clone().into());
         }
     }
+    discovered
+}
+
+/// Merge owned launch fields and discovered credentials, retaining other server fields and env.
+pub fn merge_config(
+    mut document: Value,
+    section: &str,
+    config: &Config,
+    command: &str,
+    is_user_config: bool,
+) -> Result<Value> {
+    let root = document
+        .as_object_mut()
+        .context("editor config must be a JSON object")?;
+    let servers = root
+        .entry(section)
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("editor server section must be a JSON object")?;
+    let entry = servers
+        .entry("airgap")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("existing airgap entry must be a JSON object")?;
+    entry.insert("command".into(), command.into());
+    entry.insert("args".into(), json!(["--mcp"]));
+    entry.insert("type".into(), "stdio".into());
+    // A stale URL can make clients select remote transport over the local command.
+    for field in ["url", "serverUrl", "headers", "oauth", "headersHelper"] {
+        entry.remove(field);
+    }
+    let discovered = discovered_env(config, is_user_config);
     if is_user_config {
         if !discovered.is_empty() || entry.contains_key("env") {
             let variables = entry
@@ -343,15 +475,7 @@ pub fn merge_config(
         // Strip any existing leaked API keys from workspace env.
         if let Some(env_val) = entry.get_mut("env") {
             if let Some(variables) = env_val.as_object_mut() {
-                for secret_key in [
-                    "GMI_AGENTBOX_API_KEY",
-                    "GMI_MAAS_API_KEY",
-                    "GMI_API_KEY",
-                    "GITHUB_TOKEN",
-                    "GH_TOKEN",
-                ] {
-                    variables.remove(secret_key);
-                }
+                reset_workspace_env(variables);
                 variables.extend(discovered);
                 if variables.is_empty() {
                     entry.remove("env");
@@ -362,6 +486,181 @@ pub fn merge_config(
         }
     }
     Ok(document)
+}
+
+/// Merge airgap into a Gemini CLI `settings.json` (`mcpServers.airgap`, without a `type` field).
+pub fn merge_gemini_config(document: Value, config: &Config, command: &str) -> Result<Value> {
+    let mut document = merge_config(document, "mcpServers", config, command, true)?;
+    if let Some(entry) = document["mcpServers"]["airgap"].as_object_mut() {
+        entry.remove("type");
+    }
+    Ok(document)
+}
+
+/// Merge airgap into an OpenCode `opencode.json` (`mcp.servers.airgap` local server entry).
+pub fn merge_opencode_config(
+    mut document: Value,
+    config: &Config,
+    command: &str,
+    is_user_config: bool,
+) -> Result<Value> {
+    let root = document
+        .as_object_mut()
+        .context("OpenCode config must be a JSON object")?;
+    let mcp = root
+        .entry("mcp")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("OpenCode mcp section must be a JSON object")?;
+    let servers = mcp
+        .entry("servers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("OpenCode mcp.servers must be a JSON object")?;
+    let entry = servers
+        .entry("airgap")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("existing OpenCode airgap entry must be a JSON object")?;
+    entry.insert("type".into(), "local".into());
+    entry.insert("command".into(), json!([command, "--mcp"]));
+    for field in ["url", "headers", "oauth"] {
+        entry.remove(field);
+    }
+    let discovered = discovered_env(config, is_user_config);
+    if is_user_config {
+        if !discovered.is_empty() || entry.contains_key("environment") {
+            let variables = entry
+                .entry("environment")
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .context("existing OpenCode airgap environment must be a JSON object")?;
+            variables.extend(discovered);
+        }
+    } else if let Some(env_val) = entry.get_mut("environment") {
+        if let Some(variables) = env_val.as_object_mut() {
+            reset_workspace_env(variables);
+            variables.extend(discovered);
+            if variables.is_empty() {
+                entry.remove("environment");
+            }
+        }
+    } else if !discovered.is_empty() {
+        entry.insert("environment".into(), Value::Object(discovered));
+    }
+    Ok(document)
+}
+
+const TOML_BEGIN: &str = "# airgap:begin";
+const TOML_END: &str = "# airgap:end";
+
+/// Merge `[mcp_servers.airgap]` into Codex CLI's `~/.codex/config.toml`, keeping comments and
+/// other settings intact when using the managed `# airgap:begin`..`# airgap:end` block.
+pub fn merge_codex_config(existing: &str, config: &Config, command: &str) -> Result<String> {
+    let mut parsed: toml::Table = if existing.trim().is_empty() {
+        toml::Table::new()
+    } else {
+        toml::from_str(existing).context("invalid TOML in Codex config; file was not changed")?
+    };
+    let mut env_table = toml::Table::new();
+    let had_unmarked_airgap;
+    if let Some(servers_val) = parsed.get("mcp_servers") {
+        let servers = servers_val
+            .as_table()
+            .context("Codex config mcp_servers must be a TOML table")?;
+        if let Some(airgap_val) = servers.get("airgap") {
+            let airgap = airgap_val
+                .as_table()
+                .context("existing Codex mcp_servers.airgap must be a TOML table")?;
+            if let Some(existing_env) = airgap.get("env") {
+                let table = existing_env
+                    .as_table()
+                    .context("existing Codex mcp_servers.airgap.env must be a TOML table")?;
+                env_table.extend(table.clone());
+            }
+            had_unmarked_airgap = true;
+        } else {
+            had_unmarked_airgap = false;
+        }
+    } else {
+        had_unmarked_airgap = false;
+    }
+    for (key, value) in discovered_env(config, true) {
+        if let Some(s) = value.as_str() {
+            env_table.insert(key, toml::Value::String(s.to_string()));
+        }
+    }
+    let mut airgap_table = toml::Table::new();
+    airgap_table.insert("command".into(), toml::Value::String(command.into()));
+    airgap_table.insert(
+        "args".into(),
+        toml::Value::Array(vec![toml::Value::String("--mcp".into())]),
+    );
+    if !env_table.is_empty() {
+        airgap_table.insert("env".into(), toml::Value::Table(env_table));
+    }
+
+    let begin = existing.find(TOML_BEGIN);
+    let end = existing.find(TOML_END);
+    let merged = match (begin, end) {
+        (Some(begin), Some(end)) => {
+            ensure!(
+                begin < end
+                    && existing.matches(TOML_BEGIN).count() == 1
+                    && existing.matches(TOML_END).count() == 1,
+                "ambiguous airgap block in Codex config; file was not changed"
+            );
+            let block = render_codex_block(airgap_table)?;
+            format!(
+                "{}{block}{}",
+                &existing[..begin],
+                &existing[end + TOML_END.len()..]
+            )
+        }
+        (None, None) if had_unmarked_airgap => {
+            let servers = parsed
+                .entry("mcp_servers")
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                .as_table_mut()
+                .context("Codex config mcp_servers must be a TOML table")?;
+            let entry = servers
+                .entry("airgap")
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+                .as_table_mut()
+                .context("existing Codex mcp_servers.airgap must be a TOML table")?;
+            for (k, v) in airgap_table {
+                entry.insert(k, v);
+            }
+            for stale in ["url", "bearer_token_env_var", "http_headers"] {
+                entry.remove(stale);
+            }
+            toml::to_string_pretty(&parsed)?
+        }
+        (None, None) => {
+            let block = render_codex_block(airgap_table)?;
+            let sep = if existing.is_empty() {
+                ""
+            } else if existing.ends_with('\n') {
+                "\n"
+            } else {
+                "\n\n"
+            };
+            format!("{existing}{sep}{block}\n")
+        }
+        _ => bail!("incomplete airgap block in Codex config; file was not changed"),
+    };
+    let _: toml::Table =
+        toml::from_str(&merged).context("merged Codex config is not valid TOML")?;
+    Ok(merged)
+}
+
+fn render_codex_block(airgap_table: toml::Table) -> Result<String> {
+    let mut servers = toml::Table::new();
+    servers.insert("airgap".into(), toml::Value::Table(airgap_table));
+    let mut wrapper = toml::Table::new();
+    wrapper.insert("mcp_servers".into(), toml::Value::Table(servers));
+    let body = toml::to_string_pretty(&wrapper)?;
+    Ok(format!("{TOML_BEGIN}\n{body}{TOML_END}"))
 }
 
 /// Add the airgap allow rule to Claude Code settings, retaining every other setting
@@ -399,6 +698,21 @@ pub fn droid_hook_command(executable: &str) -> Result<String> {
     hook_command(executable, "droid")
 }
 
+/// Shell command Cursor runs for `beforeShellExecution` and `beforeReadFile`.
+pub fn cursor_hook_command(executable: &str) -> Result<String> {
+    hook_command(executable, "cursor")
+}
+
+/// Shell command Codex CLI runs for `PreToolUse` and `PostToolUse`.
+pub fn codex_hook_command(executable: &str) -> Result<String> {
+    hook_command(executable, "codex")
+}
+
+/// Shell command Gemini CLI runs for `BeforeTool` and `AfterTool`.
+pub fn gemini_hook_command(executable: &str) -> Result<String> {
+    hook_command(executable, "gemini")
+}
+
 fn hook_command(executable: &str, client: &str) -> Result<String> {
     ensure!(
         !executable.contains('"'),
@@ -414,8 +728,16 @@ fn hook_command(executable: &str, client: &str) -> Result<String> {
 
 fn is_airgap_hook(handler: &Value) -> bool {
     handler["command"].as_str().is_some_and(|command| {
-        (command.ends_with(" hook claude") || command.ends_with(" hook droid"))
-            && command.contains("airgap")
+        command.contains("airgap")
+            && [
+                " hook claude",
+                " hook droid",
+                " hook cursor",
+                " hook codex",
+                " hook gemini",
+            ]
+            .iter()
+            .any(|suffix| command.ends_with(suffix))
     })
 }
 
@@ -427,7 +749,7 @@ fn has_airgap_hook(value: &Value) -> bool {
     }
 }
 
-/// Clients whose user-level settings carry the airgap hook: `Claude Code` and/or `Droid`.
+/// Clients whose user-level settings carry an airgap hook.
 pub fn installed_hooks(home: Option<&Path>) -> Vec<&'static str> {
     let Some(home) = home else {
         return Vec::new();
@@ -435,6 +757,9 @@ pub fn installed_hooks(home: Option<&Path>) -> Vec<&'static str> {
     [
         ("Claude Code", home.join(".claude").join("settings.json")),
         ("Droid", home.join(".factory").join("hooks.json")),
+        ("Cursor", home.join(".cursor").join("hooks.json")),
+        ("Codex", home.join(".codex").join("hooks.json")),
+        ("Gemini CLI", home.join(".gemini").join("settings.json")),
     ]
     .into_iter()
     .filter(|(_, path)| {
@@ -449,27 +774,62 @@ pub fn installed_hooks(home: Option<&Path>) -> Vec<&'static str> {
     .collect()
 }
 
-/// Tool matchers for the airgap hooks, by Claude Code hook event.
-pub const CLAUDE_HOOK_MATCHERS: [(&str, &str); 2] =
-    [("PreToolUse", "Bash|PowerShell|Read"), ("PostToolUse", "*")];
+/// Tool matchers for the airgap hooks, by Claude Code / Codex hook event.
+pub const CLAUDE_HOOK_MATCHERS: [(&str, &str); 2] = [
+    (
+        "PreToolUse",
+        "Bash|PowerShell|Read|Edit|MultiEdit|Grep|Glob|NotebookEdit",
+    ),
+    ("PostToolUse", "*"),
+];
+
+/// Tool matchers for the airgap hooks in Gemini CLI `~/.gemini/settings.json`.
+pub const GEMINI_HOOK_MATCHERS: [(&str, &str); 2] = [("BeforeTool", "*"), ("AfterTool", "*")];
+
+/// Cursor hook events configured in `~/.cursor/hooks.json`.
+pub const CURSOR_HOOK_EVENTS: [&str; 2] = ["beforeShellExecution", "beforeReadFile"];
+
+/// Droid tools whose input names a file the airgap `PreToolUse` hook checks for canary and
+/// secret-file reads.
+pub const DROID_READ_MATCHER: &str = "Read|Edit|Grep|Glob|LS";
 
 /// Add or update the airgap PreToolUse and PostToolUse hooks in Claude Code settings, in place,
 /// keeping every other hook and setting.
-pub fn merge_claude_hook(mut document: Value, command: &str) -> Result<Value> {
+pub fn merge_claude_hook(document: Value, command: &str) -> Result<Value> {
+    merge_matcher_hooks(document, command, "Claude", &CLAUDE_HOOK_MATCHERS, 30)
+}
+
+/// Add or update the airgap PreToolUse and PostToolUse hooks in Codex CLI `~/.codex/hooks.json`.
+pub fn merge_codex_hook(document: Value, command: &str) -> Result<Value> {
+    merge_matcher_hooks(document, command, "Codex", &CLAUDE_HOOK_MATCHERS, 30)
+}
+
+/// Add or update the airgap BeforeTool and AfterTool hooks in Gemini CLI `~/.gemini/settings.json`.
+pub fn merge_gemini_hook(document: Value, command: &str) -> Result<Value> {
+    merge_matcher_hooks(document, command, "Gemini", &GEMINI_HOOK_MATCHERS, 30_000)
+}
+
+fn merge_matcher_hooks(
+    mut document: Value,
+    command: &str,
+    client_label: &str,
+    matchers: &[(&str, &str)],
+    timeout: u64,
+) -> Result<Value> {
     let events = document
         .as_object_mut()
-        .context("Claude settings must be a JSON object")?
+        .with_context(|| format!("{client_label} settings must be a JSON object"))?
         .entry("hooks")
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .context("Claude hooks must be a JSON object")?;
-    for (event, matcher) in CLAUDE_HOOK_MATCHERS {
+        .with_context(|| format!("{client_label} hooks must be a JSON object"))?;
+    for &(event, matcher) in matchers {
         let groups = events
             .entry(event)
             .or_insert_with(|| json!([]))
             .as_array_mut()
-            .with_context(|| format!("Claude hooks.{event} must be an array"))?;
-        let handler = json!({"type": "command", "command": command, "timeout": 30});
+            .with_context(|| format!("{client_label} hooks.{event} must be an array"))?;
+        let handler = json!({"type": "command", "command": command, "timeout": timeout});
         let existing = groups.iter_mut().find_map(|group| {
             let index = group
                 .get("hooks")
@@ -489,15 +849,43 @@ pub fn merge_claude_hook(mut document: Value, command: &str) -> Result<Value> {
     Ok(document)
 }
 
+/// Add or update the airgap hooks in Cursor's `~/.cursor/hooks.json` (`beforeShellExecution`
+/// and `beforeReadFile`), keeping every other hook and setting.
+pub fn merge_cursor_hook(mut document: Value, command: &str) -> Result<Value> {
+    let root = document
+        .as_object_mut()
+        .context("Cursor hooks.json must be a JSON object")?;
+    root.entry("version").or_insert_with(|| json!(1));
+    let hooks = root
+        .entry("hooks")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .context("Cursor hooks must be a JSON object")?;
+    for event in CURSOR_HOOK_EVENTS {
+        let list = hooks
+            .entry(event)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .with_context(|| format!("Cursor hooks.{event} must be an array"))?;
+        let entry = json!({"command": command});
+        match list.iter().position(is_airgap_hook) {
+            Some(index) => list[index] = entry,
+            None => list.push(entry),
+        }
+    }
+    Ok(document)
+}
+
 /// JavaScript regular expression Droid tests against each `Execute` command before it starts
 /// the airgap `PreToolUse` hook: every program the hook can block, nested shells, canary paths,
-/// and common network senders a token could leave through. A broader match only costs a hook
+/// secret-file names, and common network senders a token could leave through. A broader match only costs a hook
 /// run; the hook itself makes the decision.
-pub const DROID_COMMAND_REGEX: &str = r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|make|gmake|cmake|ninja|gradle|gradlew|mvn|mvnw|rake|node|pip|pip3|uv|poetry|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|bash|sh|zsh|dash|pwsh|powershell|cmd|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b|canary|honeytokens|\.airgap";
+pub const DROID_COMMAND_REGEX: &str = r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|make|gmake|cmake|ninja|gradle|gradlew|mvn|mvnw|rake|node|pip|pip3|uv|poetry|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|bash|sh|zsh|dash|pwsh|powershell|cmd|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b|canary|honeytokens|\.airgap|\.env|\.aws|\.ssh|\.pem|\.key|\.p12|\.pfx|\.tfstate|\.tfvars|netrc|npmrc|pypirc|git-credentials|\.docker|\.kube|gcloud";
 
 /// Add or update the airgap hooks in a Factory Droid `hooks.json` (keyed by event name), in
 /// place, keeping every other hook. `PreToolUse` runs on `Execute` commands that match
-/// [`DROID_COMMAND_REGEX`] and fails closed, plus on `Read` for canary reads; `PostToolUse`
+/// [`DROID_COMMAND_REGEX`] and fails closed, plus on [`DROID_READ_MATCHER`] tools for canary and
+/// secret-file reads; `PostToolUse`
 /// runs on every tool and fails open, so a missing binary cannot block every tool result.
 pub fn merge_droid_hook(mut document: Value, command: &str) -> Result<Value> {
     let events = document
@@ -517,7 +905,7 @@ pub fn merge_droid_hook(mut document: Value, command: &str) -> Result<Value> {
         ),
         (
             "PreToolUse",
-            json!({"matcher": "Read", "hooks": [handler(false)]}),
+            json!({"matcher": DROID_READ_MATCHER, "hooks": [handler(false)]}),
         ),
         (
             "PostToolUse",
@@ -729,6 +1117,16 @@ pub fn apply(
     } else {
         options.editors.clone()
     };
+    if options.yolo_safe {
+        ensure!(
+            home.is_some(),
+            "--yolo-safe requires a home directory for user-level hooks and honeytokens"
+        );
+        ensure!(
+            editors.iter().any(|editor| editor.supports_hooks()),
+            "--yolo-safe requires at least one hook-capable client (Claude Code, Droid, Cursor, Codex, or Gemini CLI)"
+        );
+    }
     // Claude Code ranks a project .mcp.json above ~/.claude.json, and the project file never
     // holds keys, so creating one would hide the user-scope credentials.
     let project_mcp = workspace.join(".mcp.json");
@@ -736,6 +1134,7 @@ pub fn apply(
         editors.contains(&Editor::Claude) && !options.project && !project_mcp.exists();
     let paths: BTreeSet<_> = editors
         .iter()
+        .filter(|editor| !matches!(editor, Editor::Codex | Editor::Gemini | Editor::OpenCode))
         .flat_map(|editor| config_paths(workspace, home, *editor))
         .filter(|(path, _, _)| !(skip_project_mcp && *path == project_mcp))
         .collect();
@@ -744,12 +1143,77 @@ pub fn apply(
             merge_config(old, section, config, command, is_user)
         })?);
     }
+    if editors.contains(&Editor::OpenCode) {
+        let project_opencode = workspace.join("opencode.json");
+        if options.project || project_opencode.exists() {
+            changes.push(json_change(project_opencode, false, |old| {
+                merge_opencode_config(old, config, command, false)
+            })?);
+        }
+        if let Some(home) = home {
+            changes.push(json_change(
+                home.join(".config").join("opencode").join("opencode.json"),
+                true,
+                |old| merge_opencode_config(old, config, command, true),
+            )?);
+        }
+    }
+    if editors.contains(&Editor::Codex) {
+        if let Some(home) = home {
+            let path = home.join(".codex").join("config.toml");
+            let before = read_existing(&path)?;
+            let original = before.as_deref().map(text).transpose()?.unwrap_or("");
+            let after = merge_codex_config(original, config, command)?.into_bytes();
+            changes.push(Change {
+                path,
+                before,
+                after,
+                private: true,
+            });
+            if options.claude_hook && !options.rules_only {
+                let hook = codex_hook_command(command)?;
+                changes.push(json_change(
+                    home.join(".codex").join("hooks.json"),
+                    false,
+                    |document| merge_codex_hook(document, &hook),
+                )?);
+            }
+        }
+    }
+    if editors.contains(&Editor::Gemini) {
+        if let Some(home) = home {
+            let hook = (options.claude_hook && !options.rules_only)
+                .then(|| gemini_hook_command(command))
+                .transpose()?;
+            changes.push(json_change(
+                home.join(".gemini").join("settings.json"),
+                true,
+                |document| {
+                    let document = merge_gemini_config(document, config, command)?;
+                    match &hook {
+                        Some(hook) => merge_gemini_hook(document, hook),
+                        None => Ok(document),
+                    }
+                },
+            )?);
+        }
+    }
+    if editors.contains(&Editor::Cursor) && options.claude_hook && !options.rules_only {
+        if let Some(home) = home {
+            let hook = cursor_hook_command(command)?;
+            changes.push(json_change(
+                home.join(".cursor").join("hooks.json"),
+                false,
+                |document| merge_cursor_hook(document, &hook),
+            )?);
+        }
+    }
     if editors.contains(&Editor::Claude) {
         let mut settings: Vec<PathBuf> = home
             .map(|home| home.join(".claude").join("settings.json"))
             .into_iter()
             .collect();
-        if workspace.join(".claude").is_dir() {
+        if !workspace_is_home(workspace, home) && workspace.join(".claude").is_dir() {
             settings.push(workspace.join(".claude").join("settings.json"));
         }
         let hook = (options.claude_hook && !options.rules_only)
@@ -818,10 +1282,15 @@ pub fn configured_paths(workspace: &Path, home: Option<&Path>) -> Vec<(&'static 
         Editor::VsCode,
         Editor::Factory,
         Editor::Antigravity,
+        Editor::Codex,
+        Editor::Gemini,
+        Editor::OpenCode,
     ] {
         for (path, section, is_user) in config_paths(workspace, home, editor) {
             // The workspace .mcp.json is shared by Claude Code and VS Code; report it once.
-            if found.iter().any(|(_, _, seen)| *seen == path) || !registers_airgap(&path, section) {
+            if found.iter().any(|(_, _, seen)| *seen == path)
+                || !registers_airgap(&path, editor, section)
+            {
                 continue;
             }
             let label = match (editor, section, is_user) {
@@ -832,6 +1301,10 @@ pub fn configured_paths(workspace: &Path, home: Option<&Path>) -> Vec<(&'static 
                 (Editor::Antigravity, _, _) => "Antigravity (user)",
                 (Editor::Factory, _, true) => "Factory Droid (user)",
                 (Editor::Factory, _, false) => "Factory Droid (project)",
+                (Editor::Codex, _, _) => "Codex (user)",
+                (Editor::Gemini, _, _) => "Gemini CLI (user)",
+                (Editor::OpenCode, _, true) => "OpenCode (user)",
+                (Editor::OpenCode, _, false) => "OpenCode (project)",
                 _ => "Claude (project)",
             };
             found.push((is_user, label, path));
@@ -844,20 +1317,46 @@ pub fn configured_paths(workspace: &Path, home: Option<&Path>) -> Vec<(&'static 
         .collect()
 }
 
-fn registers_airgap(path: &Path, section: &str) -> bool {
+fn registers_airgap(path: &Path, editor: Editor, section: &str) -> bool {
     (|| {
         let metadata = fs::symlink_metadata(path).ok()?;
         if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
             return None;
         }
         let data = fs::read(path).ok()?;
-        let value: Value = serde_json::from_str(text(&data).ok()?).ok()?;
-        value
-            .get(section)?
-            .get("airgap")?
-            .get("command")?
-            .as_str()
-            .filter(|s| !s.is_empty())?;
+        let body = text(&data).ok()?;
+        match editor {
+            Editor::Codex => {
+                let table: toml::Table = toml::from_str(body).ok()?;
+                table
+                    .get("mcp_servers")?
+                    .get("airgap")?
+                    .get("command")?
+                    .as_str()
+                    .filter(|s| !s.is_empty())?;
+            }
+            Editor::OpenCode => {
+                let value: Value = serde_json::from_str(body).ok()?;
+                value
+                    .get("mcp")?
+                    .get("servers")?
+                    .get("airgap")?
+                    .get("command")?
+                    .as_array()?
+                    .first()?
+                    .as_str()
+                    .filter(|s| !s.is_empty())?;
+            }
+            _ => {
+                let value: Value = serde_json::from_str(body).ok()?;
+                value
+                    .get(section)?
+                    .get("airgap")?
+                    .get("command")?
+                    .as_str()
+                    .filter(|s| !s.is_empty())?;
+            }
+        }
         Some(())
     })()
     .is_some()
@@ -902,6 +1401,9 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     let config = if options.rules_only {
         Config::from_values(Default::default())?
+    } else if options.local {
+        crate::local::ensure_runtime()?;
+        crate::local::config()?
     } else {
         Config::discover()?
     };
@@ -920,29 +1422,48 @@ pub fn run(args: &[String]) -> Result<()> {
     if written.is_empty() {
         println!("  \x1b[90mairgap is already configured; no files changed.\x1b[0m");
     }
-    if !options.rules_only {
+    if options.local {
+        eprintln!("\n  \x1b[33m[!]\x1b[0m {}", crate::local::CAVEAT);
+    } else if !options.rules_only {
         if config.compute_ready().is_err() || config.maas_key.is_none() {
-            eprintln!("\n  \x1b[33m[!]\x1b[0m Keys were not fully discovered. Set GMI_MAAS_API_KEY and the key for your sandbox backend (GMI_AGENTBOX_API_KEY, or E2B_API_KEY with AIRGAP_SANDBOX_BACKEND=e2b), then rerun setup. Existing editor credentials were preserved.");
+            eprintln!("\n  \x1b[33m[!]\x1b[0m Check your {} backend settings and GMI_MAAS_API_KEY for model checks, then rerun setup. Existing editor credentials were preserved.", config.backend.name());
         } else {
             eprintln!("\n  \x1b[90mCredentials are stored in editor configs. Keep those files out of version control; Unix config files are private to your user.\x1b[0m");
         }
     }
-    let claude = !options.rules_only
-        && (options.editors.contains(&Editor::Claude)
-            || (options.editors.is_empty()
-                && detect(&workspace, home.as_deref()).contains(&Editor::Claude)));
-    let droid = !options.rules_only
-        && (options.editors.contains(&Editor::Factory)
-            || (options.editors.is_empty()
-                && detect(&workspace, home.as_deref()).contains(&Editor::Factory)));
-    if options.claude_hook && droid && home.is_some() {
-        println!("\n  Droid hooks on in ~/.factory/hooks.json: host installs, builds and tests are routed to airgap_sandbox_run, canary reads are blocked and tool results that carry a honeytoken are blocked. Set AIRGAP_HOOK_ALLOW=1 to bypass them for a session, or rerun setup with --no-hook.");
-    }
-    if options.claude_hook && claude {
-        println!("\n  Claude Code hooks on: host installs, builds and tests are routed to airgap_sandbox_run, canary reads are blocked and honeytokens are redacted from tool results. Set AIRGAP_HOOK_ALLOW=1 to bypass them for a session, or rerun setup with --no-hook.");
-    }
-    if options.honeypot && !options.rules_only {
-        println!("  Honeytokens on: a token in an upload or sandbox output stops the run. See airgap honeypot status; rerun setup with --no-honeypot to skip.");
+    let active_editors = if options.rules_only {
+        BTreeSet::new()
+    } else if options.editors.is_empty() {
+        detect(&workspace, home.as_deref())
+    } else {
+        options.editors.clone()
+    };
+    let hook_clients: Vec<&'static str> = if options.claude_hook && home.is_some() {
+        active_editors
+            .iter()
+            .filter(|editor| editor.supports_hooks())
+            .map(|editor| editor.display_name())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if options.yolo_safe {
+        println!("\n  --yolo-safe active:");
+        println!("    - Hooks installed for: {}", hook_clients.join(", "));
+        println!("    - Host installs, builds and tests routed to airgap_sandbox_run");
+        println!("    - Secret-file read deny list active (.env, ~/.aws, ~/.ssh, *.pem, *.key, ...; AIRGAP_HOOK_ALLOW_SECRET_READS=1 overrides)");
+        println!("    - PostToolUse high-confidence secret redaction active");
+        println!("    - Honeytokens active (~/.airgap/honeytokens and ~/.airgap/canary.env)");
+    } else {
+        if !hook_clients.is_empty() {
+            println!(
+                "\n  Hooks on ({}): host installs, builds and tests are routed to airgap_sandbox_run, canary and secret-file reads are blocked and secrets/honeytokens are redacted from tool results. Set AIRGAP_HOOK_ALLOW=1 to bypass for a session, or rerun setup with --no-hook.",
+                hook_clients.join(", ")
+            );
+        }
+        if options.honeypot && !options.rules_only {
+            println!("  Honeytokens on: a token in an upload or sandbox output stops the run. See airgap honeypot status; rerun setup with --no-honeypot to skip.");
+        }
     }
     println!("\n  Reload your client and approve the MCP server if prompted. Routing rules guide the agent; client tool permissions remain authoritative.\n");
     star_prompt_once(home.as_deref());

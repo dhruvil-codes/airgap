@@ -1,4 +1,12 @@
+mod formats;
+mod reputation;
+
+use std::sync::LazyLock;
+
+pub use reputation::{DEFAULT_NPM_REGISTRY_URL, MAX_REPUTATION_LOOKUPS};
+
 use anyhow::{Context, Result};
+use futures_util::{stream, StreamExt};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
@@ -6,6 +14,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_OSV_QUERIES: usize = 200;
 /// Querybatch returns IDs only, so severity needs one lookup per advisory.
 pub const MAX_ADVISORY_LOOKUPS: usize = 50;
+pub(super) const METADATA_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Copy, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -14,12 +23,27 @@ pub enum ManifestType {
     Npm,
     Python,
     Cargo,
+    #[serde(rename = "package-lock")]
+    NpmLock,
+    #[serde(rename = "pnpm-lock")]
+    PnpmLock,
+    #[serde(rename = "yarn-lock")]
+    YarnLock,
+    Pyproject,
+    #[serde(rename = "uv-lock")]
+    UvLock,
+    Makefile,
+    #[serde(rename = "github-workflow")]
+    GithubWorkflow,
 }
 
 #[derive(Clone, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SupplyRequest {
-    /// Manifest format: "npm" for package.json, "python" for requirements.txt, "cargo" for Cargo.toml.
+    /// Manifest format: "npm" (package.json), "python" (requirements.txt), "cargo" (Cargo.toml),
+    /// "package-lock" (package-lock.json or npm-shrinkwrap.json), "pnpm-lock" (pnpm-lock.yaml),
+    /// "yarn-lock" (yarn.lock), "pyproject" (pyproject.toml), "uv-lock" (uv.lock), "makefile"
+    /// (Makefile) or "github-workflow" (.github/workflows/*.yml).
     pub manifest_type: ManifestType,
     /// Full raw text of the manifest file (not a path). Parsed locally; nothing is sent unless `osv` is true.
     pub manifest_content: String,
@@ -30,16 +54,21 @@ pub struct SupplyRequest {
     /// For Cargo, whether a build.rs file exists beside this Cargo.toml. Omit if unknown.
     #[serde(default)]
     pub cargo_build_rs: Option<bool>,
+    /// For npm package.json, also check the npm registry (default: false): versions or packages
+    /// published in the last 7 days, install scripts the previous version lacked, and publishers
+    /// who did not maintain the previous version. Sends only package names to the registry.
+    #[serde(default)]
+    pub reputation: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RiskScore {
     Low,
     High,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SupplyResult {
     pub risk_score: RiskScore,
     pub flagged_scripts: Vec<String>,
@@ -55,7 +84,7 @@ pub struct SupplyResult {
     pub osv_queries: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Advisory {
     pub ecosystem: String,
     pub package: String,
@@ -192,6 +221,15 @@ pub fn audit_with_context(
                 }
             }
         }
+        ManifestType::NpmLock => formats::package_lock(&request.manifest_content, &mut flagged)?,
+        ManifestType::PnpmLock => formats::pnpm_lock(&request.manifest_content, &mut flagged)?,
+        ManifestType::YarnLock => formats::yarn_lock(&request.manifest_content, &mut flagged)?,
+        ManifestType::Pyproject => formats::pyproject(&request.manifest_content, &mut flagged)?,
+        ManifestType::UvLock => formats::uv_lock(&request.manifest_content, &mut flagged)?,
+        ManifestType::Makefile => formats::makefile(&request.manifest_content, &mut flagged),
+        ManifestType::GithubWorkflow => {
+            formats::github_workflow(&request.manifest_content, &mut flagged)
+        }
     }
     Ok(SupplyResult {
         risk_score: if flagged.is_empty() { RiskScore::Low } else { RiskScore::High },
@@ -208,97 +246,203 @@ pub fn audit_with_context(
 }
 
 /// Runs the local heuristics, then optionally queries OSV.dev for exact pinned versions.
-/// A failed query is an error, never a silent partial result.
 pub async fn audit_with_osv(
     client: &reqwest::Client,
     api_base: &str,
     request: SupplyRequest,
 ) -> Result<SupplyResult> {
+    audit_online(client, api_base, DEFAULT_NPM_REGISTRY_URL, request).await
+}
+
+/// Local heuristics plus the OSV.dev and npm registry lookups the request opts into.
+pub async fn audit_online(
+    client: &reqwest::Client,
+    api_base: &str,
+    npm_registry: &str,
+    request: SupplyRequest,
+) -> Result<SupplyResult> {
     let mut result = audit(request.clone())?;
+    if request.reputation {
+        match request.manifest_type {
+            ManifestType::Npm => {
+                let outcome = reputation::npm_reputation(
+                    client,
+                    npm_registry,
+                    &request.manifest_content,
+                    chrono::Utc::now(),
+                )
+                .await?;
+                if !outcome.flags.is_empty() {
+                    result.risk_score = RiskScore::High;
+                    result.flagged_scripts.extend(outcome.flags);
+                }
+                result.limitations.push_str(&format!(
+                    " Reputation: {} npm registry lookups.{}",
+                    outcome.queries, outcome.notes
+                ));
+            }
+            _ => result
+                .limitations
+                .push_str(" Reputation checks support npm package.json only, so none were run."),
+        }
+    }
     if !request.osv {
         return Ok(result);
     }
-    let (dependencies, skipped) = pinned_dependencies(&request)?;
+    let outcome = osv_lookup(client, api_base, &request).await?;
     result.osv_scanned = true;
-    result.osv_queries = dependencies.len().min(MAX_OSV_QUERIES);
+    result.osv_queries = outcome.queries;
+    result.limitations.push_str(&outcome.notes);
+    if !outcome.advisories.is_empty() {
+        result.risk_score = RiskScore::High;
+        for advisory in &outcome.advisories {
+            result.flagged_scripts.push(advisory.flag());
+        }
+        result.limitations.push_str(
+            " OSV advisories cover exact pinned versions only and are reported, not resolved.",
+        );
+    }
+    result.advisories = outcome.advisories;
+    Ok(result)
+}
+
+impl Advisory {
+    pub fn flag(&self) -> String {
+        format!(
+            "osv {} {} {}: {} ({})",
+            self.ecosystem, self.package, self.version, self.id, self.severity
+        )
+    }
+
+    /// OpenSSF malicious-package reports, as opposed to vulnerabilities.
+    pub fn is_malicious_package(&self) -> bool {
+        self.id.starts_with("MAL-")
+    }
+}
+
+/// Advisories for the manifest's exact pinned versions, without the local heuristics.
+pub struct OsvOutcome {
+    pub advisories: Vec<Advisory>,
+    /// Pinned dependencies sent to OSV.dev.
+    pub queries: usize,
+    /// Limitation notes, each starting with a space.
+    pub notes: String,
+}
+
+/// Queries OSV.dev for exact pinned versions. A failed query is an error, never a silent partial
+/// result.
+pub async fn osv_lookup(
+    client: &reqwest::Client,
+    api_base: &str,
+    request: &SupplyRequest,
+) -> Result<OsvOutcome> {
+    let slots = tokio::sync::Semaphore::new(METADATA_CONCURRENCY);
+    let mut outcome = osv_batch(client, api_base, request, &slots).await?;
+    osv_details(client, api_base, &mut outcome, &slots).await?;
+    Ok(outcome)
+}
+
+pub(super) async fn osv_batch(
+    client: &reqwest::Client,
+    api_base: &str,
+    request: &SupplyRequest,
+    slots: &tokio::sync::Semaphore,
+) -> Result<OsvOutcome> {
+    let (dependencies, skipped) = pinned_dependencies(request)?;
+    let mut notes = String::new();
+    let queries = dependencies.len().min(MAX_OSV_QUERIES);
     if skipped > 0 {
-        result.limitations.push_str(&format!(
+        notes.push_str(&format!(
             " OSV: {skipped} dependencies without an exact pinned version or a valid name were skipped."
         ));
     }
     if dependencies.is_empty() {
-        result
-            .limitations
-            .push_str(" OSV: no exact pinned versions were found, so no advisories were queried.");
-        return Ok(result);
+        notes.push_str(" OSV: no exact pinned versions were found, so no advisories were queried.");
+        return Ok(OsvOutcome {
+            advisories: Vec::new(),
+            queries,
+            notes,
+        });
     }
-    let limit = dependencies.len().min(MAX_OSV_QUERIES);
+    let limit = queries;
     if dependencies.len() > limit {
-        result.limitations.push_str(&format!(
+        notes.push_str(&format!(
             " OSV: queried the first {limit} of {} pinned dependencies.",
             dependencies.len()
         ));
     }
     let dependencies = &dependencies[..limit];
-    let ids = query_batch(client, api_base, dependencies).await?;
-    let mut unique = std::collections::BTreeSet::new();
-    for id in ids.iter().flatten() {
-        unique.insert(id.as_str());
-    }
-    let mut details = std::collections::BTreeMap::new();
-    let mut unresolved = 0usize;
-    // Bound the detail fan-out in both count and time.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    for id in unique {
-        if details.len() >= MAX_ADVISORY_LOOKUPS || std::time::Instant::now() >= deadline {
-            unresolved += 1;
-            continue;
-        }
-        details.insert(id.to_owned(), advisory_detail(client, api_base, id).await?);
-    }
+    let ids = {
+        let _slot = slots.acquire().await?;
+        query_batch(client, api_base, dependencies).await?
+    };
     let mut advisories = Vec::new();
-    for (index, dependency) in dependencies.iter().enumerate() {
-        for id in &ids[index] {
-            let (severity, summary) = details
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| ("unknown".into(), None));
+    for (dependency, ids) in dependencies.iter().zip(ids) {
+        for id in ids {
+            validate_advisory_id(&id)?;
             advisories.push(Advisory {
                 ecosystem: dependency.ecosystem.into(),
                 package: dependency.name.clone(),
                 version: dependency.version.clone(),
-                id: id.clone(),
-                severity,
-                summary,
+                id,
+                severity: "unknown".into(),
+                summary: None,
             });
         }
     }
     advisories
         .sort_by(|a, b| (&a.package, &a.version, &a.id).cmp(&(&b.package, &b.version, &b.id)));
     advisories.dedup_by(|a, b| a.package == b.package && a.version == b.version && a.id == b.id);
-    if !advisories.is_empty() {
-        result.risk_score = RiskScore::High;
-        for advisory in &advisories {
-            result.flagged_scripts.push(format!(
-                "osv {} {} {}: {} ({})",
-                advisory.ecosystem,
-                advisory.package,
-                advisory.version,
-                advisory.id,
-                advisory.severity
-            ));
+    Ok(OsvOutcome {
+        advisories,
+        queries,
+        notes,
+    })
+}
+
+pub(super) async fn osv_details(
+    client: &reqwest::Client,
+    api_base: &str,
+    outcome: &mut OsvOutcome,
+    slots: &tokio::sync::Semaphore,
+) -> Result<()> {
+    let unique: std::collections::BTreeSet<_> =
+        outcome.advisories.iter().map(|a| a.id.as_str()).collect();
+    let mut details = std::collections::BTreeMap::new();
+    let unique_count = unique.len();
+    // Bound the detail fan-out in both count and time.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let pending: Vec<_> = unique
+        .into_iter()
+        .take(MAX_ADVISORY_LOOKUPS)
+        .map(str::to_owned)
+        .collect();
+    let pending = pending
+        .into_iter()
+        .take_while(|_| std::time::Instant::now() < deadline);
+    let mut lookups = stream::iter(pending)
+        .map(|id| async move {
+            let _slot = slots.acquire().await?;
+            let detail = advisory_detail(client, api_base, &id).await?;
+            Ok::<_, anyhow::Error>((id, detail))
+        })
+        .buffered(METADATA_CONCURRENCY);
+    while let Some(result) = lookups.next().await {
+        let (id, detail) = result?;
+        details.insert(id, detail);
+    }
+    let unresolved = unique_count - details.len();
+    for advisory in &mut outcome.advisories {
+        if let Some(detail) = details.get(&advisory.id) {
+            (advisory.severity, advisory.summary) = detail.clone();
         }
-        result.limitations.push_str(
-            " OSV advisories cover exact pinned versions only and are reported, not resolved.",
-        );
     }
     if unresolved > 0 {
-        result.limitations.push_str(&format!(
+        outcome.notes.push_str(&format!(
             " OSV: {unresolved} advisory IDs were not looked up within the {MAX_ADVISORY_LOOKUPS}-lookup or 30-second limit; their severity is unknown."
         ));
     }
-    result.advisories = advisories;
-    Ok(result)
+    Ok(())
 }
 
 async fn query_batch(
@@ -357,17 +501,21 @@ async fn query_batch(
         .collect())
 }
 
-async fn advisory_detail(
-    client: &reqwest::Client,
-    api_base: &str,
-    id: &str,
-) -> Result<(String, Option<String>)> {
+fn validate_advisory_id(id: &str) -> Result<()> {
     anyhow::ensure!(
         !id.is_empty()
             && id.len() <= 64
             && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
         "OSV returned an invalid advisory id"
     );
+    Ok(())
+}
+
+async fn advisory_detail(
+    client: &reqwest::Client,
+    api_base: &str,
+    id: &str,
+) -> Result<(String, Option<String>)> {
     let response = client
         .get(format!("{api_base}/v1/vulns/{id}"))
         .timeout(std::time::Duration::from_secs(20))
@@ -440,33 +588,11 @@ fn pinned_dependencies(request: &SupplyRequest) -> Result<(Vec<Dependency>, usiz
                 }
             }
         }
-        ManifestType::Python => {
-            for line in request.manifest_content.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') || line.starts_with('-') {
-                    continue;
-                }
-                let line = line.split(';').next().unwrap_or(line).trim();
-                let Some((name, version)) = line.split_once("==") else {
-                    skipped += 1;
-                    continue;
-                };
-                let Some(name) = python_requirement_name(name.trim()) else {
-                    skipped += 1;
-                    continue;
-                };
-                let version = version.trim();
-                if pinned_version(version) && valid_name(name) {
-                    dependencies.push(Dependency {
-                        ecosystem: "PyPI",
-                        name: normalize(&ManifestType::Python, name),
-                        version: version.into(),
-                    });
-                } else {
-                    skipped += 1;
-                }
-            }
-        }
+        ManifestType::Python => python_pins(
+            request.manifest_content.lines(),
+            &mut dependencies,
+            &mut skipped,
+        ),
         ManifestType::Cargo => {
             let manifest: toml::Value =
                 toml::from_str(&request.manifest_content).context("invalid Cargo.toml")?;
@@ -475,10 +601,56 @@ fn pinned_dependencies(request: &SupplyRequest) -> Result<(Vec<Dependency>, usiz
                 collect_cargo_dependencies(workspace, &mut dependencies, &mut skipped);
             }
         }
+        ManifestType::NpmLock => {
+            formats::package_lock_pins(&request.manifest_content, &mut dependencies, &mut skipped)?
+        }
+        ManifestType::Pyproject => {
+            formats::pyproject_pins(&request.manifest_content, &mut dependencies, &mut skipped)?
+        }
+        ManifestType::UvLock => {
+            formats::uv_lock_pins(&request.manifest_content, &mut dependencies, &mut skipped)?
+        }
+        ManifestType::PnpmLock
+        | ManifestType::YarnLock
+        | ManifestType::Makefile
+        | ManifestType::GithubWorkflow => {}
     }
     dependencies.sort();
     dependencies.dedup();
     Ok((dependencies, skipped))
+}
+
+/// Exact `==` pins from PEP 508 requirement lines.
+fn python_pins<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    dependencies: &mut Vec<Dependency>,
+    skipped: &mut usize,
+) {
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('-') {
+            continue;
+        }
+        let line = line.split(';').next().unwrap_or(line).trim();
+        let Some((name, version)) = line.split_once("==") else {
+            *skipped += 1;
+            continue;
+        };
+        let Some(name) = python_requirement_name(name.trim()) else {
+            *skipped += 1;
+            continue;
+        };
+        let version = version.trim();
+        if pinned_version(version) && valid_name(name) {
+            dependencies.push(Dependency {
+                ecosystem: "PyPI",
+                name: normalize(&ManifestType::Python, name),
+                version: version.into(),
+            });
+        } else {
+            *skipped += 1;
+        }
+    }
 }
 
 fn collect_cargo_dependencies(
@@ -638,9 +810,14 @@ fn dangerous(value: &str) -> bool {
 fn normalize(manifest_type: &ManifestType, name: &str) -> String {
     let name = name.trim().to_ascii_lowercase();
     match manifest_type {
-        ManifestType::Npm => name,
+        ManifestType::Npm
+        | ManifestType::NpmLock
+        | ManifestType::PnpmLock
+        | ManifestType::YarnLock
+        | ManifestType::Makefile
+        | ManifestType::GithubWorkflow => name,
         ManifestType::Cargo => name.replace('_', "-"),
-        ManifestType::Python => name
+        ManifestType::Python | ManifestType::Pyproject | ManifestType::UvLock => name
             .split(['-', '_', '.'])
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
@@ -648,45 +825,59 @@ fn normalize(manifest_type: &ManifestType, name: &str) -> String {
     }
 }
 
+type Catalog = Vec<(&'static str, Vec<char>)>;
+
+fn catalog(kind: ManifestType, names: &[&'static str]) -> Catalog {
+    names
+        .iter()
+        .map(|&name| (name, normalize(&kind, name).chars().collect::<Vec<_>>()))
+        .filter(|(_, chars)| chars.len() >= 5)
+        .collect()
+}
+
 /// Short names are skipped on both sides: at four characters or fewer, one edit lands on
 /// too many unrelated real packages (`qs`/`ms`, `http`/`https`).
 fn typosquat(manifest_type: &ManifestType, name: &str) -> Option<&'static str> {
+    static NPM: LazyLock<Catalog> = LazyLock::new(|| catalog(ManifestType::Npm, POPULAR_NPM));
+    static PYPI: LazyLock<Catalog> = LazyLock::new(|| catalog(ManifestType::Python, POPULAR_PYPI));
+    static CRATES: LazyLock<Catalog> =
+        LazyLock::new(|| catalog(ManifestType::Cargo, POPULAR_CRATES));
     let popular = match manifest_type {
-        ManifestType::Npm => POPULAR_NPM,
-        ManifestType::Python => POPULAR_PYPI,
-        ManifestType::Cargo => POPULAR_CRATES,
+        ManifestType::Npm => &*NPM,
+        ManifestType::Python => &*PYPI,
+        ManifestType::Cargo => &*CRATES,
+        _ => return None,
     };
     let name = normalize(manifest_type, name);
-    if name.chars().count() < 5
-        || popular
-            .iter()
-            .any(|known| normalize(manifest_type, known) == name)
-    {
+    let len = name.chars().count();
+    if len < 5 || !popular.iter().any(|(_, s)| s.len().abs_diff(len) <= 1) {
         return None;
     }
-    popular.iter().copied().find(|known| {
-        let known = normalize(manifest_type, known);
-        known.chars().count() >= 5 && one_edit_apart(&name, &known)
-    })
+    let name: Vec<_> = name.chars().collect();
+    // An exact match anywhere outranks even the first near match in catalog order.
+    let mut candidate = None;
+    for (original, known) in popular {
+        if *known == name {
+            return None;
+        }
+        if candidate.is_none() && one_edit_apart(&name, known) {
+            candidate = Some(*original);
+        }
+    }
+    candidate
 }
 
 /// One substitution, insertion, deletion, or adjacent transposition.
-fn one_edit_apart(a: &str, b: &str) -> bool {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
+fn one_edit_apart(a: &[char], b: &[char]) -> bool {
     if a.len() == b.len() {
-        let diff: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
-        return match diff.as_slice() {
-            [_] => true,
-            [i, j] => *j == i + 1 && a[*i] == b[*j] && a[*j] == b[*i],
+        let mut diff = (0..a.len()).filter(|&i| a[i] != b[i]);
+        return match (diff.next(), diff.next(), diff.next()) {
+            (Some(_), None, _) => true,
+            (Some(i), Some(j), None) => j == i + 1 && a[i] == b[j] && a[j] == b[i],
             _ => false,
         };
     }
-    let (long, short) = if a.len() > b.len() {
-        (&a, &b)
-    } else {
-        (&b, &a)
-    };
+    let (long, short) = if a.len() > b.len() { (a, b) } else { (b, a) };
     if long.len() - short.len() != 1 {
         return false;
     }
@@ -1218,9 +1409,37 @@ mod tests {
             manifest_content: manifest_content.into(),
             osv: false,
             cargo_build_rs: None,
+            reputation: false,
         })
         .unwrap()
         .flagged_scripts
+    }
+
+    #[test]
+    fn lookup_matches_catalog_order_and_unicode_edit_rules() {
+        for (kind, popular) in [
+            (ManifestType::Npm, POPULAR_NPM),
+            (ManifestType::Python, POPULAR_PYPI),
+            (ManifestType::Cargo, POPULAR_CRATES),
+        ] {
+            for name in popular {
+                assert_eq!(typosquat(&kind, name), None);
+                let canonical = normalize(&kind, name);
+                if canonical.chars().count() >= 5 {
+                    let expected = popular
+                        .iter()
+                        .copied()
+                        .find(|known| normalize(&kind, known) == canonical);
+                    assert_eq!(typosquat(&kind, &format!("é{name}")), expected);
+                }
+            }
+        }
+        assert_eq!(
+            typosquat(&ManifestType::Python, "REQ_..UESTS"),
+            Some("requests")
+        );
+        assert_eq!(typosquat(&ManifestType::Npm, "éodash"), Some("lodash"));
+        assert_eq!(typosquat(&ManifestType::Npm, &"x".repeat(100_000)), None);
     }
 
     #[test]
@@ -1305,6 +1524,7 @@ mod tests {
             manifest_content: content.into(),
             osv: true,
             cargo_build_rs: None,
+            reputation: false,
         };
         let (npm, skipped) = pinned_dependencies(&request(
             ManifestType::Npm,
@@ -1418,6 +1638,12 @@ mod tests {
 
     #[test]
     fn edit_distance_rules() {
+        let one_edit_apart = |a: &str, b: &str| {
+            super::one_edit_apart(
+                &a.chars().collect::<Vec<_>>(),
+                &b.chars().collect::<Vec<_>>(),
+            )
+        };
         assert!(one_edit_apart("lodash", "lodahs"));
         assert!(one_edit_apart("express", "expres"));
         assert!(one_edit_apart("express", "expresss"));

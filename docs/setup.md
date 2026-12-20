@@ -10,10 +10,10 @@ airgap init --cursor --yes
 airgap setup --claude --yes
 airgap setup --vscode --yes
 airgap setup --factory --yes
-airgap setup --antigravity --yes  # main, not the v0.3.2 release
+airgap setup --antigravity --yes
 airgap setup --rules-only --yes
-airgap doctor
-airgap doctor --verbose
+airgap doctor --offline
+airgap doctor --offline --verbose
 ```
 
 Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interactive runs must pass `--yes`; the installers do this automatically. Editor flags can be combined. Without flags, detection checks workspace/user editor directories and executable names on PATH. If nothing is detected, all five integrations are prepared, including in a clean directory. Factory Droid is detected from a `.factory` directory or `droid` on PATH; `--droid` is an alias for `--factory`.
@@ -27,6 +27,9 @@ Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interact
 | VS Code | `.vscode/mcp.json`, under `servers`, plus portable `.mcp.json` | None |
 | Factory Droid | `.factory/mcp.json`, under `mcpServers` | `~/.factory/mcp.json`, under `mcpServers` |
 | Antigravity | None | `~/.gemini/config/mcp_config.json` under `mcpServers`, or the existing `~/.gemini/antigravity/mcp_config.json` if the current file is absent |
+| Codex CLI | None | `~/.codex/config.toml`, under `[mcp_servers.airgap]` (managed `# airgap:begin`..`# airgap:end` block) |
+| Gemini CLI | None | `~/.gemini/settings.json`, under `mcpServers` |
+| OpenCode | `opencode.json`, under `mcp.servers`, only with `--project` or when it already exists | `~/.config/opencode/opencode.json`, under `mcp.servers` |
 
 Entries are named `airgap`, use stdio, and run the installed executable by absolute path with `--mcp`. The VS Code portable file supports the current Copilot harness; the `servers` file supports editor-managed compatibility configurations. Client versions and trust settings affect which source is active.
 
@@ -41,7 +44,7 @@ Other settings and allow/deny rules are kept. To remove the allow rule later, de
 
 ### Claude Code hook
 
-When `airgap setup` configures Claude Code, it adds two entries to `~/.claude/settings.json` unless you pass `--no-hook`: `PreToolUse` with matcher `Bash|PowerShell|Read`, and `PostToolUse` with matcher `*`. Both run `"<airgap path>" hook claude`. `--claude-hook` still selects Claude Code and its hooks. Rerunning setup updates that entry in place; other hooks are kept. Project `.claude/settings.json` files never get the hook, because they may be committed and the command holds a machine-specific path.
+When `airgap setup` configures Claude Code, it adds two entries to `~/.claude/settings.json` unless you pass `--no-hook`: `PreToolUse` with matcher `Bash|PowerShell|Read|Edit|MultiEdit|Grep|Glob|NotebookEdit`, and `PostToolUse` with matcher `*`. Both run `"<airgap path>" hook claude`. `--claude-hook` still selects Claude Code and its hooks. Rerunning setup updates that entry in place; other hooks are kept. Project `.claude/settings.json` files never get the hook, because they may be committed and the command holds a machine-specific path.
 
 The hook reads the tool call from stdin and splits the command at `&&`, `||`, `;`, `|`, newlines and subshells. It skips leading `VAR=value`, `sudo` and `env`, and looks inside `bash -c` / `sh -c`. It denies installs, builds and tests: npm, pnpm, yarn and bun installs and test or build scripts; `npx` test runners; `pip install`, `uv sync`, `poetry install`, `pytest`, `tox`; `cargo build`, `test`, `run`, `check`, `clippy`; `go test`, `build`, `run`; `make`, `cmake`, `gradle`, `mvn`; `dotnet build`, `test`; `bundle install`; `composer install`. The denial reason tells the agent to use `airgap_sandbox_run` or `airgap_verify_pr` and not to rewrite the command. Anything else, and input it cannot parse, gets no decision, so Claude Code's normal permission flow applies.
 
@@ -49,16 +52,31 @@ Set `AIRGAP_HOOK_ALLOW=1` in Claude Code's environment (not in the command) to d
 
 PreToolUse also denies reads of `~/.airgap/canary.env` and `~/.airgap/honeytokens`, and any tool input that carries a honeytoken. PostToolUse blocks a tool result that contains a honeytoken and replaces it with `[REDACTED BY AIRGAP: honeytoken tripwire triggered]`.
 
+PreToolUse also denies reads of secret files through file tools (`file_path`, `path`, `glob` and similar inputs) and through shell commands that print, copy or upload them (`cat`, `less`, `head`, `tail`, `grep`, `cp`, `base64`, `curl -F file=@...`, `< file`, `Get-Content`, `type` and others): `.env` and `.env.*` except `.env.example`, `.env.sample` and `.env.template`; anything under `.aws/` or `.ssh/` except `*.pub`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.tfstate`, `*.tfvars`; `.netrc`, `.pypirc`, `.git-credentials`, `~/.npmrc`, `~/.docker/config.json`, `~/.kube/config` and gcloud credential files. Searching a credentials directory (`grep -r ~/.aws`) is denied too; listing it is not. The denial tells the agent to ask the user or use `airgap_redact_secrets`. Set `AIRGAP_HOOK_ALLOW_SECRET_READS=1` in the agent's environment to turn this off; it also turns off the secret check below.
+
+PostToolUse also replaces high-confidence secrets in a tool result (private keys, AWS key IDs, GitHub, OpenAI and Slack tokens, JWTs and URL passwords) with `[REDACTED]` through `updatedToolOutput`, keeping the result's shape, and tells Claude why.
+
 ### Factory Droid hook
 
 When `airgap setup` configures Factory Droid (`--droid`/`--factory`, or `~/.factory` or `droid` is detected), it merges these groups into `~/.factory/hooks.json` unless you pass `--no-hook`. Each runs `"<airgap path>" hook droid`:
 
 - `PreToolUse`, matcher `Execute`, with a `commandRegex` that preselects package managers, build tools, test runners, nested shells, network senders and canary paths, and `onFailure: "block"` so a hook that cannot run denies the command.
-- `PreToolUse`, matcher `Read`, for canary reads.
-- `PostToolUse`, matcher `*`, which returns `{"decision":"block","reason":...,"updatedToolOutput":"[REDACTED BY AIRGAP: honeytoken tripwire triggered]"}` for a result that carries a honeytoken. Droid sends the block reason to the model; current Droid releases do not document `updatedToolOutput`, so the original result may still reach the model.
+- `PreToolUse`, matcher `Read|Edit|Grep|Glob|LS`, for canary and secret-file reads.
+- `PostToolUse`, matcher `*`, which returns `{"decision":"block","reason":...,"updatedToolOutput":"[REDACTED BY AIRGAP: honeytoken tripwire triggered]"}` for a result that carries a honeytoken, and the same block with the secrets replaced by `[REDACTED]` for a result that carries a high-confidence secret. Droid sends the block reason to the model; current Droid releases do not document `updatedToolOutput`, so the original result may still reach the model.
 
 The Read and PostToolUse groups fail open, so a missing binary cannot block every tool. Rerunning setup replaces the airgap entries in place and keeps other hooks. Project `.factory/hooks.json` never gets the hook. `AIRGAP_HOOK_ALLOW=1` in Droid's environment disables it for a session. Droid 1.25 does not run `PostToolUse` for tool calls made inside its `Script` tool; 1.26.0 and later do.
 
+### Cursor, Codex CLI and Gemini CLI hooks
+
+When `airgap setup` configures Cursor (`--cursor`), Codex CLI (`--codex`) or Gemini CLI (`--gemini`), it installs user-level hooks unless you pass `--no-hook`:
+
+- **Cursor** (`~/.cursor/hooks.json`): `beforeShellExecution` and `beforeReadFile`, running `"<airgap path>" hook cursor`. `beforeReadFile` also checks the file contents Cursor sends and denies high-confidence secrets before the read reaches the model.
+- **Codex CLI** (`~/.codex/hooks.json`): `PreToolUse` and `PostToolUse` with the same matchers as Claude Code, running `"<airgap path>" hook codex`.
+- **Gemini CLI** (`~/.gemini/settings.json`): `BeforeTool` and `AfterTool` (matcher `*`, timeout `30000` ms), running `"<airgap path>" hook gemini`, merged atomically with `mcpServers.airgap`.
+
+### `--yolo-safe` preset
+
+`airgap setup --yolo-safe` enables hooks, the secret-file deny list, `PostToolUse` high-confidence secret redaction and honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI) and prints every active protection and changed file. It refuses `--no-hook`, `--no-honeypot`, `--rules-only`, or a selection with no hook-capable client.
 See the [VS Code reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), [Cursor guide](https://cursor.com/guides/coding-agent-mcp), and [Claude Code scopes](https://code.claude.com/docs/en/mcp).
 
 Setup updates owned launch fields and discovered environment values. It retains unrelated root keys, other servers, custom airgap fields, and unrelated environment variables. Existing editor credentials survive when no replacement is discovered. Identical entries retain their original bytes and formatting.
@@ -71,7 +89,7 @@ All files are preflighted before writes. Malformed JSON, invalid object shapes, 
 
 `Config::discover()` resolves process environment and trusted `.env` / `cloudvet.env` files in the current directory and four parents. Process values win. Provider base URLs are accepted only from the process environment. Dedicated compute and inference keys fall back to `GMI_API_KEY`.
 
-Discovered keys are stored in plaintext only in user-level editor configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.factory/mcp.json`) never receive keys, and setup removes keys it finds there. VS Code has no user-level file in setup, so supply keys through the process environment or a `.env` file. Setup prints paths and statuses, never key values. Unix config files written by setup use mode 0600; Windows files inherit directory ACLs. Review diffs before committing. Setup does not stage files or modify ignore rules. Only run it in a trusted workspace.
+Discovered AgentBox, MaaS and E2B keys are stored in plaintext only in user-level editor configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.factory/mcp.json`) are not a place to store credentials. Setup only removes a fixed list of key names. For Daytona, Runloop, Blaxel and Vercel, configure the editor process environment and check the selected backend after switching providers. VS Code has no user-level file in setup, so supply keys through the process environment or a `.env` file. Setup prints paths and statuses, never key values. Unix config files written by setup use mode 0600; Windows files inherit directory ACLs. Review diffs before committing. Setup does not stage files or modify ignore rules. Only run it in a trusted workspace.
 
 Non-default model, region, instance type and provider URLs are carried into editor configuration. Missing keys produce a warning; set them and rerun setup when available. Local redaction and manifest scanning need no keys.
 
@@ -89,7 +107,7 @@ Rules cannot disable other tools, approve a server or guarantee agent behavior. 
 
 When every check passes, doctor prints a two-line summary. Failed checks are always printed with a suggested fix. `--verbose` or `-v` lists every check and registered config path. In a terminal, a spinner runs on stderr while the network checks are in flight.
 
-Sub-second completion is not guaranteed. Doctor does not change any editor or provider state: it does not launch a sandbox, run an inference completion, prove isolation or verify client approvals. A successful check does not guarantee patch execution. See [v0.3.2 and main](validation.md) for the HTTP 403 behavior.
+With the AgentBox backend and a compute key, `airgap doctor` can start a billable sandbox to test command execution. `--offline` skips that probe and the update check, but provider checks can still use the network. Use `airgap_config_check` for local status only. A successful check does not guarantee patch execution. See the [validation record](validation.md) for the HTTP 403 behavior.
 
 The first time setup completes or doctor passes in an interactive terminal, airgap prints one line asking for a GitHub star and creates `~/.airgap/star-prompt-shown` so it never asks again. It is skipped when output is not a terminal, when `CI` is set, or when `AIRGAP_NO_STAR_PROMPT` is set.
 

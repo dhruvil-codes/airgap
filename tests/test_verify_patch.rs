@@ -38,6 +38,9 @@ async fn verify_patch_requires_observed_tests_and_hashes_result() {
             &agent,
             VerifyRequest {
                 max_output_chars: None,
+                repeat: None,
+                seed: None,
+                prove_fix: None,
                 diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
                 test_command: "cargo test".into(),
                 files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -161,6 +164,9 @@ async fn verify_patch_falls_back_to_sandbox_run_on_provider_403() {
         &agent,
         VerifyRequest {
             max_output_chars: None,
+            repeat: None,
+            seed: None,
+            prove_fix: None,
             diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
             test_command: "cargo test".into(),
             files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -273,6 +279,9 @@ async fn verify_patch_reports_both_errors_when_sandbox_run_fallback_also_fails()
         &agent,
         VerifyRequest {
             max_output_chars: None,
+            repeat: None,
+            seed: None,
+            prove_fix: None,
             diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
             test_command: "cargo test".into(),
             files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -328,6 +337,9 @@ async fn verify_patch_does_not_fallback_on_401_unauthorized() {
         &agent,
         VerifyRequest {
             max_output_chars: None,
+            repeat: None,
+            seed: None,
+            prove_fix: None,
             diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
             test_command: "cargo test".into(),
             files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -361,6 +373,9 @@ async fn truncated_logs_and_failed_status_cannot_verify_a_patch() {
             &agent,
             VerifyRequest {
                 max_output_chars: None,
+                repeat: None,
+                seed: None,
+                prove_fix: None,
                 diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
                 test_command: "cargo test".into(),
                 files: Some(Files::from([("x".into(), "old\n".into())])),
@@ -570,4 +585,46 @@ async fn six_phase_audit_checks_quotes_and_never_executes_model_output() {
     assert_eq!(execs[1]["command"], RUN_COMMAND_SCRIPT);
     assert!(command_scripts(&requests)[0].contains("find . -type f -print"));
     agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn failed_verification_reports_a_stable_failure_id_in_result_and_receipt() {
+    let mut ids = Vec::new();
+    for stdout in [
+        "thread 'adds' panicked at /tmp/build-1/src/lib.rs:3:5\ntest result: FAILED. 1 passed; 1 failed; finished in 0.10s",
+        "thread 'adds' panicked at /root/tmp/work-22/src/lib.rs:3:5\ntest result: FAILED. 1 passed; 1 failed; finished in 2.31s",
+    ] {
+        let server = MockServer::start().await;
+        lifecycle(&server).await;
+        executions(&server, 101, stdout, false).await;
+        let agent = AgentBox::new(http_client().unwrap(), config(&server));
+        let result = verify(
+            &agent,
+            VerifyRequest {
+                max_output_chars: None,
+                repeat: None,
+                seed: None,
+prove_fix: None,
+                diff: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n".into(),
+                test_command: "cargo test".into(),
+                files: Some(Files::from([("x".into(), "old\n".into())])),
+                dir: None,
+                git_ref: None,
+                image: None,
+                timeout_secs: Some(10),
+            },
+            10,
+        )
+        .await
+        .unwrap();
+        assert!(!result.verified);
+        let id = result.checks.failure_id.clone().expect("failure id");
+        assert_eq!(result.evidence_receipt.failure_id.as_deref(), Some(id.as_str()));
+        assert_eq!(result.evidence_receipt.schema_version, 2);
+        assert!(result.evidence_receipt.verify().unwrap());
+        assert_eq!(serde_json::to_value(&result).unwrap()["failure_id"], id);
+        ids.push(id);
+        agent.shutdown().await;
+    }
+    assert_eq!(ids[0], ids[1]);
 }

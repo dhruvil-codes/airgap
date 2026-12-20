@@ -8,7 +8,7 @@ use std::{
 use airgap::{
     gmi::agentbox::Files,
     tools::{
-        sandbox::{resolve, RunResult, SnapshotManifest},
+        sandbox::{resolve, resolve_run_snapshot, RunResult, SnapshotManifest},
         snapshot::{Source, MAX_DISCOVERED_FILE_BYTES},
     },
 };
@@ -214,6 +214,15 @@ fn exec_includes_binary_fixtures_only_on_request() {
                 snapshot.manifest().snapshot_total_bytes,
                 "testdata/sample.zip".len() + 4
             );
+        }
+        for (dir, git_ref) in [(Some("."), None), (None, Some("HEAD"))] {
+            let included = resolve_run_snapshot(None, dir, git_ref, None).unwrap();
+            assert_eq!(included.file_paths, ["testdata/sample.zip"]);
+            assert_eq!(included.skipped_binary_count, 0);
+            let skipped = resolve_run_snapshot(None, dir, git_ref, Some(false)).unwrap();
+            assert!(skipped.file_paths.is_empty());
+            assert_eq!(skipped.skipped_binary_files, ["testdata/sample.zip"]);
+            assert!(resolve(None, dir, git_ref).unwrap().file_paths.is_empty());
         }
     });
 }
@@ -544,10 +553,12 @@ fn source_loader_has_no_network_or_provider_dependency() {
         stderr: String::new(),
         duration_ms: 0,
         passed: true,
+        provider_failed: false,
         stdout_truncated: false,
         stderr_truncated: false,
         cleanup_warning: None,
         sandbox_note: None,
+        est_cost_usd: None,
     };
     let output = serde_json::to_value(RunResult {
         execution,
@@ -561,6 +572,8 @@ fn source_loader_has_no_network_or_provider_dependency() {
             skipped_binary_files: vec![],
         },
         output_compacted: false,
+        replay_token: None,
+        checks: Default::default(),
     })
     .unwrap();
     assert_eq!(output["passed"], json!(true));

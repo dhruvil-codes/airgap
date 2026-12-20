@@ -19,8 +19,8 @@ use crate::{
 pub const HELP: &str =
     "Usage: airgap exec [--file PATH]... | [--dir DIR] | [--git-ref REF] [--image IMAGE] [--timeout SECS] -- COMMAND...
 
-Runs COMMAND with sh -c from /workspace in a fresh GMI AgentBox microVM and deletes the VM
-afterwards, so nothing runs on this machine. Words after -- are joined with spaces; quote the
+Runs COMMAND with sh -c in the workspace of the configured sandbox backend and cleans up
+afterwards. Words after -- are joined with spaces; quote the
 command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
 
   -f, --file PATH     upload a UTF-8 file, relative to the current directory, to the same path
@@ -31,7 +31,7 @@ command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
       --git-ref REF   upload the committed tree of REF from the repository in the current
                       directory; uncommitted changes are never read. Same exclusions as --dir
                       --file, --dir and --git-ref cannot be combined
-      --session       after COMMAND read one command per line from stdin in the same VM;
+      --session       after COMMAND read one command per line from stdin in the same sandbox;
                       stop on failure, EOF, Ctrl-C or 5 minutes idle (one hour maximum)
       --include-binary include non-UTF-8 files with --dir or --git-ref (same limits)
       --image IMAGE   container image; default picks Node.js, Python or Rust from the files
@@ -40,8 +40,9 @@ command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
                       (same as AIRGAP_HONEYTOKEN_NO_ECHO=1)
 
 Output is redacted before it is printed. Exits with the command's exit code, or 1 when it was
-killed or the run failed. Requires GMI_AGENTBOX_API_KEY (or GMI_API_KEY). The VM has outbound
-internet, and the uploaded files are sent to the sandbox provider.";
+killed or the run failed. The default AgentBox backend requires GMI_AGENTBOX_API_KEY (or
+GMI_API_KEY). Files go to the selected backend. Docker and Podman share the host kernel
+by default. SSH direct mode runs as the remote user without isolation.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ExecArgs {
@@ -206,9 +207,18 @@ pub fn run(args: &[String]) -> Result<i32> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    runtime.block_on(async {
+    let audit = crate::audit_log::Run::sandbox(
+        "exec",
+        Some(parsed.command.as_str()),
+        parsed.git_ref.as_deref(),
+        None,
+    )
+    .cli();
+    let started = std::time::Instant::now();
+    let config = Arc::new(config);
+    let outcome = runtime.block_on(async {
         let agentbox =
-            AgentBox::new(http_client()?, Arc::new(config)).with_honeytokens(Arc::new(honeytokens));
+            AgentBox::new(http_client()?, config.clone()).with_honeytokens(Arc::new(honeytokens));
         let execute = async {
             if !parsed.session {
                 return agentbox.run_snapshot(parsed.command, snapshot, Some(image), parsed.timeout_secs).await.map(report);
@@ -229,7 +239,17 @@ pub fn run(args: &[String]) -> Result<i32> {
         // Waits for the remote VM to be deleted, including after Ctrl-C.
         agentbox.shutdown().await;
         outcome
-    })
+    });
+    let value = outcome
+        .as_ref()
+        .map(|code| serde_json::json!({ "exit_code": code }));
+    crate::audit_log::record(
+        &audit,
+        &config,
+        value.as_ref().map_err(|error| *error),
+        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+    );
+    outcome
 }
 
 pub async fn run_session(
@@ -273,7 +293,7 @@ pub async fn run_session(
     result
 }
 
-fn report(execution: crate::gmi::agentbox::ExecutionResult) -> i32 {
+pub(crate) fn report(execution: crate::gmi::agentbox::ExecutionResult) -> i32 {
     print!("{}", execution.stdout);
     let _ = std::io::stdout().flush();
     eprint!("{}", execution.stderr);
