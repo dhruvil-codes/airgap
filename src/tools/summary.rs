@@ -8,7 +8,6 @@ pub(super) enum Summary {
     Sandbox {
         environment: String,
         instance_type: String,
-        backend: String,
     },
     Verify {
         environment: String,
@@ -31,8 +30,7 @@ pub(super) fn format_summary(
         Summary::Sandbox {
             environment,
             instance_type,
-            backend,
-        } => sandbox_summary(environment, instance_type, backend, value, elapsed_ms),
+        } => sandbox_summary(environment, instance_type, value, elapsed_ms),
         Summary::Verify {
             environment,
             instance_type,
@@ -44,12 +42,18 @@ pub(super) fn format_summary(
     }
 }
 
-const HOST_GUARDED: &str = "100% Host Guarded";
+fn execution_details(card: &mut Card, execution: &serde_json::Value, instance_type: &str) {
+    // Non-AgentBox executions carry the actual backend's note, including on kept reuse.
+    if let Some(note) = execution["sandbox_note"].as_str() {
+        card.text(&format!("COMPUTE   {note}"));
+    } else {
+        card.fields(("COMPUTE", instance_type), ("BACKEND", "AgentBox"));
+    }
+}
 
 fn sandbox_summary(
     environment: &str,
     instance_type: &str,
-    backend: &str,
     value: &serde_json::Value,
     elapsed_ms: u64,
 ) -> String {
@@ -69,7 +73,7 @@ fn sandbox_summary(
         ("IMAGE", environment),
         ("DURATION", &format!("{duration_ms}ms")),
     );
-    card.fields(("COMPUTE", instance_type), ("SANDBOX", HOST_GUARDED));
+    execution_details(&mut card, value, instance_type);
     let kept = value["sandbox_id"].as_str();
     if let Some(id) = kept {
         card.fields(
@@ -122,19 +126,15 @@ fn sandbox_summary(
         failure_line(&mut card, value);
     }
     card.cleanup_warning(value);
-    card.divider();
+    let compacted = value["output_compacted"] == true;
+    if kept.is_some() || compacted {
+        card.divider();
+    }
     if let Some(id) = kept {
         card.text(&format!("♻️  Kept open as sandbox_id {id}: files and installed packages carry over. Reuse it with airgap_sandbox_run sandbox_id=\"{id}\", inspect artifacts with airgap_sandbox_read, and close it with airgap_sandbox_close when done."));
     }
-    if value["output_compacted"].as_bool() == Some(true) {
+    if compacted {
         card.text("✂️  Output was shortened to max_output_chars (head, tail, errors and test summaries kept).");
-    }
-    if backend == "agentbox" {
-        card.text("🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local modifications.");
-    } else {
-        card.text(&format!(
-            "🔒 Host Protected: Executed in a disposable {backend} sandbox. Zero local modifications."
-        ));
     }
     card.finish()
 }
@@ -195,13 +195,14 @@ fn verify_summary(
         None => "no recognized test summary".into(),
     };
 
-    let mut card = Card::new("◈ AIRGAP REMOTE PATCH VERIFICATION");
+    let mut card = Card::new("◈ AIRGAP PATCH VERIFICATION");
     card.fields(
         ("VERDICT", verdict),
         ("DURATION", &format!("{duration_ms}ms")),
     );
-    card.fields(("STATUS", &status), ("COMPUTE", instance_type));
-    card.fields(("IMAGE", environment), ("SANDBOX", HOST_GUARDED));
+    card.text(&format!("STATUS    {status}"));
+    card.text(&format!("IMAGE     {environment}"));
+    execution_details(&mut card, execution, instance_type);
     runs_lines(&mut card, value);
     proof_lines(&mut card, value);
     card.divider();
@@ -276,15 +277,12 @@ fn verify_summary(
     card.divider();
     if let Some(fallback) = value["fallback"].as_str() {
         card.text(&format!(
-            "FALLBACK: ran via {fallback} fallback after a provider execution error; patch applied and tested inside microVM."
+            "FALLBACK: ran via {fallback} fallback after a provider execution error."
         ));
     }
     if let Some(receipt) = receipt_line(&value["evidence_receipt"]) {
         card.text(&receipt);
     }
-    card.text(
-        "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox.",
-    );
     card.finish()
 }
 
@@ -328,11 +326,11 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
         ("VERDICT", verdict),
         ("DURATION", &format!("{duration_ms}ms")),
     );
-    card.fields(
-        ("PR", &format!("{pr_label} @ {short_sha}")),
-        ("COMPUTE", instance_type),
-    );
-    card.fields(("IMAGE", image), ("SANDBOX", HOST_GUARDED));
+    card.text(&format!("PR        {pr_label} @ {short_sha}"));
+    if let Some(execution) = value.get("execution").filter(|v| v.is_object()) {
+        card.text(&format!("IMAGE     {image}"));
+        execution_details(&mut card, execution, instance_type);
+    }
     card.divider();
     card.text("SECURITY GATES");
     card.fields(("INJECTION", inj_label), ("SUPPLY", &supply_label));
@@ -401,8 +399,7 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
     if let Some(receipt) = receipt_line(&value["evidence_receipt"]) {
         card.text(&receipt);
     }
-    card.text("🔒 Native Remote Clone + SHA-Pinned Checkout. Zero local files read or modified.");
-    card.text("Verified by airgap · https://www.useairgap.dev");
+    card.text("Checked by airgap · https://www.useairgap.dev");
     card.finish()
 }
 
@@ -638,7 +635,6 @@ mod tests {
             &Summary::Sandbox {
                 environment: "docker.io/library/python:3.12-bookworm".into(),
                 instance_type: "gmi.sandbox.medium".into(),
-                backend: "agentbox".into(),
             },
             value,
             9,
@@ -668,32 +664,30 @@ mod tests {
         assert!(lines[2].contains("IMAGE     docker.io/library/python:3.12-bookworm"));
         assert!(lines[2].contains("DURATION   42ms"));
         assert!(lines[3].contains("COMPUTE   gmi.sandbox.medium"));
-        assert!(lines[3].contains("SANDBOX    100% Host Guarded"));
+        assert!(lines[3].contains("AgentBox"));
         assert!(out.contains("│  OUTPUT "), "{out}");
         assert!(out.contains("│  hello "), "{out}");
         assert!(!out.contains("REMEDY"));
-        assert!(flat(&out).ends_with("🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local modifications."));
+        assert!(!out.contains("100% Host Guarded"));
     }
 
     #[test]
-    fn sandbox_footer_names_the_effective_backend() {
-        let value = json!({"exit_code":0,"stdout":"ok","passed":true});
-        let out = format_summary(
-            &Summary::Sandbox {
-                environment: "img".into(),
-                instance_type: "it".into(),
-                backend: "docker".into(),
-            },
-            &value,
-            1,
-        );
-        assert!(
-            flat(&out).ends_with(
-                "🔒 Host Protected: Executed in a disposable docker sandbox. Zero local modifications."
-            ),
-            "{out}"
-        );
-        assert!(!out.contains("GMI AgentBox MicroVM"));
+    fn cards_report_the_execution_boundary_instead_of_the_server_default() {
+        let execution = json!({"exit_code":0,"stdout":"ok","passed":true,
+            "sandbox_note":"ran in a local Docker container, which shares the host kernel"});
+        let verified = json!({"status":"verified","verified":true,"execution":execution});
+        for out in [
+            sandbox(&execution),
+            verify(&verified),
+            pr_verify_summary("gmi.sandbox.medium", &verified, 1),
+        ] {
+            assert_card(&out);
+            let text = flat(&out);
+            assert!(text.contains("shares the host kernel"), "{text}");
+            for claim in ["gmi.sandbox", "Host Guarded", "cloud sandbox", "microVM"] {
+                assert!(!text.contains(claim), "{text}");
+            }
+        }
     }
 
     #[test]
@@ -795,7 +789,6 @@ mod tests {
             &Summary::Sandbox {
                 environment: format!("registry.example/{}", "very-long-image-name/".repeat(5)),
                 instance_type: "gmi.sandbox.extra-extra-extra-large".into(),
-                backend: "agentbox".into(),
             },
             &json!({"exit_code":0,"stdout":"ok","passed":true}),
             3,
@@ -811,7 +804,7 @@ mod tests {
         let out = verify(&ok);
         assert_card(&out);
         assert!(
-            out.starts_with("╭─ ◈ AIRGAP REMOTE PATCH VERIFICATION ─"),
+            out.starts_with("╭─ ◈ AIRGAP PATCH VERIFICATION ─"),
             "{out}"
         );
         let lines: Vec<&str> = out.lines().collect();
@@ -821,9 +814,9 @@ mod tests {
             lines[2].starts_with("│  STATUS    3 passed · 0 failed"),
             "{out}"
         );
-        assert!(lines[2].contains("COMPUTE    gmi.sandbox.medium"), "{out}");
+        assert!(lines[4].contains("COMPUTE   gmi.sandbox.medium"), "{out}");
         assert!(lines[3].starts_with("│  IMAGE     docker.io/library/rust:1-bookworm"));
-        assert!(lines[3].contains("SANDBOX    100% Host Guarded"), "{out}");
+        assert!(lines[4].contains("AgentBox"), "{out}");
         assert!(out.contains(&format!(
             "│  Pass Rate: 100% [{}] 3/3 ",
             "█".repeat(PROGRESS_WIDTH)
@@ -832,9 +825,7 @@ mod tests {
         assert!(text.contains("TEST SUITE METRICS"));
         assert!(text.contains("✅ Patch applied cleanly"));
         assert!(!text.contains("FALLBACK:"));
-        assert!(text.ends_with(
-            "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox."
-        ));
+        assert!(!text.contains("Zero Host Contamination"));
     }
 
     #[test]
@@ -864,9 +855,7 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(text.ends_with(
-            "🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud sandbox."
-        ));
+        assert!(!text.contains("Zero Host Contamination"));
     }
 
     #[test]
@@ -1230,6 +1219,7 @@ mod tests {
         assert_card(&out);
         let text = flat(&out);
         assert!(text.contains("VERDICT 🚨 BLOCKED"), "{text}");
+        assert!(!text.contains("Checkout") && !text.contains("gmi.sandbox"));
         assert!(text.contains("SUPPLY 🚨 HIGH (1)"), "{text}");
         assert!(
             text.contains("BLOCKED BEFORE SANDBOX PROVISIONING"),

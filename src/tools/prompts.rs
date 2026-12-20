@@ -17,7 +17,7 @@ pub(super) fn list() -> ListPromptsResult {
     ListPromptsResult::with_all_items(vec![
         Prompt::new(
             PROMPT_VERIFY_PR,
-            Some("Verify a GitHub PR inside an isolated airgap microVM in one call."),
+            Some("Verify a GitHub PR using the configured sandbox backend in one call."),
             Some(vec![
                 PromptArgument::new("pr_url")
                     .with_title("Pull Request URL")
@@ -25,7 +25,7 @@ pub(super) fn list() -> ListPromptsResult {
                     .with_required(true),
                 PromptArgument::new("test_command")
                     .with_title("Test Command")
-                    .with_description("Optional targeted test command to run inside the microVM")
+                    .with_description("Optional targeted test command to run inside the sandbox")
                     .with_required(false),
                 PromptArgument::new("lock_network")
                     .with_title("Lock Network For Tests")
@@ -51,11 +51,11 @@ pub(super) fn list() -> ListPromptsResult {
         .with_title("Security audit a repository"),
         Prompt::new(
             PROMPT_SANDBOX_REPRO,
-            Some("Reproduce a bug or run an untrusted build/test command inside an isolated airgap sandbox."),
+            Some("Reproduce a bug or run an untrusted build/test command using the configured sandbox backend."),
             Some(vec![
                 PromptArgument::new("command")
                     .with_title("Command")
-                    .with_description("Shell command to execute inside /workspace in the microVM")
+                    .with_description("Shell command to execute inside /workspace in the sandbox")
                     .with_required(true),
                 PromptArgument::new("setup_command")
                     .with_title("Setup Command")
@@ -126,7 +126,7 @@ pub(super) fn get(params: GetPromptRequestParams) -> Result<GetPromptResponse, M
                  - Report the status (verified/failed/blocked), head SHA, any injection/supply/diff findings, test pass/fail counts and receipt digest.",
             );
             (
-                "Verify a GitHub pull request inside an isolated airgap microVM.",
+                "Verify a GitHub pull request using the configured sandbox backend.",
                 instructions,
             )
         }
@@ -150,7 +150,7 @@ pub(super) fn get(params: GetPromptRequestParams) -> Result<GetPromptResponse, M
             let setup = get_opt("setup_command");
             let network = get_opt("network");
             let mut instructions = format!(
-                "Run {command:?} inside an isolated sandbox using `airgap_sandbox_run` instead of the host machine.\n\
+                "Run {command:?} using `airgap_sandbox_run` with a backend that provides the required isolation.\n\
                  - Upload only the minimal files needed (or use `dir`/`git_ref` when running locally)."
             );
             if let Some(setup_cmd) = setup {
@@ -162,11 +162,11 @@ pub(super) fn get(params: GetPromptRequestParams) -> Result<GetPromptResponse, M
                 instructions.push_str(&format!("\n- Apply `network`: {net}."));
             }
             instructions.push_str(
-                "\n- If iterative debugging is needed, pass `keep_alive_secs`, reuse `sandbox_id`, and close the VM with `airgap_sandbox_close` when finished.\n\
+                "\n- If iterative debugging is needed, pass `keep_alive_secs`, reuse `sandbox_id`, and close the sandbox with `airgap_sandbox_close` when finished.\n\
                  - Never fall back to host execution if the sandbox fails.",
             );
             (
-                "Execute a build, test or repro command inside an isolated sandbox.",
+                "Execute a build, test or repro command using the configured sandbox backend.",
                 instructions,
             )
         }

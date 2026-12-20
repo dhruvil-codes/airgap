@@ -29,7 +29,7 @@ pub struct SnapshotManifest {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SandboxRequest {
-    /// Shell command run with `sh -c` from /workspace inside the microVM, e.g. "npm ci && npm test".
+    /// Shell command run with `sh -c` from /workspace in the sandbox, e.g. "npm ci && npm test".
     pub command: String,
     /// Explicit files to upload as relative paths and UTF-8 content. Choose exactly one of files, dir or git_ref.
     /// Omit all three only for a command that needs no files.
@@ -47,13 +47,13 @@ pub struct SandboxRequest {
     /// with airgap_configure).
     #[schemars(range(min = 1, max = 1800))]
     pub timeout_secs: Option<u64>,
-    /// Keep the microVM open after the command and return a `sandbox_id` for later calls, so files,
+    /// Keep the sandbox open after the command and return a `sandbox_id` for later calls, so files,
     /// installed packages and build output carry over. It is deleted after this many idle seconds
-    /// (60..=1800), one hour after it started, or by airgap_sandbox_close. Omit for a single-use VM.
+    /// (60..=1800), one hour after it started, or by airgap_sandbox_close. Omit for a single-use sandbox.
     /// Passed together with `sandbox_id`, it replaces that sandbox's idle timeout.
     #[schemars(range(min = 60, max = 1800))]
     pub keep_alive_secs: Option<u64>,
-    /// `sandbox_id` returned by an earlier call that set keep_alive_secs: run in that same microVM
+    /// `sandbox_id` returned by an earlier call that set keep_alive_secs: run in that same sandbox
     /// instead of a fresh one. Snapshot files are extracted over /workspace first; `image` and
     /// `network` cannot change.
     pub sandbox_id: Option<String>,

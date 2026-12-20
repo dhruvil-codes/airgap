@@ -751,6 +751,9 @@ async fn pr_verify_blocks_high_static_findings_in_added_lines() {
     assert!(res
         .pr_comment_markdown
         .contains("| Static diff scan | high (1 finding) |"));
+    assert!(res.pr_comment_markdown.contains("No sandbox was started"));
+    assert!(!res.pr_comment_markdown.contains("Ran in"));
+    assert!(!res.pr_comment_markdown.contains(&res.image));
     agent.shutdown().await;
 }
 

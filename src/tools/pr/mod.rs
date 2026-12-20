@@ -78,7 +78,7 @@ pub struct PrVerifyRequest {
     #[schemars(range(min = 1000, max = 1000000))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_chars: Option<usize>,
-    /// Egress policy for the verification microVM: "open" (default), "none", or
+    /// Egress policy for the verification sandbox: "open" (default), "none", or
     /// {"allow": ["preset:github", "preset:npm"]}. The clone and package installs need network,
     /// so "none" usually fails. GMI AgentBox, Apple and SSH direct mode support only "open";
     /// Docker, Podman and SSH docker mode support "open" and "none"; E2B, Daytona, Runloop, Blaxel
@@ -233,10 +233,14 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
          | Prompt injection | {injection} |\n\
          | Supply chain | {supply} |\n\
          | Static diff scan | {diff_scan} |\n\
-         | Tests | {tests} |\n\
-         | Image | `{}` |\n",
-        result.image.replace('`', "'")
+         | Tests | {tests} |\n"
     );
+    if result.execution.is_some() {
+        out.push_str(&format!(
+            "| Requested image | `{}` |\n",
+            result.image.replace('`', "'")
+        ));
+    }
     if let Some(reason) = &result.blocked_reason {
         out.push_str(&format!(
             "\n**Blocked:** {}\n",
@@ -249,13 +253,14 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
             warning.replace(['\n', '\r'], " ")
         ));
     }
-    let net_note = if result.network_locked_for_tests {
-        " Outbound internet was blocked during test execution."
-    } else {
-        ""
-    };
+    out.push('\n');
+    if result.execution.is_none() {
+        out.push_str("No sandbox was started. ");
+    } else if result.network_locked_for_tests {
+        out.push_str("Outbound internet was blocked during test execution. ");
+    }
     out.push_str(&format!(
-        "\nRan in a disposable microVM at the exact head SHA; nothing ran on a developer machine.{net_note} Receipt `{}`.\n\n---\n<sub><img src=\"{LOGO_URL}\" alt=\"\" width=\"12\" height=\"12\" /> Verified by [airgap](https://www.useairgap.dev)</sub>\n",
+        "Receipt `{}`.\n\n---\n<sub><img src=\"{LOGO_URL}\" alt=\"\" width=\"12\" height=\"12\" /> Checked by [airgap](https://www.useairgap.dev)</sub>\n",
         &result.evidence_receipt.sha256[..result.evidence_receipt.sha256.len().min(16)]
     ));
     out

@@ -224,7 +224,7 @@ fn decide(
     let command = event.get("tool_input")?.get("command")?.as_str()?;
     let label = blocked(command)?;
     Some(Outcome::Deny(format!(
-        "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Run it in a disposable microVM with the airgap_sandbox_run MCP tool instead, airgap_verify_pr for a GitHub pull request, or `airgap exec --file <path> -- '<command>'` from the terminal. If the user explicitly wants this command on the host, ask them to restart {} with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check.",
+        "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Use an appropriately isolated backend with the airgap_sandbox_run MCP tool instead, airgap_verify_pr for a GitHub pull request, or `airgap exec --file <path> -- '<command>'` from the terminal. If the user explicitly wants this command on the host, ask them to restart {} with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check.",
         client.name()
     )))
 }

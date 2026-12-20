@@ -259,30 +259,28 @@ Sandbox, patch verification and supply-chain tools return a box-drawn terminal c
 > max_tokens = 4096
 ```
 
-Sandbox and verification cards have the same frame. Their duration includes remote provisioning, so expect seconds rather than milliseconds (the values below are illustrative):
+These examples use AgentBox. Other backends report how the command ran, including when the runtime shares a kernel or provides no isolation. Durations are illustrative.
 
 ```text
-╭─ 🛡️  AIRGAP SANDBOX EXECUTION ───────────────────────────────────────────────────────╮
+╭─ ◈ AIRGAP SANDBOX EXECUTION ─────────────────────────────────────────────────────────╮
 │  STATUS    ✅ PASSED                                 EXIT CODE  0                    │
 │  IMAGE     docker.io/library/rust:1-bookworm         DURATION   41870ms              │
-│  COMPUTE   gmi.sandbox.medium                        SANDBOX    100% Host Guarded    │
+│  COMPUTE   gmi.sandbox.medium                        BACKEND    AgentBox             │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │  OUTPUT                                                                              │
 │  running 1 test                                                                      │
 │  test arithmetic ... ok                                                              │
 │                                                                                      │
 │  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out          │
-├──────────────────────────────────────────────────────────────────────────────────────┤
-│  🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local        │
-│  modifications.                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
 ```text
-╭─ 🛡️  AIRGAP REMOTE PATCH VERIFICATION ───────────────────────────────────────────────╮
+╭─ ◈ AIRGAP PATCH VERIFICATION ────────────────────────────────────────────────────────╮
 │  VERDICT   ❌ UNVERIFIED                             DURATION   38210ms              │
-│  STATUS    46 passed · 2 failed                      COMPUTE    gmi.sandbox.medium   │
-│  IMAGE     docker.io/library/node:20-bookworm        SANDBOX    100% Host Guarded    │
+│  STATUS    46 passed · 2 failed                                                      │
+│  IMAGE     docker.io/library/node:20-bookworm                                         │
+│  COMPUTE   gmi.sandbox.medium                        BACKEND    AgentBox             │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │  TEST SUITE METRICS                                                                  │
 │  Pass Rate: 96% [█████████████████████████████░] 46/48                               │
@@ -297,8 +295,7 @@ Sandbox and verification cards have the same frame. Their duration includes remo
 │    ─                                                                                 │
 │    2 tests failed                                                                    │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
-│  🔒 Zero Host Contamination: Clean base snapshot verified in disposable cloud        │
-│  sandbox.                                                                            │
+│  RECEIPT: sha256:0123456789abcdef... (unsigned)                                       │
 ╰──────────────────────────────────────────────────────────────────────────────────────╯
 ```
 

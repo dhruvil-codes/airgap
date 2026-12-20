@@ -164,6 +164,10 @@ esac
         .await;
     client.close().await;
     assert_eq!(result["stdout"], "remote fixture", "{run}");
+    let card = run["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(card.contains("NOT isolation"), "{card}");
+    assert!(!card.contains("Host Guarded") && !card.contains("Host Protected"));
+    assert!(!card.contains("gmi.sandbox"));
     assert_eq!(
         read["result"]["structuredContent"]["content"], "remote fixture",
         "{read}"
