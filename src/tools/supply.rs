@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 pub use reputation::{DEFAULT_NPM_REGISTRY_URL, MAX_REPUTATION_LOOKUPS};
 
 use anyhow::{Context, Result};
+use futures_util::{stream, StreamExt};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_OSV_QUERIES: usize = 200;
 /// Querybatch returns IDs only, so severity needs one lookup per advisory.
 pub const MAX_ADVISORY_LOOKUPS: usize = 50;
+const METADATA_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Copy, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -364,16 +366,27 @@ pub async fn osv_lookup(
         unique.insert(id.as_str());
     }
     let mut details = std::collections::BTreeMap::new();
-    let mut unresolved = 0usize;
+    let unique_count = unique.len();
     // Bound the detail fan-out in both count and time.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    for id in unique {
-        if details.len() >= MAX_ADVISORY_LOOKUPS || std::time::Instant::now() >= deadline {
-            unresolved += 1;
-            continue;
-        }
-        details.insert(id.to_owned(), advisory_detail(client, api_base, id).await?);
+    let pending: Vec<_> = unique
+        .into_iter()
+        .take(MAX_ADVISORY_LOOKUPS)
+        .map(str::to_owned)
+        .collect();
+    let pending = pending
+        .into_iter()
+        .take_while(|_| std::time::Instant::now() < deadline);
+    let mut lookups = stream::iter(pending)
+        .map(|id| async move {
+            let detail = advisory_detail(client, api_base, &id).await;
+            (id, detail)
+        })
+        .buffered(METADATA_CONCURRENCY);
+    while let Some((id, detail)) = lookups.next().await {
+        details.insert(id, detail?);
     }
+    let unresolved = unique_count - details.len();
     let mut advisories = Vec::new();
     for (index, dependency) in dependencies.iter().enumerate() {
         for id in &ids[index] {

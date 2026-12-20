@@ -37,6 +37,97 @@ fn established(latest: &str) -> Value {
 }
 
 #[tokio::test]
+async fn metadata_lookups_overlap_within_bounds_and_preserve_order() {
+    use axum::{http::Uri, routing::get, Json, Router};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering::SeqCst},
+        Arc,
+    };
+    use tokio::time::{sleep, timeout, Duration};
+
+    let peak = Arc::new(AtomicUsize::new(0));
+    let active = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(tokio::sync::Barrier::new(4));
+    let handler = {
+        let peak = peak.clone();
+        move |uri: Uri| {
+            let (active, peak, gate) = (active.clone(), peak.clone(), gate.clone());
+            async move {
+                peak.fetch_max(active.fetch_add(1, SeqCst) + 1, SeqCst);
+                let index: usize = uri.path().rsplit('-').next().unwrap().parse().unwrap();
+                if index < 4 {
+                    gate.wait().await;
+                }
+                if index == 0 {
+                    sleep(Duration::from_millis(25)).await;
+                }
+                active.fetch_sub(1, SeqCst);
+                Json(json!({"time":{"created":days_ago(1)},"summary":format!("item-{index}")}))
+            }
+        }
+    };
+    let packages: std::collections::BTreeMap<_, _> =
+        (0..8).map(|i| (format!("item-{i}"), "1.0.0")).collect();
+    let results: Vec<_> = (0..8)
+        .map(|i| json!({"vulns":[{"id":format!("ADV-{i}")}]}))
+        .collect();
+    let app = Router::new()
+        .route(
+            "/v1/querybatch",
+            axum::routing::post(|| async move { Json(json!({"results":results})) }),
+        )
+        .fallback(get(handler));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    for reputation in [true, false] {
+        let mut input = request(
+            ManifestType::Npm,
+            &json!({"dependencies":packages}).to_string(),
+            reputation,
+        );
+        input.osv = !reputation;
+        let client = http_client().unwrap();
+        let result = timeout(
+            Duration::from_secs(3),
+            audit_online(&client, &url, &url, input),
+        )
+        .await
+        .expect("first four independent requests did not overlap")
+        .unwrap();
+        assert_eq!(peak.swap(0, SeqCst), 4);
+        assert_eq!(result.flagged_scripts.len(), 8);
+        for (i, flag) in result.flagged_scripts.iter().enumerate() {
+            assert!(flag.contains(&format!("item-{i}")));
+        }
+    }
+    task.abort();
+}
+
+#[tokio::test]
+async fn reputation_reports_first_package_error_even_if_it_finishes_last() {
+    let server = MockServer::start().await;
+    for (name, code, delay) in [("/first", 503, 50), ("/second", 500, 0)] {
+        Mock::given(method("GET"))
+            .and(path(name))
+            .respond_with(
+                ResponseTemplate::new(code).set_delay(std::time::Duration::from_millis(delay)),
+            )
+            .mount(&server)
+            .await;
+    }
+    let input = request(
+        ManifestType::Npm,
+        r#"{"dependencies":{"second":"1.0.0","first":"1.0.0"}}"#,
+        true,
+    );
+    let error = audit_online(&http_client().unwrap(), &server.uri(), &server.uri(), input)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("/first returned HTTP 503"));
+}
+
+#[tokio::test]
 async fn reputation_flags_new_version_install_script_and_publisher_change() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
+use futures_util::{stream, StreamExt};
 use serde_json::{Map, Value};
 
 pub const DEFAULT_NPM_REGISTRY_URL: &str = "https://registry.npmjs.org";
@@ -23,7 +24,7 @@ pub struct ReputationOutcome {
 }
 
 enum Packument {
-    Found(Value),
+    Found(Vec<u8>),
     NotFound,
     TooLarge,
 }
@@ -54,22 +55,34 @@ pub async fn npm_reputation(
     let mut notes = String::new();
     let mut skipped = 0usize;
     let mut eligible = 0usize;
-    let mut queries = 0usize;
+    let mut pending = Vec::new();
     let mut ranges = false;
-    for (name, spec) in &packages {
-        if !super::valid_name(name) || !registry_spec(spec) {
+    for (name, spec) in packages {
+        if !super::valid_name(&name) || !registry_spec(&spec) {
             skipped += 1;
             continue;
         }
         eligible += 1;
-        if queries >= MAX_REPUTATION_LOOKUPS {
-            continue;
+        if pending.len() < MAX_REPUTATION_LOOKUPS {
+            pending.push((name, spec));
         }
-        queries += 1;
-        let label = super::clean_text(name);
-        match fetch_packument(client, registry, name).await? {
-            Packument::Found(packument) => {
-                let exact = super::exact_semver(spec);
+    }
+    let queries = pending.len();
+    // Keep queued responses byte-capped and parse only one document at a time, in name order.
+    let mut lookups = stream::iter(pending)
+        .map(|(name, spec)| async move {
+            let encoded = name.replacen('/', "%2f", 1);
+            let response = fetch_packument(client, registry, &encoded).await;
+            (name, spec, encoded, response)
+        })
+        .buffered(super::METADATA_CONCURRENCY);
+    while let Some((name, spec, encoded, response)) = lookups.next().await {
+        let label = super::clean_text(&name);
+        match response? {
+            Packument::Found(body) => {
+                let packument = serde_json::from_slice(&body)
+                    .with_context(|| format!("npm registry GET /{encoded}: invalid JSON response"))?;
+                let exact = super::exact_semver(&spec);
                 ranges |= !exact;
                 flags.extend(inspect(&label, exact.then_some(spec.as_str()), &packument, now));
             }
@@ -111,9 +124,8 @@ fn registry_spec(spec: &str) -> bool {
 async fn fetch_packument(
     client: &reqwest::Client,
     registry: &str,
-    name: &str,
+    encoded: &str,
 ) -> Result<Packument> {
-    let encoded = name.replacen('/', "%2f", 1);
     let endpoint = format!("npm registry GET /{encoded}");
     let mut response = client
         .get(format!("{}/{encoded}", registry.trim_end_matches('/')))
@@ -152,9 +164,7 @@ async fn fetch_packument(
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body)
-        .map(Packument::Found)
-        .with_context(|| format!("{endpoint}: invalid JSON response"))
+    Ok(Packument::Found(body))
 }
 
 fn published(times: Option<&Map<String, Value>>, key: &str) -> Option<DateTime<Utc>> {
