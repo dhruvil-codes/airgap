@@ -217,8 +217,8 @@ export const GUIDE_META: GuideMeta[] = [
     group: "compare",
     title: "How does airgap compare to Docker and Kata Containers for sandboxing AI code with injection scanning?",
     card: "Shared host kernel vs. self-managed Kata KVM vs. disposable cloud microVMs with pre-run injection scanning.",
-    summary: "Direct comparison of airgap, Docker, and Kata Containers for sandboxing untrusted AI coding-agent code with prompt-injection scanning, dependency manifest auditing, canary honeytokens, local secret redaction, setup effort on macOS/Windows, and cost.",
-    updated: "2026-12-17",
+    summary: "Direct comparison of Docker vs. Kata Containers vs. airgap for sandboxing untrusted AI code execution: shared kernel vs. KVM guest kernel, startup and memory overhead, laptop compatibility, pre-run prompt-injection scanning, manifest auditing, and local secret redaction.",
+    updated: "2026-12-20",
   },
   {
     slug: "zero-trust-ai-agent-security-small-team",
