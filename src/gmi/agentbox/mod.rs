@@ -894,6 +894,15 @@ impl AgentBox {
     ) -> Result<ExecutionResult> {
         let detached =
             self.config.backend == Backend::AgentBox && seconds > GMI_EXECUTION_LIMIT_SECS;
+        // SSH direct mode keeps every path inside its work directory; the outer
+        // command is relocated by the backend, so the uploaded script must match.
+        let script = if self.config.backend == Backend::Ssh
+            && self.config.ssh_mode == backend::ssh::SshMode::Direct
+        {
+            backend::ssh::relocate(&sandbox.id, &script)
+        } else {
+            script
+        };
         let mut files = Files::from([(format!("{name}.sh"), script)]);
         if detached {
             files.extend(detached_scripts(name));
@@ -926,6 +935,13 @@ impl AgentBox {
         script: String,
         seconds: u64,
     ) -> Result<RawOutput> {
+        let script = if self.config.backend == Backend::Ssh
+            && self.config.ssh_mode == backend::ssh::SshMode::Direct
+        {
+            backend::ssh::relocate(&sandbox.id, &script)
+        } else {
+            script
+        };
         let files = Files::from([(format!("{name}.sh"), script)]);
         self.upload_bytes(
             sandbox,

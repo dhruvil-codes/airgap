@@ -19,6 +19,10 @@ impl Client {
     }
 
     async fn with_args(args: &[&str]) -> Self {
+        Self::configured(args, |_| {}).await
+    }
+
+    async fn configured(args: &[&str], configure: impl FnOnce(&mut Command)) -> Self {
         let cwd = tempfile::tempdir().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_airgap"));
         command
@@ -32,6 +36,7 @@ impl Client {
         if let Ok(root) = std::env::var("SystemRoot") {
             command.env("SystemRoot", root);
         }
+        configure(&mut command);
         let mut child = command.spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
@@ -110,6 +115,59 @@ impl Client {
             .unwrap();
         assert!(status.success());
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn ssh_direct_runs_and_reads_in_the_assigned_workspace() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let bin = tempfile::tempdir().unwrap();
+    let remote = tempfile::Builder::new()
+        .prefix("airgap.")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let ssh = bin.path().join("ssh");
+    fs::write(
+        &ssh,
+        r#"#!/bin/sh
+for last do :; done
+case "$last" in
+  *mktemp*) mkdir -p "$REMOTE/tmp" "$REMOTE/root" "$REMOTE/workspace"; echo "$REMOTE" ;;
+  *) exec sh -c "$last" ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut client = Client::configured(&[], |cmd| {
+        cmd.env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+            .env("REMOTE", remote.path())
+            .env("AIRGAP_SANDBOX_BACKEND", "ssh")
+            .env("AIRGAP_SSH_MODE", "direct")
+            .env("AIRGAP_SSH_HOST", "mock.invalid");
+    })
+    .await;
+    client.initialize().await;
+    let run = client.request(2, "tools/call", json!({"name":"airgap_sandbox_run","arguments":{
+        "command":"cat ssh-fixture.txt","files":{"ssh-fixture.txt":"remote fixture"},"keep_alive_secs":120
+    }})).await;
+    let result = &run["result"]["structuredContent"];
+    let read = client
+        .request(
+            3,
+            "tools/call",
+            json!({"name":"airgap_sandbox_read","arguments":{
+                "sandbox_id":result["sandbox_id"],"path":"ssh-fixture.txt"
+            }}),
+        )
+        .await;
+    client.close().await;
+    assert_eq!(result["stdout"], "remote fixture", "{run}");
+    assert_eq!(
+        read["result"]["structuredContent"]["content"], "remote fixture",
+        "{read}"
+    );
 }
 
 #[tokio::test]
