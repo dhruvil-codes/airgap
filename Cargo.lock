@@ -37,6 +37,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rmcp",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",

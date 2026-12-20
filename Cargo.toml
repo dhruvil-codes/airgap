@@ -44,6 +44,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 dotenvy = "0.15"
 toml = "1.2"
 ignore = "0.4.25"
+same-file = "1"
 ed25519-dalek = "3"
 
 [dev-dependencies]

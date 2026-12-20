@@ -821,7 +821,7 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => bail!("--format jsonl or --format sarif is required"),
             };
             match out {
-                Some(out) => std::fs::write(&out, body)
+                Some(out) => write_export(&path, &out, &body)
                     .with_context(|| format!("cannot write {}", out.display())),
                 None => std::io::stdout()
                     .write_all(&body)
@@ -830,6 +830,28 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         other => bail!("unknown action '{other}'; use verify or export"),
     }
+}
+
+fn write_export(log: &Path, out: &Path, body: &[u8]) -> Result<()> {
+    use same_file::Handle;
+
+    ensure!(log != out, "output must differ from the audit log");
+    // Compare the opened file before truncating it, including hard links and symlinks.
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(out)?;
+    let mut target = Handle::from_file(file)?;
+    if log.try_exists()? {
+        ensure!(
+            Handle::from_path(log)? != target,
+            "output must differ from the audit log"
+        );
+    }
+    target.as_file().set_len(0)?;
+    target.as_file_mut().write_all(body)?;
+    Ok(())
 }
 
 /// CLI entry point for `airgap usage`.
@@ -1191,6 +1213,40 @@ mod tests {
     }
 
     #[test]
+    fn export_never_truncates_the_log_through_an_alias() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("audit.jsonl");
+        append(&path, sample("exec", "2026-12-01T00:00:00Z", "docker", 0.0)).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let link = temp.path().join("hard-link");
+        std::fs::hard_link(&path, &link).unwrap();
+        #[cfg(unix)]
+        let symlink = temp.path().join("symlink");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&path, &symlink).unwrap();
+        for out in [
+            &path,
+            &link,
+            #[cfg(unix)]
+            &symlink,
+        ] {
+            for format in ["sarif", "jsonl"] {
+                let result = run(&[
+                    "export".into(),
+                    "--format".into(),
+                    format.into(),
+                    "--file".into(),
+                    path.display().to_string(),
+                    "--out".into(),
+                    out.display().to_string(),
+                ]);
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+                assert!(result.is_err());
+            }
+        }
+    }
+
+    #[test]
     fn cli_verifies_and_exports_a_log_file() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("audit.jsonl");
@@ -1209,6 +1265,7 @@ mod tests {
         let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         run(&args(&["verify", "--file", file])).unwrap();
         let out = temp.path().join("out.sarif").display().to_string();
+        std::fs::write(&out, vec![b'x'; 8192]).unwrap();
         run(&args(&[
             "export",
             "--format",
