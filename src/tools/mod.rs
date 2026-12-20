@@ -340,6 +340,7 @@ impl Airgap {
             Summary::Sandbox {
                 environment,
                 instance_type: self.instance_type.clone(),
+                backend: scope.config.backend.name().into(),
             },
             started,
         )

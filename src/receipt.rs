@@ -122,11 +122,13 @@ impl Receipt {
     }
 
     /// Adds the run's cost estimate, then recomputes the digest and signature to cover it.
+    /// Receipts extended past the launch layout, by outcome or cost, use schema_version 2.
     pub fn with_cost(mut self, est_cost_usd: Option<f64>) -> Result<Self> {
         if est_cost_usd.is_none() {
             return Ok(self);
         }
         self.est_cost_usd = est_cost_usd;
+        self.schema_version = 2;
         self.sha256 = fingerprint(&self.unsigned()?)?;
         self.signer = None;
         self.signature = None;
@@ -390,8 +392,10 @@ mod tests {
     fn cost_is_covered_by_the_digest_and_signature() {
         let receipt = sample().with_cost(None).unwrap();
         assert!(receipt.est_cost_usd.is_none());
+        assert_eq!(receipt.schema_version, 1);
         let priced = sample().with_cost(Some(0.0028)).unwrap();
         assert_eq!(priced.est_cost_usd, Some(0.0028));
+        assert_eq!(priced.schema_version, 2);
         assert_ne!(priced.sha256, sample().sha256);
         assert!(priced.verify().unwrap());
         let mut signed = priced.clone();

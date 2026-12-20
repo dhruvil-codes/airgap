@@ -8,6 +8,7 @@ pub(super) enum Summary {
     Sandbox {
         environment: String,
         instance_type: String,
+        backend: String,
     },
     Verify {
         environment: String,
@@ -30,7 +31,8 @@ pub(super) fn format_summary(
         Summary::Sandbox {
             environment,
             instance_type,
-        } => sandbox_summary(environment, instance_type, value, elapsed_ms),
+            backend,
+        } => sandbox_summary(environment, instance_type, backend, value, elapsed_ms),
         Summary::Verify {
             environment,
             instance_type,
@@ -47,6 +49,7 @@ const HOST_GUARDED: &str = "100% Host Guarded";
 fn sandbox_summary(
     environment: &str,
     instance_type: &str,
+    backend: &str,
     value: &serde_json::Value,
     elapsed_ms: u64,
 ) -> String {
@@ -126,7 +129,13 @@ fn sandbox_summary(
     if value["output_compacted"].as_bool() == Some(true) {
         card.text("✂️  Output was shortened to max_output_chars (head, tail, errors and test summaries kept).");
     }
-    card.text("🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local modifications.");
+    if backend == "agentbox" {
+        card.text("🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local modifications.");
+    } else {
+        card.text(&format!(
+            "🔒 Host Protected: Executed in a disposable {backend} sandbox. Zero local modifications."
+        ));
+    }
     card.finish()
 }
 
@@ -629,6 +638,7 @@ mod tests {
             &Summary::Sandbox {
                 environment: "docker.io/library/python:3.12-bookworm".into(),
                 instance_type: "gmi.sandbox.medium".into(),
+                backend: "agentbox".into(),
             },
             value,
             9,
@@ -663,6 +673,27 @@ mod tests {
         assert!(out.contains("│  hello "), "{out}");
         assert!(!out.contains("REMEDY"));
         assert!(flat(&out).ends_with("🔒 Host Protected: Executed inside isolated GMI AgentBox MicroVM. Zero local modifications."));
+    }
+
+    #[test]
+    fn sandbox_footer_names_the_effective_backend() {
+        let value = json!({"exit_code":0,"stdout":"ok","passed":true});
+        let out = format_summary(
+            &Summary::Sandbox {
+                environment: "img".into(),
+                instance_type: "it".into(),
+                backend: "docker".into(),
+            },
+            &value,
+            1,
+        );
+        assert!(
+            flat(&out).ends_with(
+                "🔒 Host Protected: Executed in a disposable docker sandbox. Zero local modifications."
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("GMI AgentBox MicroVM"));
     }
 
     #[test]
@@ -764,6 +795,7 @@ mod tests {
             &Summary::Sandbox {
                 environment: format!("registry.example/{}", "very-long-image-name/".repeat(5)),
                 instance_type: "gmi.sandbox.extra-extra-extra-large".into(),
+                backend: "agentbox".into(),
             },
             &json!({"exit_code":0,"stdout":"ok","passed":true}),
             3,
