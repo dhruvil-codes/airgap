@@ -96,6 +96,8 @@ See the [candidate validation record](docs/validation.md) for tested platforms a
 - `airgap serve --require-byok` rejects keyless default backends. Reconfiguring an editor clears stale backend and SSH mode settings.
 - Replay previews include the setup command, effective network policy and network lock. Audit export refuses to overwrite its input log, including through a file alias.
 - Replaced the yanked `pin-project-lite` 0.2.17 with 0.2.19 in `Cargo.lock`.
+- Vercel requests validate the API URL before attaching credentials, including when Rust callers set the URL directly.
+- Running `airgap setup --yes` in the home directory no longer schedules duplicate writes to Cursor, Droid or Claude settings.
 - The Rust source package now excludes nested copies of top-level files, including website dependency READMEs and npm licenses.
 
 ### Performance

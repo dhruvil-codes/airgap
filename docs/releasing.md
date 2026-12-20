@@ -24,7 +24,7 @@ It builds these targets:
 | `aarch64-apple-darwin` | macOS | `.tar.gz` |
 | `x86_64-apple-darwin` | macOS Intel | `.tar.gz` |
 
-These are configured build targets, not a claim that every runtime has been tested. Archives contain only the executable and both license texts. Each archive has a separate `.sha256` file. CI and candidate jobs use no GMI keys.
+Each runner verifies its archive checksum and contents, then runs the extracted binary's version, self-test, setup and MCP checks in a temporary home before uploading. The MCP check initializes the server, lists tools and redacts a synthetic secret. Check the workflow results for the specific revision. These checks do not use provider credentials.
 
 Windows candidates link the C runtime statically to avoid requiring a separate Visual C++ runtime installation. Linux candidates use musl. System libraries supplied by the operating system are still required.
 
@@ -53,7 +53,7 @@ macOS can use `shasum -a 256 -c`. On Windows, use `Get-FileHash -Algorithm SHA25
 
 Review the draft and attach the release notes with upgrade guidance, tested platforms and known failures. Confirm all six archives, their checksums and `SHA256SUMS.txt` are present before publishing. Do not upload `.env` files, private logs or `.artifacts/`.
 
-Publish the GitHub release first. The npm launcher downloads the matching public GitHub asset on its first run. Check a clean install against those assets before publishing the reviewed npm tarball. A draft release is not enough.
+Publish the GitHub release first. The npm launcher downloads the matching public GitHub asset on its first run. Download the separate `npm-launcher` workflow artifact, inspect the tarball and check a clean install against those public assets. Publish only that tested tarball with lifecycle scripts disabled. A draft release is not enough.
 
 Publishing to crates.io is a separate maintainer decision. Confirm crate-name ownership, licensing, repository metadata and package contents before running `cargo publish`. No registry credentials are stored in CI.
 

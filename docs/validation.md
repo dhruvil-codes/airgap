@@ -2,7 +2,13 @@
 
 ## 0.4.0 candidate, 2026-12-20
 
-The release code at `6dc41b4` ran in a Linux x86-64 build VM. Provider tests used mocks and synthetic fixtures. Running the build in a VM does not verify the candidate's cloud backends or their isolation.
+At `9497858`, the Linux x86-64 default suite passed 480 tests with four ignored. Formatting and strict all-target Clippy passed. Regression tests covered Vercel API URL validation, command cancellation under a proxy path and repeated setup when the workspace is the home directory. The merged website built 43 pages plus the 404 page and passed all 38 agent checks. Chromium displayed the updated Docker and Kata FAQ at 390 and 1280 pixels.
+
+The [first candidate workflow](https://github.com/dhruvil-codes/airgap/actions/runs/50637313276) built all six targets and verified their checksums at `008031a`. That run did not execute the archives. It predates the Vercel and setup fixes. Use the [release workflow for the actual tag](https://github.com/dhruvil-codes/airgap/actions/workflows/release.yml) for native smoke results.
+
+### Earlier Linux checks at `6dc41b4`
+
+Provider tests used mocks and synthetic fixtures. Running the build in a VM does not verify the candidate's cloud backends or their isolation.
 
 - Rust 1.100.0 passed formatting, locked check, all-target Clippy and rustdoc with warnings denied. Rust 1.89.0 passed the locked all-target check. The default native Linux release build reported `airgap 0.4.0` and passed the same stdio checks as the packaged binary.
 - The default suite passed 477 tests and the OpenTUI suite passed 479. Each ran 23 test binaries with zero failures and four ignored tests. Two of those passed separately: the 20-second PR advisory timeout regression and the synthetic detector benchmark (20/20 cases). The live npm reputation lookup and cloud isolation benchmark did not run.
@@ -14,7 +20,7 @@ The release code at `6dc41b4` ran in a Linux x86-64 build VM. Provider tests use
 
 **Earlier website checks.** On the preparation candidate `b1e5655`, Node 24 built 43 pages plus the 404 page. The analytics test and all 38 agent checks passed. Chromium checked setup command copies for four install methods, the Cursor command bundle, the docs and the mobile install guide. The website matched that server's tool names, input property names and required fields. These checks did not run again on `6dc41b4`.
 
-**Publication is on hold.** Run CI and the six-target [release workflow](releasing.md), verify checksums and test the archives on native machines before publishing. Linux ARM64, both Windows and both macOS builds remain unverified. These checks do not establish live provider or editor behavior, or compatibility with older receipt verifiers. After publishing the GitHub assets, verify a clean launcher install against the public downloads before publishing to npm.
+**Release gates.** Check CI and all six native [release jobs](releasing.md) before publishing. These checks do not establish live provider or editor behavior, or compatibility with older receipt verifiers. After publishing the GitHub assets, verify a clean launcher install against the public downloads before publishing to npm.
 
 ## Historical Windows validation
 

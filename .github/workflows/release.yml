@@ -55,9 +55,12 @@ jobs:
           cargo build --release --locked --features tui --target "$TARGET"
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}
-      - name: Package executable, licenses, and checksum
+      - name: Package and smoke-test the native archive
+        timeout-minutes: 3
         shell: pwsh
-        run: ./scripts/package-release.ps1 -Target $env:TARGET -ExpectedTag $env:RELEASE_TAG
+        run: |
+          $package = ./scripts/package-release.ps1 -Target $env:TARGET -ExpectedTag $env:RELEASE_TAG | ConvertFrom-Json
+          node scripts/smoke-release.mjs $package.archive
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: airgap-${{ matrix.target }}
@@ -121,6 +124,15 @@ jobs:
         with:
           name: airgap-release-verified
           path: release-assets/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Pack the npm launcher for separate review
+        run: npm pack ./npm --ignore-scripts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-launcher
+          path: airgap-mcp-*.tgz
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
