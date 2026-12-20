@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_OSV_QUERIES: usize = 200;
 /// Querybatch returns IDs only, so severity needs one lookup per advisory.
 pub const MAX_ADVISORY_LOOKUPS: usize = 50;
-const METADATA_CONCURRENCY: usize = 4;
+pub(super) const METADATA_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Copy, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -336,6 +336,16 @@ pub async fn osv_lookup(
     api_base: &str,
     request: &SupplyRequest,
 ) -> Result<OsvOutcome> {
+    let slots = tokio::sync::Semaphore::new(METADATA_CONCURRENCY);
+    osv_lookup_with_slots(client, api_base, request, &slots).await
+}
+
+pub(super) async fn osv_lookup_with_slots(
+    client: &reqwest::Client,
+    api_base: &str,
+    request: &SupplyRequest,
+    slots: &tokio::sync::Semaphore,
+) -> Result<OsvOutcome> {
     let (dependencies, skipped) = pinned_dependencies(request)?;
     let mut notes = String::new();
     let queries = dependencies.len().min(MAX_OSV_QUERIES);
@@ -360,7 +370,10 @@ pub async fn osv_lookup(
         ));
     }
     let dependencies = &dependencies[..limit];
-    let ids = query_batch(client, api_base, dependencies).await?;
+    let ids = {
+        let _slot = slots.acquire().await?;
+        query_batch(client, api_base, dependencies).await?
+    };
     let mut unique = std::collections::BTreeSet::new();
     for id in ids.iter().flatten() {
         unique.insert(id.as_str());
@@ -379,12 +392,14 @@ pub async fn osv_lookup(
         .take_while(|_| std::time::Instant::now() < deadline);
     let mut lookups = stream::iter(pending)
         .map(|id| async move {
-            let detail = advisory_detail(client, api_base, &id).await;
-            (id, detail)
+            let _slot = slots.acquire().await?;
+            let detail = advisory_detail(client, api_base, &id).await?;
+            Ok::<_, anyhow::Error>((id, detail))
         })
         .buffered(METADATA_CONCURRENCY);
-    while let Some((id, detail)) = lookups.next().await {
-        details.insert(id, detail?);
+    while let Some(result) = lookups.next().await {
+        let (id, detail) = result?;
+        details.insert(id, detail);
     }
     let unresolved = unique_count - details.len();
     let mut advisories = Vec::new();

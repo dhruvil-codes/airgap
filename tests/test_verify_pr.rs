@@ -923,6 +923,58 @@ async fn pr_verify_blocks_a_malicious_package_advisory_by_default() {
 }
 
 #[tokio::test]
+#[ignore = "waits for the full 20-second PR advisory deadline"]
+async fn pr_timeout_does_not_discard_a_later_completed_malicious_finding() {
+    let server = MockServer::start().await;
+    mount_blocked_pr(
+        &server,
+        25,
+        &[
+            (
+                "a/package.json",
+                r#"{"dependencies":{"slow":"1.0.0"}}"#.into(),
+            ),
+            (
+                "b/package.json",
+                r#"{"dependencies":{"bad":"1.0.0"}}"#.into(),
+            ),
+        ],
+    )
+    .await;
+    for (name, id) in [("slow", "ADV-1"), ("bad", "MAL-2")] {
+        Mock::given(method("POST"))
+            .and(path("/v1/querybatch"))
+            .and(body_partial_json(json!({
+                "queries": [{"package": {"name":name, "ecosystem":"npm"}, "version":"1.0.0"}]
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "results":[{"vulns":[{"id":id}]}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    for (id, delay) in [("ADV-1", 30), ("MAL-2", 0)] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/vulns/{id}")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({}))
+                    .set_delay(std::time::Duration::from_secs(delay)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let res = verify_blocked_pr(&server, 25, true).await;
+    assert!(!res.supply_audit.osv_scanned);
+    assert_eq!(res.warnings.len(), 1);
+    assert!(res.warnings[0].contains("`a/package.json`"));
+    assert!(!res.warnings[0].contains("later manifests"));
+    assert_eq!(res.supply_audit.advisories[0].id, "MAL-2");
+}
+
+#[tokio::test]
 async fn pr_verify_skips_osv_when_disabled() {
     let server = MockServer::start().await;
     mount_blocked_pr(

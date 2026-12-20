@@ -7,6 +7,7 @@ pub use targets::{resolve_test_targets, SourcePairing, TestTargets};
 use std::{sync::LazyLock, time::Instant};
 
 use anyhow::{bail, ensure, Context, Result};
+use futures_util::{stream, StreamExt};
 use regex::Regex;
 use reqwest::Client;
 use rmcp::schemars;
@@ -911,19 +912,34 @@ async fn audit_pr_manifests(
         ));
     }
 
-    for (path, kind) in active_manifests.into_iter().take(MAX_MANIFEST_FILES) {
-        let Some(url) = contents_url(api_base, target, path, head_sha)? else {
+    let count = active_manifests.len().min(MAX_MANIFEST_FILES);
+    let mut downloads = stream::iter(0..count)
+        .map(|i| {
+            let path = active_manifests[i].0;
+            async move {
+                let Some(url) = contents_url(api_base, target, path, head_sha)? else {
+                    return Ok::<_, anyhow::Error>(None);
+                };
+                github_raw_file(http, url.as_str(), github_token)
+                    .await
+                    .with_context(|| {
+                        format!("supply-chain audit failed to fetch manifest `{path}`")
+                    })
+                    .map(Some)
+            }
+        })
+        .buffered(supply::METADATA_CONCURRENCY)
+        .enumerate();
+    while let Some((i, download)) = downloads.next().await {
+        let (path, kind) = active_manifests[i];
+        let Some(content) = download? else {
             flagged.push(format!(
                 "{path}: suspicious manifest path segment rejected (fail-closed)"
             ));
             continue;
         };
 
-        // Fail closed on any fetch/size/encoding/rate-limit error; removed files are already excluded.
-        let content = match github_raw_file(http, url.as_str(), github_token)
-            .await
-            .with_context(|| format!("supply-chain audit failed to fetch manifest `{path}`"))?
-        {
+        let content = match content {
             Some(content) => content,
             None if is_lockfile(kind) => {
                 notes.push_str(&format!(
@@ -962,11 +978,28 @@ async fn audit_pr_manifests(
     if let Some(osv_base) = osv_api_base {
         let deadline = tokio::time::Instant::now() + OSV_PR_BUDGET;
         let mut complete = true;
-        for (path, request) in &osv_requests {
-            match tokio::time::timeout_at(deadline, supply::osv_lookup(http, osv_base, request))
-                .await
-            {
-                Ok(Ok(outcome)) => {
+        // Share the request budget across batches and their nested advisory lookups.
+        let slots = &tokio::sync::Semaphore::new(supply::METADATA_CONCURRENCY);
+        let outcomes = stream::iter(0..osv_requests.len())
+            .map(|i| {
+                let request = &osv_requests[i].1;
+                async move {
+                    if tokio::time::Instant::now() >= deadline {
+                        return None;
+                    }
+                    let lookup = supply::osv_lookup_with_slots(http, osv_base, request, slots);
+                    tokio::time::timeout_at(deadline, lookup).await.ok()
+                }
+            })
+            .buffered(supply::METADATA_CONCURRENCY)
+            .collect::<Vec<_>>()
+            .await;
+        // A later manifest may have finished with a blocking finding before an earlier timeout.
+        let last_finished = outcomes.iter().rposition(Option::is_some);
+        for (i, outcome) in outcomes.into_iter().enumerate() {
+            let path = osv_requests[i].0;
+            match outcome {
+                Some(Ok(outcome)) => {
                     osv_queries += outcome.queries;
                     if !outcome.notes.is_empty() {
                         notes.push_str(&format!(" {path}:{}", outcome.notes));
@@ -978,13 +1011,20 @@ async fn audit_pr_manifests(
                         advisories.push(advisory);
                     }
                 }
-                Ok(Err(error)) => {
+                Some(Err(error)) => {
                     complete = false;
                     warnings.push(format!(
                         "OSV advisory lookup for `{path}` failed, so its pinned versions were not checked: {error}"
                     ));
                 }
-                Err(_) => {
+                None if last_finished.is_some_and(|last| i < last) => {
+                    complete = false;
+                    warnings.push(format!(
+                        "OSV advisory lookup for `{path}` did not finish within {} seconds; its pinned versions were not checked.",
+                        OSV_PR_BUDGET.as_secs()
+                    ));
+                }
+                None => {
                     complete = false;
                     warnings.push(format!(
                         "OSV advisory lookups did not finish within {} seconds; `{path}` and any later manifests were not checked.",
@@ -1079,6 +1119,91 @@ fn detect_pr_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn manifest_audit_overlaps_pinned_fetches_and_osv_without_nested_fanout() {
+        use axum::{http::Uri, routing::any, Json, Router};
+        use serde_json::json;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering::SeqCst},
+            Arc,
+        };
+        use tokio::time::{sleep, timeout, Duration};
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(tokio::sync::Barrier::new(4));
+        let handler = {
+            let peak = peak.clone();
+            move |uri: Uri| {
+                let (active, peak, gate) = (active.clone(), peak.clone(), gate.clone());
+                async move {
+                    peak.fetch_max(active.fetch_add(1, SeqCst) + 1, SeqCst);
+                    let response = match uri.path() {
+                        "/v1/querybatch" => {
+                            gate.wait().await;
+                            json!({"results":[{"vulns":[{"id":"MAL-1"},{"id":"MAL-2"}]}]})
+                        }
+                        "/v1/vulns/MAL-1" | "/v1/vulns/MAL-2" => {
+                            sleep(Duration::from_millis(15)).await;
+                            json!({})
+                        }
+                        path => {
+                            assert_eq!(uri.query(), Some("ref=abc"));
+                            let dir = path.split('/').nth_back(1).unwrap();
+                            gate.wait().await;
+                            if dir == "a" {
+                                sleep(Duration::from_millis(25)).await;
+                            }
+                            json!({"dependencies":{dir:"1.0.0"}})
+                        }
+                    };
+                    active.fetch_sub(1, SeqCst);
+                    Json(response)
+                }
+            }
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().fallback(any(handler));
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let target = PrTarget {
+            owner: "o".into(),
+            repo: "r".into(),
+            number: 1,
+        };
+        let files = ["a", "b", "c", "d"].map(|dir| ChangedFile {
+            filename: format!("{dir}/package.json"),
+            removed: false,
+            patch: None,
+        });
+        let client = crate::gmi::http_client().unwrap();
+        let audit = audit_pr_manifests(
+            &client,
+            &url,
+            None,
+            &target,
+            "abc",
+            &files,
+            false,
+            Some(&url),
+        );
+        let (result, paths, warnings) = timeout(Duration::from_secs(3), audit)
+            .await
+            .expect("independent manifests did not overlap")
+            .unwrap();
+        task.abort();
+        assert_eq!(peak.load(SeqCst), 4);
+        assert!(warnings.is_empty() && result.osv_scanned);
+        assert_eq!(result.osv_queries, 4);
+        assert_eq!(paths, files.map(|f| f.filename));
+        assert_eq!(result.flagged_scripts.len(), 8);
+        for (i, path) in paths.iter().enumerate() {
+            for flag in &result.flagged_scripts[2 * i..2 * i + 2] {
+                assert!(flag.starts_with(path) && flag.contains("MAL-"));
+            }
+        }
+    }
 
     #[test]
     fn manifest_kind_covers_lockfiles_build_files_and_root_workflows() {
