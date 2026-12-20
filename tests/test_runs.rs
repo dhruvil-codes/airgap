@@ -33,6 +33,15 @@ type Plan = BTreeMap<&'static str, Option<(i32, &'static str)>>;
 
 /// Mounts a one-shot sandbox whose run output is generated from the uploaded wrapper script.
 async fn wrapper_sandbox(server: &MockServer, plan: Plan) -> LastScript {
+    wrapper_response(server, plan, "completed", false).await
+}
+
+async fn wrapper_response(
+    server: &MockServer,
+    plan: Plan,
+    status: &'static str,
+    truncated: bool,
+) -> LastScript {
     no_templates(server).await;
     forbid_template_deletion(server).await;
     Mock::given(method("POST"))
@@ -98,7 +107,7 @@ async fn wrapper_sandbox(server: &MockServer, plan: Plan) -> LastScript {
         .respond_with(move |_: &Request| {
             let (code, stdout) = fake_wrapper_output(&uploaded.get(), &plan.lock().unwrap());
             ResponseTemplate::new(200).set_body_json(
-                json!({"status":"completed","exit_code":code,"stdout":stdout,"stderr":""}),
+                json!({"status":status,"exit_code":code,"stdout":stdout,"stderr":"","stdout_truncated":truncated}),
             )
         })
         .mount(server)
@@ -116,7 +125,7 @@ fn fake_wrapper_output(script: &str, plan: &Plan) -> (i32, String) {
     for captures in marker.captures_iter(script) {
         nonce = captures[1].to_owned();
         let label = captures[2].to_owned();
-        if label == "end" || seen.contains(&label) {
+        if matches!(label.as_str(), "end" | "truncated") || seen.contains(&label) {
             continue;
         }
         seen.push(label.clone());
@@ -349,6 +358,8 @@ fn prove_request(diff: &str) -> VerifyRequest {
 #[tokio::test]
 async fn prove_fix_compares_the_tests_before_and_after_the_code_changes() {
     let cases = [
+        ("runner: command not found", PASS, "INCONCLUSIVE", true),
+        (FAIL, "runner: command not found", "INCONCLUSIVE", false),
         (FAIL, PASS, "PROVEN_FIX", true),
         (PASS, PASS, "VACUOUS_PASS", true),
         (FAIL, FAIL, "STILL_FAILING", false),
@@ -396,6 +407,28 @@ async fn prove_fix_compares_the_tests_before_and_after_the_code_changes() {
         .collect();
         assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{uploaded}");
         assert!(!uploaded.contains(".airgap/patch.diff"), "{uploaded}");
+        agent.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn prove_fix_rejects_failed_or_truncated_provider_output() {
+    for (status, truncated) in [("failed", false), ("completed", true)] {
+        let server = MockServer::start().await;
+        wrapper_response(
+            &server,
+            plan(&[("before", Some((101, FAIL))), ("run1", Some((0, PASS)))]),
+            status,
+            truncated,
+        )
+        .await;
+        let agent = AgentBox::new(http_client().unwrap(), config(&server));
+        let result = verify(&agent, prove_request(DIFF), 10).await.unwrap();
+        assert!(!result.verified && !result.command_passed);
+        assert_eq!(
+            result.evidence_receipt.verdict.as_deref(),
+            Some("INCONCLUSIVE")
+        );
         agent.shutdown().await;
     }
 }

@@ -96,6 +96,9 @@ pub struct ExecutionResult {
     pub stderr: String,
     pub duration_ms: u64,
     pub passed: bool,
+    /// A provider failure is independent of expected failing tests in a before-run.
+    #[serde(skip)]
+    pub provider_failed: bool,
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -952,6 +955,7 @@ impl AgentBox {
             stderr,
             duration_ms: start.elapsed().as_millis() as u64,
             passed,
+            provider_failed: false,
             stdout_truncated: raw.stdout_truncated,
             stderr_truncated: raw.stderr_truncated,
             cleanup_warning: None,
@@ -973,10 +977,12 @@ impl AgentBox {
         self.scan_output(&raw_stdout, &raw_stderr)?;
         let stdout = self.sanitize(&raw_stdout);
         let stderr = self.sanitize(&raw_stderr);
-        let passed = !matches!(
+        let provider_failed = matches!(
             status.as_str(),
             "failed" | "error" | "cancelled" | "canceled" | "timed_out"
-        ) && !raw.stdout_truncated
+        );
+        let passed = !provider_failed
+            && !raw.stdout_truncated
             && !raw.stderr_truncated
             && crate::tools::sandbox::output_passed(raw.exit_code.into(), &stdout, &stderr);
         Ok(ExecutionResult {
@@ -985,6 +991,7 @@ impl AgentBox {
             stderr,
             duration_ms: start.elapsed().as_millis() as u64,
             passed,
+            provider_failed,
             stdout_truncated: raw.stdout_truncated,
             stderr_truncated: raw.stderr_truncated,
             cleanup_warning: None,

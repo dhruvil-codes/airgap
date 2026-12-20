@@ -47,8 +47,12 @@ impl Verdict {
         let Some(before) = before.filter(|_| complete && !after.is_empty()) else {
             return Self::Inconclusive;
         };
+        let failed_test = |run: &RunOutcome| run.tests_failed.is_some_and(|count| count > 0);
+        if !before.verified() && !failed_test(before) {
+            return Self::Inconclusive;
+        }
         let after_passed = after.iter().all(RunOutcome::verified);
-        let after_failed = after.iter().all(|run| !run.passed);
+        let after_failed = after.iter().all(failed_test);
         match (before.passed, after_passed, after_failed) {
             (false, true, _) => Self::ProvenFix,
             (true, true, _) => Self::VacuousPass,

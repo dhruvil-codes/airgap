@@ -91,7 +91,7 @@ impl Wrapper {
         // The subshell keeps `exit` and every part of a compound command inside the step and
         // under its redirection.
         self.body.push_str(&format!(
-            "(\n{command}\n) > \"$o/{label}\" 2>&1 < /dev/null\nc=$?\nprintf '{marker}' \"$c\"\ntail -c \"$lim\" \"$o/{label}\"\n"
+            "(\n{command}\n) > \"$o/{label}\" 2>&1 < /dev/null\nc=$?\nprintf '{marker}' \"$c\"\nsize=$(wc -c < \"$o/{label}\") || exit 1\n[ \"$size\" -le \"$lim\" ] || capped=1\ntail -c \"$lim\" \"$o/{label}\" || exit 1\n"
         ));
         if stop {
             let end = self.marker("end");
@@ -115,8 +115,9 @@ impl Wrapper {
             .map(|seed| format!("export AIRGAP_SEED={seed} PYTHONHASHSEED={seed}\n"))
             .unwrap_or_default();
         let end = self.marker("end");
+        let clipped = self.marker("truncated");
         format!(
-            "o=$(mktemp -d \"${{TMPDIR:-/tmp}}/airgap-runs.XXXXXX\") || exit 1\nlim={limit}\nlast=0\n{seed}{}printf '{end}' \"$last\"\nexit \"$last\"\n",
+            "o=$(mktemp -d \"${{TMPDIR:-/tmp}}/airgap-runs.XXXXXX\") || exit 1\ntrap 'rm -rf -- \"$o\"' EXIT\nlim={limit}\nlast=0\ncapped=0\n{seed}{}if [ \"$capped\" = 1 ]; then printf '{clipped}' \"$last\"; else printf '{end}' \"$last\"; fi\nexit \"$last\"\n",
             self.body
         )
     }
@@ -130,6 +131,7 @@ pub struct Step {
 
 pub struct Parsed {
     pub steps: Vec<Step>,
+    pub truncated: bool,
     /// False when the end marker is missing: the run timed out, crashed or lost output.
     pub complete: bool,
 }
@@ -146,10 +148,11 @@ pub fn parse(stdout: &str, nonce: &str) -> Parsed {
         let whole = captures.get(0).expect("whole match");
         let label = &captures[1];
         let exit_code = captures[2].parse().unwrap_or(-1);
-        if label == "end" {
+        if matches!(label, "end" | "truncated") {
             return Parsed {
                 steps,
-                complete: true,
+                truncated: label == "truncated",
+                complete: label == "end",
             };
         }
         let end = found
@@ -164,6 +167,7 @@ pub fn parse(stdout: &str, nonce: &str) -> Parsed {
     }
     Parsed {
         steps,
+        truncated: false,
         complete: false,
     }
 }
@@ -171,6 +175,7 @@ pub fn parse(stdout: &str, nonce: &str) -> Parsed {
 /// Replaces the wrapper's marker-laden stdout with readable per-step sections.
 pub fn collect(execution: &mut ExecutionResult, nonce: &str) -> Parsed {
     let parsed = parse(&execution.stdout, nonce);
+    execution.stdout_truncated |= parsed.truncated;
     if !parsed.steps.is_empty() {
         let mut readable = parsed
             .steps
@@ -329,6 +334,25 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn wrapper_reports_lost_step_output_and_cleans_up() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut wrapper = Wrapper::new("head -c 262145 /dev/zero | tr '\\0' x");
+        let nonce = wrapper.nonce().to_owned();
+        wrapper.test("run1");
+        let result = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(wrapper.finish(None))
+            .env("TMPDIR", temp.path())
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        let parsed = parse(&String::from_utf8(result.stdout).unwrap(), &nonce);
+        assert!(!parsed.complete);
+        assert_eq!(temp.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
     fn output_budget_shrinks_with_more_steps() {
         let mut wrapper = Wrapper::new("x");
         for index in 1..=6 {
@@ -387,6 +411,7 @@ mod tests {
             stderr: String::new(),
             duration_ms: 1,
             passed: true,
+            provider_failed: false,
             stdout_truncated: false,
             stderr_truncated: false,
             cleanup_warning: None,

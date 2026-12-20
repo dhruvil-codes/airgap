@@ -162,11 +162,14 @@ fn judge_runs(
     let parsed = runs::collect(execution, nonce);
     let outcomes = runs::test_runs(&parsed);
     let failed_setup = runs::failed_setup(&parsed);
-    let complete =
-        parsed.complete && failed_setup.is_none() && outcomes.len() == usize::from(repeat);
-    execution.passed = !execution.stdout_truncated
-        && !execution.stderr_truncated
-        && complete
+    let incomplete = !parsed.complete
+        || execution.provider_failed
+        || execution.stdout_truncated
+        || execution.stderr_truncated
+        || (failed_setup.is_none() && outcomes.len() != usize::from(repeat));
+    execution.passed = !incomplete
+        && execution.exit_code == 0
+        && failed_setup.is_none()
         && outcomes.iter().all(|run| run.passed);
     let failure_id = failed_setup
         .map(|step| crate::tools::failure::failure_id(&step.output))
@@ -177,7 +180,7 @@ fn judge_runs(
         flaky: (repeat > 1).then(|| runs::is_flaky(&outcomes)),
         runs: outcomes,
         seed,
-        incomplete: !parsed.complete,
+        incomplete,
         ..Default::default()
     };
     (parsed, checks)

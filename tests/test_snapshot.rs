@@ -553,6 +553,7 @@ fn source_loader_has_no_network_or_provider_dependency() {
         stderr: String::new(),
         duration_ms: 0,
         passed: true,
+        provider_failed: false,
         stdout_truncated: false,
         stderr_truncated: false,
         cleanup_warning: None,

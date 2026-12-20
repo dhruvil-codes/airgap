@@ -1076,6 +1076,7 @@ mod output_schema_tests {
             stderr: String::new(),
             duration_ms: 12,
             passed: true,
+            provider_failed: false,
             stdout_truncated: false,
             stderr_truncated: false,
             cleanup_warning: None,
