@@ -47,30 +47,31 @@ static BEARER: LazyLock<Regex> = LazyLock::new(|| {
 static URL_SCHEME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b[A-Za-z][A-Za-z0-9+.-]*://").expect("static regex"));
 
-/// The closing delimiter of the quoted value a URL starting at `url_start` sits in.
-/// A quote is only a boundary when it actually opened the value: apostrophes are legal
-/// in URI userinfo (RFC 3986), so `postgres://o'neil:it's@db` must stay one authority.
-fn enclosing_quote(text: &str, url_start: usize) -> Option<char> {
-    let line_start = text[..url_start].rfind('\n').map_or(0, |i| i + 1);
-    let before = &text[line_start..url_start];
-    match before.chars().next_back() {
-        Some('\'') => return Some('\''),
-        Some('`') => return Some('`'),
-        Some('<') => return Some('>'),
-        _ => {}
-    }
-    // An odd number of unescaped `"` earlier on the line means the URL is inside a
-    // double-quoted string, as in a JSON log field: `"msg":"failed: postgres://..."`.
-    let (mut inside, mut escaped) = (false, false);
-    for c in before.chars() {
+/// Carry double-quote parity between URL matches instead of rescanning the line.
+/// A scheme starts with a letter, so an escape cannot carry past it.
+fn enclosing_quote(before: &str, inside: &mut bool) -> Option<char> {
+    let before = if let Some((_, line)) = before.rsplit_once('\n') {
+        *inside = false;
+        line
+    } else {
+        before
+    };
+    let mut escaped = false;
+    for c in before.bytes() {
         match c {
             _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '"' => inside = !inside,
+            b'\\' => escaped = true,
+            b'"' => *inside = !*inside,
             _ => {}
         }
     }
-    inside.then_some('"')
+    // Apostrophes are legal in URI userinfo unless they opened the value.
+    match before.chars().next_back() {
+        Some('\'') => Some('\''),
+        Some('`') => Some('`'),
+        Some('<') => Some('>'),
+        _ => inside.then_some('"'),
+    }
 }
 
 /// Password spans in URL userinfo: `postgres://admin:hunter2@db`, `redis://:pw@cache`.
@@ -80,9 +81,12 @@ fn enclosing_quote(text: &str, url_start: usize) -> Option<char> {
 /// unencoded `@` in the password is covered. `?` and `#` are not boundaries:
 /// over-redacting a rare query string is safer than missing a password containing one.
 pub(crate) fn url_password_spans(text: &str, spans: &mut Vec<(usize, usize)>) {
+    let mut cursor = 0;
+    let mut inside = false;
     for scheme in URL_SCHEME.find_iter(text) {
         let start = scheme.end();
-        let close = enclosing_quote(text, scheme.start());
+        let close = enclosing_quote(&text[cursor..scheme.start()], &mut inside);
+        cursor = start;
         let len = text[start..]
             .find(|c: char| c.is_whitespace() || c == '/' || Some(c) == close)
             .unwrap_or(text.len() - start);
@@ -199,5 +203,37 @@ fn redact_with(text: &str, assignments: bool, entropy_pass: bool) -> Redaction {
     Redaction {
         sanitized_text: output,
         redacted_items_count: merged.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_boundaries_survive_adjacent_fields_escapes_and_newlines() {
+        let rows = [
+            r#"{"links":["https://one.invalid","redis://:pw@cache","dev@corp"]}"#,
+            r#""escaped \" quote: https://x/ postgres://a:pw@db","ops@corp""#,
+            r#"<https://x> `redis://:pw@cache` 'redis://:pw@host' ops@corp"#,
+            "前 https://x \"redis://:pw@host\\",
+            "https://y redis://:pw@host",
+        ];
+        let text = rows.join("\n");
+        let mut spans = Vec::new();
+        url_password_spans(&text, &mut spans);
+        assert_eq!(spans.len(), 6);
+        for (start, end) in spans {
+            assert_eq!(&text[start..end], "pw");
+        }
+    }
+
+    #[test]
+    fn compact_registry_export_preserves_each_authority() {
+        let text = r#"["https://registry.npmjs.org/pkg","redis://:pw@cache","a@b"],"#.repeat(3000);
+        let mut spans = Vec::new();
+        url_password_spans(&text, &mut spans);
+        assert_eq!(spans.len(), 3000);
+        assert!(spans.iter().all(|&(a, b)| &text[a..b] == "pw"));
     }
 }
