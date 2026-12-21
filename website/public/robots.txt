@@ -13,7 +13,17 @@ User-agent: Perplexity-User
 User-agent: Google-Extended
 User-agent: Applebot-Extended
 Allow: /
+Disallow: /events/
 Content-Signal: search=yes, ai-input=yes
+
+# Keep search indexers off POST/RPC-only machine endpoints (avoids 400/405 crawl errors in Search Console).
+User-agent: Googlebot
+User-agent: Bingbot
+Allow: /
+Disallow: /mcp
+Disallow: /ask
+Disallow: /a2a
+Disallow: /events/
 
 Sitemap: https://www.useairgap.dev/sitemap.xml
 
