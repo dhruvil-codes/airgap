@@ -256,6 +256,16 @@ function shell(page, html) {
         ...(guide
           ? [{ "@type": "TechArticle", headline: name, description: page.description, url, image: `${O}/logo-512.png`, inLanguage: "en", dateModified: pageDate(page), author: { "@type": "Person", name: SITE.author.name, url: SITE.author.url }, publisher: { "@id": `${O}/#organization` }, about: { "@id": `${O}/#software` }, isPartOf: { "@type": "CollectionPage", name: "airgap guides", url: `${O}/guides` } }]
           : []),
+        ...(page.faq?.length
+          ? [{
+              "@type": "FAQPage",
+              mainEntity: page.faq.map(({ q, a }) => ({
+                "@type": "Question",
+                name: q,
+                acceptedAnswer: { "@type": "Answer", text: a },
+              })),
+            }]
+          : []),
       ],
     };
     out = out.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, `<script type="application/ld+json">${JSON.stringify(ld)}</script>`);

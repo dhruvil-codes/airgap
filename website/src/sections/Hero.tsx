@@ -46,11 +46,17 @@ const LOOP_WORDS = ["anything.", "the tests.", "npm install.", "that PR."];
 
 function LoopWords() {
   const reduce = useReducedMotion();
+  const [mounted, setMounted] = useState(false);
   const [i, setI] = useState(0);
   const [widths, setWidths] = useState<number[]>([]);
   const sizers = useRef<(HTMLSpanElement | null)[]>([]);
 
   useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!mounted) return;
     // getBoundingClientRect reports zoomed (visual) pixels while the width is applied as a CSS length that the
     // page zoom scales again, so convert back to layout pixels. Browsers without standardized zoom report 1.
     let frame = 0;
@@ -70,23 +76,25 @@ function LoopWords() {
       if (frame) window.cancelAnimationFrame(frame);
       window.removeEventListener("resize", schedule);
     };
-  }, []);
+  }, [mounted]);
 
   useEffect(() => {
-    if (reduce) return;
+    if (!mounted || reduce) return;
     const id = window.setInterval(() => setI((n) => (n + 1) % LOOP_WORDS.length), 2600);
     return () => window.clearInterval(id);
-  }, [reduce]);
+  }, [mounted, reduce]);
 
   const word = LOOP_WORDS[i];
+  if (!mounted) {
+    return <span className="loop">{LOOP_WORDS[0]}</span>;
+  }
   return (
     <m.span
       className="loop"
-      aria-hidden="true"
       animate={widths[i] ? { width: widths[i] } : undefined}
       transition={{ duration: 0.55, ease: EASE }}
     >
-      <span className="loop-sizers">
+      <span className="loop-sizers" aria-hidden="true">
         {LOOP_WORDS.map((w, n) => (
           <span key={w} ref={(el) => void (sizers.current[n] = el)}>
             {w}
@@ -163,12 +171,11 @@ export function Hero() {
         <div className="hero-inner">
           <SignalPill />
           <h1 id="hero-title" className="h1">
-            <span className="sr-only">Let your agent run anything. Just not on your machine.</span>
-            <span aria-hidden="true">
+            <span>
               Let your agent run <LoopWords />
             </span>
             <br />
-            <span className="muted shimmer" aria-hidden="true">
+            <span className="muted shimmer">
               Just not on your machine.
             </span>
           </h1>

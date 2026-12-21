@@ -323,14 +323,28 @@ export const FAQ = [
 
 // `updated` is the content date for pages whose source has no file of its own (guides); the prerenderer
 // falls back to git history for the rest.
-export type SitePage = { path: string; title: string; description: string; markdown: string; updated?: string };
+export type SitePage = {
+  path: string;
+  title: string;
+  description: string;
+  markdown: string;
+  updated?: string;
+  faq?: { q: string; a: string }[];
+};
 
 export const PAGES: SitePage[] = [
   { path: "/", title: "airgap: Run your coding agent in disposable microVMs", description: "Open-source MCP server that runs coding agent installs, builds and tests in disposable Linux microVMs, with injection scans and secret scrubbing.", markdown: "/index.md" },
-  { path: "/docs", title: "Docs · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, set GMI credentials, and look up all 12 MCP tools and configuration.", markdown: "/docs.md" },
-  { path: "/pricing", title: "Pricing · airgap", description: "airgap is MIT/Apache-2.0 open source ($0 software, $0 per-seat fee, $0 idle cost). Local scanners and Docker trial mode are free; cloud microVMs bill pass-through to GMI Cloud AgentBox v2 or E2B.", markdown: "/pricing.md" },
-  { path: "/guides", title: "Guides · airgap", description: "airgap guides: verify a GitHub PR, test a local patch, run tests in a sandbox, scan issue text, audit manifests, scrub logs, and security deep dives on microVMs, prompt injection and supply-chain attacks.", markdown: "/guides.md" },
-  ...GUIDE_META.map((g) => ({ path: guidePath(g.slug), title: `${g.title} · airgap`, description: g.summary, markdown: `${guidePath(g.slug)}.md`, updated: g.updated })),
+  { path: "/docs", title: "Docs: Install & MCP Tool Reference · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, configure sandboxes, and look up all 12 MCP tools.", markdown: "/docs.md" },
+  { path: "/pricing", title: "Pricing: Free MCP Sandbox & MicroVM Costs · airgap", description: "Free MIT/Apache-2.0 MCP sandbox ($0 software, $0/seat, $0 idle). Free local scanners & Docker mode; cloud microVMs bill pass-through via GMI or E2B.", markdown: "/pricing.md" },
+  { path: "/guides", title: "AI Coding Agent Sandbox & MCP Security Guides · airgap", description: "Practical guides on verifying GitHub PRs, running AI code in disposable microVMs, stopping npm postinstall attacks, and redacting agent secrets.", markdown: "/guides.md" },
+  ...GUIDE_META.map((g) => ({
+    path: guidePath(g.slug),
+    title: `${g.seoTitle ?? g.title} · airgap`,
+    description: g.metaDescription ?? g.summary,
+    markdown: `${guidePath(g.slug)}.md`,
+    updated: g.updated,
+    faq: g.faq,
+  })),
   { path: "/about", title: "About · airgap", description: "Who builds airgap, what it is for, the project facts, and every machine-readable endpoint this site offers to AI agents.", markdown: "/about.md" },
   { path: "/contact", title: "Contact · airgap", description: "How to reach the airgap maintainer: GitHub issues for bugs and questions, private email for security reports.", markdown: "/contact.md" },
   { path: "/privacy", title: "Privacy · airgap", description: "What this website and the airgap software collect: no cookies or accounts, Vercel Web Analytics, optional PostHog setup and referral counts, and no CLI telemetry.", markdown: "/privacy.md" },

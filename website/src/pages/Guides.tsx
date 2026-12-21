@@ -114,7 +114,14 @@ export function GuideDetailPage({ slug }: { slug: string }) {
   const i = indexOf(slug);
   const guide = GUIDE_META[i];
   const group = GUIDE_GROUPS.find((g) => g.id === guide.group);
-  const more = [GUIDE_META[(i + 1) % GUIDE_META.length], GUIDE_META[(i + 2) % GUIDE_META.length]];
+  const related = (guide.related ?? [])
+    .map((s) => GUIDE_META.find((g) => g.slug === s))
+    .filter((g): g is GuideMeta => Boolean(g && g.slug !== slug));
+  const more = [...related];
+  for (let step = 1; more.length < 4 && step < GUIDE_META.length; step++) {
+    const candidate = GUIDE_META[(i + step) % GUIDE_META.length];
+    if (candidate.slug !== slug && !more.some((g) => g.slug === candidate.slug)) more.push(candidate);
+  }
   return (
     <>
       <PageHero badge={group?.title ?? "Guide"} title={guide.title} lead={guide.summary} back />
@@ -146,6 +153,17 @@ export function GuideDetailPage({ slug }: { slug: string }) {
               <h2 className="sr-only">{guide.title}</h2>
               {GUIDE_BODY[slug]}
             </section>
+            {guide.faq?.length ? (
+              <section className="prose-sec" id="faq" aria-labelledby="faq-title">
+                <h2 id="faq-title">Frequently asked questions</h2>
+                {guide.faq.map((item) => (
+                  <div key={item.q}>
+                    <h3>{item.q}</h3>
+                    <p>{item.a}</p>
+                  </div>
+                ))}
+              </section>
+            ) : null}
           </article>
           <aside className="gd-cta" aria-label="Install airgap">
             <div>

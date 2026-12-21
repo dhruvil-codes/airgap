@@ -20,20 +20,20 @@ async function loadRoute(path: string, og: boolean): Promise<ResolvedRoute> {
   }
   if (path === "/docs") {
     const { DocsPage } = await import("./pages/Docs");
-    return { Page: DocsPage, title: "Docs" };
+    return { Page: DocsPage, title: "Docs: Install & MCP Tool Reference" };
   }
   if (path === "/pricing") {
     const { PricingPage } = await import("./pages/Pricing");
-    return { Page: PricingPage, title: "Pricing" };
+    return { Page: PricingPage, title: "Pricing: Free MCP Sandbox & MicroVM Costs" };
   }
   if (path === "/guides") {
     const { GuidesPage } = await import("./pages/Guides");
-    return { Page: GuidesPage, title: "Guides" };
+    return { Page: GuidesPage, title: "AI Coding Agent Sandbox & MCP Security Guides" };
   }
   const guide = GUIDE_META.find((g) => guidePath(g.slug) === path);
   if (guide) {
     const { GuideDetailPage } = await import("./pages/Guides");
-    return { Page: () => <GuideDetailPage slug={guide.slug} />, title: guide.title };
+    return { Page: () => <GuideDetailPage slug={guide.slug} />, title: guide.seoTitle ?? guide.title };
   }
   if (path === "/about") {
     const { AboutPage } = await import("./pages/About");

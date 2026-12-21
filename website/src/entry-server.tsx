@@ -18,16 +18,16 @@ export { PAGES, SITE } from "./agent/knowledge";
 
 const SSR_PAGES: Record<string, { title?: string; Page: ComponentType }> = {
   "/": { Page: HomePage },
-  "/docs": { title: "Docs", Page: DocsPage },
-  "/pricing": { title: "Pricing", Page: PricingPage },
-  "/guides": { title: "Guides", Page: GuidesPage },
+  "/docs": { title: "Docs: Install & MCP Tool Reference", Page: DocsPage },
+  "/pricing": { title: "Pricing: Free MCP Sandbox & MicroVM Costs", Page: PricingPage },
+  "/guides": { title: "AI Coding Agent Sandbox & MCP Security Guides", Page: GuidesPage },
   "/about": { title: "About", Page: AboutPage },
   "/contact": { title: "Contact", Page: ContactPage },
   "/privacy": { title: "Privacy", Page: PrivacyPage },
   "/terms": { title: "Terms", Page: TermsPage },
   "/conditions": { title: "Conditions of use", Page: ConditionsPage },
   ...Object.fromEntries(
-    GUIDE_META.map((g) => [guidePath(g.slug), { title: g.title, Page: () => <GuideDetailPage slug={g.slug} /> }]),
+    GUIDE_META.map((g) => [guidePath(g.slug), { title: g.seoTitle ?? g.title, Page: () => <GuideDetailPage slug={g.slug} /> }]),
   ),
 };
 
