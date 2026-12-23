@@ -122,6 +122,20 @@ await test("CORS preflight", async () => {
 });
 
 // ---------- NLWeb /ask ----------
+await test("site-qualified product questions distinguish sandbox commands from PR verification", async () => {
+  for (const query of ["what is the airgap MCP server (useairgap.dev)", "What is airgap-mcp at www.useairgap.dev?"]) {
+    const { summary } = await (await call(`/ask?query=${encodeURIComponent(query)}`)).json();
+    assert.match(summary.text.split("\n")[0], /airgap_verify_pr.*airgap_sandbox_run.*without/i);
+  }
+});
+await test("software costs and provider billing lead pricing and E2B answers", async () => {
+  for (const query of ["how much does the airgap MCP server cost", "airgap MCP server vs E2B", "Is airgap free?"]) {
+    const { summary } = await (await call(`/ask?query=${encodeURIComponent(query)}`)).json();
+    const opening = summary.text.split("\n")[0];
+    assert.match(opening, /free/i, query);
+    assert.match(opening, /E2B.*bill|bill.*E2B/i, query);
+  }
+});
 await test("product questions distinguish the MCP server from execution and PR checks", async () => {
   const body = await (await call("/ask?query=What+is+the+airgap+MCP+server%3F")).json();
   const opening = body.summary.text.split("\n")[0];
@@ -338,6 +352,17 @@ await test("reproducible guides expose the experiment and observations to people
       for (const ext of ["mjs", "json"]) assert.ok(body.includes(`/examples/${fixture}.${ext}`), slug + format);
       assert.ok(body.includes(results.node), `Node version in ${slug}${format}`);
     }
+  }
+});
+await test("homepage metadata distinguishes PR checks from standalone commands", async () => {
+  const html = await readDist("/index.html");
+  const schema = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  const app = schema["@graph"].find(entry => entry["@type"] === "SoftwareApplication");
+  assert.match(app.description, /airgap_verify_pr.*airgap_sandbox_run.*without/i);
+  assert.match(app.offers.description, /software.*provider/i);
+  for (const key of ["description", "og:description", "twitter:description"]) {
+    const description = html.split(`"${key}" content="`)[1].split('"')[0];
+    assert.match(description, /PR verification.*standalone/i);
   }
 });
 await test("pricing snippets distinguish provider costs from an airgap subscription", async () => {

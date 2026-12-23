@@ -118,11 +118,20 @@ function installAnswer(k: Obj, platform?: string) {
 
 function answer(data: Data, query: string) {
   const k = data.knowledge;
-  const q = query.toLowerCase();
+  const q = query.toLowerCase().trim()
+    .replace(/[?.!]+$/, "")
+    .replace(/\s+(?:\((?:www\.)?useairgap\.dev\)|at (?:www\.)?useairgap\.dev)$/, "")
+    .replace(/\bairgap(?:-mcp|\s+mcp(?:\s+server)?)\b/g, "airgap");
   const sources = search(data, query, 4);
   const lines: string[] = [];
-  if (/^(?:what is |what's |describe )?(?:the )?airgap(?:-mcp| mcp(?: server)?)?[?.!]*$/.test(q)) {
+  if (/^(?:what is |what's |describe )?(?:the )?airgap$/.test(q)) {
     lines.push(k.site.summary, `${k.site.repo} · ${k.site.npmUrl}`);
+  } else if (/^(?:how much does (?:the )?airgap cost|is airgap free|airgap (?:cost|price|pricing))$/.test(q)) {
+    const cost = pick(k.faq, "q", "How much does it cost?");
+    if (cost) lines.push(cost.a);
+  } else if (/^(?:airgap vs\.? e2b|e2b vs\.? airgap|how is airgap different from e2b)$/.test(q)) {
+    const comparison = pick(k.faq, "q", "How is airgap different from E2B?");
+    if (comparison) lines.push(comparison.a);
   } else if (/\b(backends?|egress|network (none|allowlist))\b/.test(q)) {
     const backends = k.backends as Obj[];
     lines.push(`Default backend: ${k.defaultBackend}. Network defaults to open.`,

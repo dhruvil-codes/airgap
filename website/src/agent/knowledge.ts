@@ -333,7 +333,7 @@ export const FAQ = [
   { q: "What leaves my machine?", a: "Cloud backends receive your selected files and commands. Model scans send redacted text. PR checks send pinned package names, ecosystems and versions to OSV by default. Pass osv: false to skip that lookup." },
   { q: "Which agents does airgap work with?", a: "airgap setup configures Claude Code, Cursor, VS Code and Factory Droid. Any other stdio MCP client, Windsurf included, can use the JSON config. airgap serve exposes the same tools over Streamable HTTP." },
   { q: "What do I need to run it?", a: "Local scanners need only the binary. Docker and Podman need a running engine. Cloud sandboxes need provider credentials. PR verification and repository audits also need a GMI MaaS key." },
-  { q: "How much does it cost?", a: "airgap is free and open source. GMI Cloud bills sandbox time and inference to your own account." },
+  { q: "How much does it cost?", a: "airgap is free, open-source software with no subscription. Your cloud provider bills you for compute: GMI AgentBox by default, or E2B if you choose it. GMI MaaS inference is separate. See https://www.useairgap.dev/pricing." },
   { q: "Can a sandbox stay open between calls?", a: "Yes. Pass keep_alive_secs to airgap_sandbox_run and reuse the returned sandbox_id, so installed packages and files carry over. Close it with airgap_sandbox_close; otherwise it is deleted when idle, one hour after start, or on server shutdown." },
   { q: "Which sandbox backends are supported?", a: `Set AIRGAP_SANDBOX_BACKEND to ${BACKENDS.map(b => b.id).join(", ")}. The default is ${DEFAULT_BACKEND}. Docker and Podman share a kernel by default. SSH direct mode does not isolate commands.` },
   { q: "What are honeytokens?", a: "airgap setup writes a random token to ~/.airgap/honeytokens and a decoy ~/.airgap/canary.env (skip with --no-honeypot). If the token shows up in an upload or command, the call stops before anything is sent; if it shows up in sandbox output, the output is suppressed, the sandbox is deleted and the call returns a tripwire error. Manage them with airgap honeypot status, rotate, add or init." },
@@ -353,7 +353,7 @@ export type SitePage = {
 };
 
 export const PAGES: SitePage[] = [
-  { path: "/", title: "airgap: Run your coding agent in disposable microVMs", description: "airgap is an open-source MCP server for coding agents. Run commands in a sandbox or verify a pull request with injection and dependency checks.", markdown: "/index.md" },
+  { path: "/", title: "airgap: Run your coding agent in disposable microVMs", description: "airgap is a free MCP server for coding agents. PR verification checks PR text and changed manifests. Standalone sandbox commands skip those checks.", markdown: "/index.md" },
   { path: "/docs", title: "Docs: Install & MCP Tool Reference · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, configure sandboxes, and look up all 12 MCP tools.", markdown: "/docs.md" },
   { path: "/pricing", title: "Pricing: Free MCP Sandbox & MicroVM Costs · airgap", description: "airgap is free, open-source software. Local tools and Docker trials need no cloud key. Providers bill cloud compute and model calls separately.", markdown: "/pricing.md" },
   { path: "/guides", title: "AI Coding Agent Sandbox & MCP Security Guides · airgap", description: "Practical guides on verifying GitHub PRs, running AI code in disposable microVMs, stopping npm postinstall attacks, and redacting agent secrets.", markdown: "/guides.md" },
