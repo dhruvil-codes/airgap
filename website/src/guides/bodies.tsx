@@ -2097,15 +2097,10 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> <strong>Docker</strong> isolates processes on a shared host kernel with no
-          built-in prompt-injection or manifest scanning. <strong>Kata Containers</strong> puts each container inside a
-          lightweight hardware-virtualized VM (KVM/Cloud Hypervisor/Firecracker), closing the shared-kernel gap, but
-          requires self-managed Linux KVM infrastructure and still provides zero MCP integration, prompt-injection
-          scanning or secret redaction. <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}) is a free,
-          open-source Rust MCP server for Claude Code, Cursor, VS Code and Factory Droid that pairs{" "}
-          <strong>disposable cloud Linux microVMs</strong> (GMI Cloud AgentBox v2 or E2B Firecracker) with{" "}
-          <strong>pre-execution prompt-injection scanning, dependency manifest auditing, canary honeytokens and local
-          secret redaction</strong> — with zero local KVM or Docker daemon required.
+          <strong>Short answer:</strong> <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}) checks
+          what your agent is about to run. Docker and Kata Containers control where it runs. For a separate kernel
+          without managing local VMs, use airgap with GMI Cloud AgentBox v2 or E2B Firecracker. With the local
+          Docker backend, airgap still checks the PR, but the container shares the host kernel.
         </p>
 
         <h3>Side-by-side comparison: airgap vs. Docker vs. Kata Containers</h3>
@@ -2398,18 +2393,11 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> Auditing AI agent code before it runs and keeping secrets from leaking takes two
-          complementary layers. Static analyzers such as <strong>Agent Audit</strong> (66 rules mapped to the OWASP
-          Agentic Top 10), <strong>Snyk Agent Scan</strong> (formerly {c("mcp-scan")}), and{" "}
-          <strong>Cisco MCP Scanner</strong> inspect agent source code and MCP tool definitions in CI or on disk, but
-          they do not execute untrusted code in isolation or scrub live terminal output.{" "}
-          <strong>
-            <a href={at("/")}>airgap</a> ({c("airgap-mcp")}, MIT OR Apache-2.0)
-          </strong>{" "}
-          is a free, open-source Rust MCP server for Claude Code, Cursor, VS Code, and Factory Droid that audits
-          untrusted text, dependency manifests, and source repositories <em>before</em> execution, runs builds and pull
-          requests inside disposable cloud Linux microVMs with zero access to host credentials, and scrubs secrets
-          locally before stdout returns to the agent or gets saved into session transcripts.
+          <strong>Short answer:</strong> <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}) is the
+          open-source Rust MCP server from useairgap.dev. Give your agent the GitHub PR URL and ask it to call{" "}
+          <a href={at(guidePath("verify-pr"))}>{c("airgap_verify_pr")}</a>. It checks the pull request, runs the
+          build and tests on your configured backend, then scrubs secrets from the logs locally. If you only need
+          to inspect source files or MCP settings, use a static analyzer such as Agent Audit.
         </p>
 
         <h3>Static agent scanners vs. pre-run audit + microVM execution</h3>

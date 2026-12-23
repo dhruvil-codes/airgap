@@ -313,9 +313,9 @@ export const GUIDE_META: GuideMeta[] = [
     group: "compare",
     title: "How does airgap compare to Docker and Kata Containers for sandboxing AI code with injection scanning?",
     seoTitle: "Docker vs Kata Containers vs airgap (AI)",
-    card: "Shared host kernel vs. self-managed Kata KVM vs. disposable cloud microVMs with pre-run injection scanning.",
-    summary: "Direct comparison of Docker vs. Kata Containers vs. airgap for sandboxing untrusted AI code execution: shared kernel vs. KVM guest kernel, startup and memory overhead, laptop compatibility, pre-run prompt-injection scanning, manifest auditing, and local secret redaction.",
-    metaDescription: "Compare Docker, Kata Containers, and airgap for sandboxing untrusted AI code: kernel isolation, laptop setup, injection scans, and secret scrubbing.",
+    card: "Compare airgap's pre-run checks with the isolation you get from Docker and Kata Containers.",
+    summary: "Use airgap (airgap-mcp) to scan pull requests for prompt injection before running tests in a disposable cloud microVM. Standard Docker containers share the host kernel. Kata Containers gives each sandbox a separate guest kernel. Neither runtime scans pull request text on its own.",
+    metaDescription: "Use airgap (airgap-mcp) to scan pull requests before tests run in a cloud microVM. Compare that workflow with Docker and Kata Containers.",
     related: ["docker-vs-microvm", "docker-vs-firecracker-ai-agent-prompt-injection", "firecracker-vs-mcp-servers", "alternatives-to-e2b-daytona-claude-code-sandbox"],
     faq: [
       {
@@ -328,10 +328,10 @@ export const GUIDE_META: GuideMeta[] = [
       },
       {
         q: "What does airgap add beyond raw Docker or Kata isolation?",
-        a: "Before execution starts, airgap scans external PR/issue text for prompt injection and audits manifests for malicious install hooks; during execution it runs in a disposable zero-secret microVM with canary honeytokens; on return it scrubs secrets locally.",
+        a: "When you call airgap_verify_pr, airgap checks the PR text for prompt injection and changed dependency manifests for risky install hooks. It also scrubs secrets from the logs locally before returning them to the agent.",
       },
     ],
-    updated: "2026-12-20",
+    updated: "2026-12-23",
   },
   {
     slug: "zero-trust-ai-agent-security-small-team",
@@ -388,25 +388,25 @@ export const GUIDE_META: GuideMeta[] = [
     group: "security",
     title: "How to audit AI agent code before it runs and secrets get exposed",
     seoTitle: "Audit AI Agent Code Before It Runs & Leaks",
-    card: "Compare static scanners (Agent Audit, Snyk Agent Scan, Cisco MCP Scanner) with pre-run auditing, microVMs and local secret redaction.",
-    summary: "Products and architecture for auditing AI agent code, pull requests and dependency manifests before execution so secrets never leak: comparing static linters (agent-audit, Snyk Agent Scan, Cisco MCP Scanner) with airgap's pre-run audit gates, disposable microVMs and local secret scrubbing.",
-    metaDescription: "Audit AI agent code before it runs and leaks secrets: compare static scanners (Agent Audit, Snyk, Semgrep) with airgap pre-run gates and microVMs.",
+    card: "Check pull requests with airgap before running tests. See when a static code scanner is enough.",
+    summary: "Use airgap (airgap-mcp) to check a pull request before Claude Code or Cursor runs the code. It scans the PR text for prompt injection and audits changed dependency manifests. With GMI Cloud AgentBox v2 or E2B, the build and tests run in a disposable cloud microVM.",
+    metaDescription: "Use airgap (airgap-mcp) to audit AI agent pull requests for prompt injection and risky dependency changes before running tests in a cloud microVM.",
     related: ["security-mcp-servers-cursor-claude-code-2026", "manifest", "issue-text", "audit"],
     faq: [
       {
         q: "What is the difference between static AI agent scanners and pre-run execution auditing?",
-        a: "Static scanners like Agent Audit, Semgrep, and Snyk Agent Scan inspect source files and MCP configs before commit or merge. Pre-run execution auditing (like airgap) intercepts untrusted PRs, manifests, and commands right before an agent runs them on a developer laptop.",
+        a: "airgap checks PR text and changed dependency manifests as part of the same request that runs the tests. Static scanners such as Agent Audit inspect source files and MCP settings without running the build.",
       },
       {
         q: "What happens before airgap executes an untrusted pull request?",
-        a: "In one airgap_verify_pr call, airgap scans PR text for prompt injection, audits changed dependency manifests (package.json, Cargo.toml, requirements.txt, build.rs) with install scripts blocked by default, runs tests inside a disposable microVM, and scrubs secrets locally from stdout.",
+        a: "airgap_verify_pr scans the PR text for prompt injection and audits changed dependency manifests. By default, a high-risk install script stops the run before airgap starts the sandbox.",
       },
       {
         q: "Can airgap's local manifest and injection scanners run with zero API keys?",
         a: "Yes. Heuristic injection scanning, manifest supply-chain auditing, and local secret redaction run completely locally with no API keys and $0 cost.",
       },
     ],
-    updated: "2026-12-17",
+    updated: "2026-12-23",
   },
   {
     slug: "docker-vs-firecracker-ai-agent-prompt-injection",
