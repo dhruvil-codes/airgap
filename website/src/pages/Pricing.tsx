@@ -18,14 +18,14 @@ const SECTIONS: DocSection[] = [
         <p>
           <strong>airgap itself costs $0.</strong> It is free, open-source software dual-licensed under{" "}
           {ext(LINKS.mit, "MIT")} and {ext(LINKS.apache, "Apache-2.0")}, with <strong>$0 per-seat fees</strong>,{" "}
-          <strong>$0 monthly subscription</strong>, and <strong>$0 idle charges</strong>.
+          <strong>$0 monthly subscription</strong>, and no airgap idle fee.
         </p>
         <p>
           Local security tools ({c("airgap_audit_supply")}, local heuristics in {c("airgap_scan_injection")}, and{" "}
           {c("airgap_redact_secrets")}) and the optional local Docker container trial mode (
           {c("AIRGAP_SANDBOX_BACKEND=docker")}) cost <strong>$0</strong> with no cloud API keys. When you run cloud
-          microVMs, you bring your own provider key and pay only raw per-second or per-minute compute directly to GMI
-          Cloud AgentBox v2 or E2B.
+          microVMs, your provider bills compute to your own GMI Cloud AgentBox v2 or E2B account. Provider plan fees,
+          model usage and taxes are separate.
         </p>
         <Cmd>{`npx -y airgap-mcp setup --yes`}</Cmd>
       </>
@@ -60,11 +60,11 @@ const SECTIONS: DocSection[] = [
             "GMI Cloud AgentBox v2 microVMs (default cloud backend)",
             "Small $0.0861/hr; Medium (2 vCPU / 4 GiB default) $0.17/hr (~$0.0028/min)",
             "GMI AgentBox API key",
-            "Billed per minute directly by GMI Cloud. Single-use microVMs terminate on exit so idle cost is $0.",
+            "Billed per minute directly by GMI Cloud. Single-use microVMs terminate on exit; close kept VMs to stop compute charges.",
           ],
           [
             "E2B Firecracker microVMs (optional backend)",
-            "$100 free Hobby credit, then ~$0.166/hr (2 vCPU / 4 GiB, billed per second)",
+            "Hobby plan includes a one-time usage credit, then ~$0.166/hr (2 vCPU / 4 GiB, billed per second)",
             "E2B_API_KEY",
             "Set AIRGAP_SANDBOX_BACKEND=e2b. Supports network egress policies (open, none, domain allowlist).",
           ],
@@ -72,7 +72,7 @@ const SECTIONS: DocSection[] = [
             "Optional LLM scans & repo audits (GMI MaaS)",
             "Pay-per-token directly to GMI MaaS",
             "GMI MaaS API key",
-            "Only used when you run LLM-backed injection checks or airgap_audit_repo; local tools work without it.",
+            "Used for model-backed injection classification in airgap_scan_injection and airgap_verify_pr, and for airgap_audit_repo; local tools work without it.",
           ],
         ]}
       />
@@ -84,18 +84,23 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          Because every sandbox is created on demand and deleted as soon as the command finishes (kept sandboxes
-          auto-delete after {c("keep_alive_secs")} or 1 hour maximum), you never pay for warm VMs sitting idle
-          overnight or on weekends.
+          Single-use sandboxes are created on demand and deleted when the command finishes. If you keep one open for
+          follow-up calls with {c("keep_alive_secs")}, provider compute can keep billing until it closes or times out.
+          Close kept VMs when the work is done.
+        </p>
+        <p>
+          These are before-credit compute examples, not quotes. E2B lists a one-time Hobby usage credit; it does not
+          renew monthly and it is not an airgap subscription. Add provider plan fees, model usage and taxes to the
+          estimate that matches your account.
         </p>
         <DocTable
-          head={["Workload", "Billed compute / month", "GMI Medium ($0.17/hr)", "E2B Hobby ($100 credit)"]}
+          head={["Workload", "Billed compute / month", "GMI Medium example ($0.17/hr)", "E2B example ($0.166/hr)"]}
           rows={[
-            ["Solo weekend builder (40 x 3-min runs)", "120 min (2 hrs)", "~$0.34 / mo", "$0 (covered by credit)"],
-            ["Daily Cursor / Claude Code dev (100 x 2-min runs)", "200 min (3.3 hrs)", "~$0.57 / mo", "$0 (covered by credit)"],
-            ["Active OSS maintainer (20 x 10-min PR checks / week)", "800 min (13.3 hrs)", "~$2.27 / mo", "$0 (covered by credit)"],
-            ["Heavy solo workload (500 x 5-min runs)", "2,500 min (41.7 hrs)", "~$7.08 / mo", "$0 (covered by credit)"],
-            ["5-developer startup team (100 x 10-min PR runs / week)", "4,000 min (66.7 hrs)", "~$11.33 / mo total", "~$11.07 / mo after credit"],
+            ["Solo weekend builder (40 x 3-min runs)", "120 min (2 hrs)", "~$0.34 / mo", "~$0.33 / mo"],
+            ["Daily Cursor / Claude Code dev (100 x 2-min runs)", "200 min (3.3 hrs)", "~$0.57 / mo", "~$0.55 / mo"],
+            ["Active OSS maintainer (20 x 10-min PR checks / week)", "800 min (13.3 hrs)", "~$2.27 / mo", "~$2.21 / mo"],
+            ["Heavy solo workload (500 x 5-min runs)", "2,500 min (41.7 hrs)", "~$7.08 / mo", "~$6.92 / mo"],
+            ["5-developer startup team (100 x 10-min PR runs / week)", "4,000 min (66.7 hrs)", "~$11.33 / mo total", "~$11.07 / mo total"],
           ]}
         />
       </>
@@ -112,7 +117,7 @@ const SECTIONS: DocSection[] = [
             [
               "airgap (useairgap.dev)",
               "$0",
-              "$0 (single-use microVM)",
+              "$0 airgap fee; provider compute stops when the VM closes",
               "Injection scan, manifest audit, canary honeytokens, secret redaction",
               "Running untrusted code, installs and PRs from Claude Code, Cursor, VS Code or Droid",
             ],
@@ -177,8 +182,8 @@ export function PricingPage() {
   return (
     <DocPage
       badge="Pricing"
-      title="$0 software. Pay only for the seconds your microVM runs."
-      lead="airgap is MIT/Apache-2.0 open source with no per-seat fee and no idle charges. Local scanners and Docker trials are free; cloud microVMs bill straight to your GMI Cloud or E2B account."
+      title="$0 software. Provider compute and model usage stay separate."
+      lead="airgap is MIT/Apache-2.0 open source with no per-seat fee or subscription. Local scanners and Docker trials are free; cloud compute and model usage bill to your own provider account."
       sections={SECTIONS}
     />
   );

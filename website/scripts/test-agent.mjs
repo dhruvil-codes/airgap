@@ -319,6 +319,34 @@ function withoutScripts(html) {
   }
 }
 const knowledge = JSON.parse(await readDist("/agent/knowledge.json"));
+await test("reproducible guides expose the experiment and observations to people and agents", async () => {
+  const llms = await readDist("/llms.txt");
+  const index = await readDist("/guides/index.html");
+  for (const [slug, fixture] of [
+    ["npm-test-ignore-scripts", "npm-scripts"],
+    ["git-worktrees-share-ports", "worktree-ports"],
+  ]) {
+    const path = `/guides/${slug}`;
+    const page = knowledge.pages.find(p => p.path === path);
+    assert.ok(page, path);
+    assert.ok(llms.includes(page.markdownUrl) && index.includes(path), slug);
+    const results = JSON.parse(await readDist(`/examples/${fixture}.json`));
+    assert.ok(results.trials.length >= 1);
+    assert.ok((await readDist(`/examples/${fixture}.mjs`)).length);
+    for (const format of ["/index.html", ".md"]) {
+      const body = await readDist(path + format);
+      for (const ext of ["mjs", "json"]) assert.ok(body.includes(`/examples/${fixture}.${ext}`), slug + format);
+      assert.ok(body.includes(results.node), `Node version in ${slug}${format}`);
+    }
+  }
+});
+await test("pricing snippets distinguish provider costs from an airgap subscription", async () => {
+  for (const slug of ["sandbox-cost", "free-mcp-sandbox-claude-cursor", "airgap-vs-daytona-vs-modal-vs-e2b"]) {
+    const snippet = (await readDist(`/guides/${slug}.md`)).slice(0, 650);
+    assert.doesNotMatch(snippet, /under \$10|\$100 (?:free |Hobby )?credit/i);
+    assert.match(snippet, /provider/i);
+  }
+});
 await test("pages are prerendered with real content and per-page heads", async () => {
   for (const page of knowledge.pages) {
     const html = await readDist(page.path === "/" ? "/index.html" : `${page.path}/index.html`);

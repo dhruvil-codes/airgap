@@ -1,0 +1,63 @@
+{
+  "os": "linux",
+  "node": "v24.22.3",
+  "npm": "11.19.1",
+  "trials": [
+    {
+      "source": "A",
+      "mode": "default",
+      "ciExit": 0,
+      "events": [
+        "postinstall",
+        "pretest",
+        "test",
+        "posttest"
+      ],
+      "tested": "A",
+      "testExit": 0
+    },
+    {
+      "source": "B",
+      "mode": "default",
+      "ciExit": 0,
+      "events": [
+        "postinstall",
+        "pretest",
+        "test"
+      ],
+      "tested": "B",
+      "testExit": 1
+    },
+    {
+      "source": "B",
+      "mode": "ci only",
+      "ciExit": 0,
+      "events": [
+        "pretest",
+        "test"
+      ],
+      "tested": "B",
+      "testExit": 1
+    },
+    {
+      "source": "B",
+      "mode": "both commands",
+      "ciExit": 0,
+      "events": [
+        "test"
+      ],
+      "tested": "A",
+      "testExit": 0
+    },
+    {
+      "source": "B",
+      "mode": "project config",
+      "ciExit": 0,
+      "events": [
+        "test"
+      ],
+      "tested": "A",
+      "testExit": 0
+    }
+  ]
+}

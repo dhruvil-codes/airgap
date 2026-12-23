@@ -263,7 +263,7 @@ export function BentoSection() {
           <div className="bento-col">
             <Reveal className="bc bc--compact" delay={0.05}>
               <OsGlyph />
-              <Copy title="Same Linux from any OS" body="Windows, macOS or Linux host. Every run gets the same fresh Linux microVM." />
+              <Copy title="Linux from any OS" body="Run Linux tests from Windows, macOS or Linux. GMI AgentBox is the default. Docker is optional." />
             </Reveal>
             <Reveal className="bc bc--compact" delay={0.1}>
               <ImageGlyph />
@@ -276,8 +276,8 @@ export function BentoSection() {
               <ArcVisual />
             </div>
             <Copy
-              title="Your secrets stay home"
-              body="SSH keys and cloud tokens stay on your machine. Only the files you pass in a call cross the boundary."
+              title="Choose what you send"
+              body="Cloud runs don't mount your home directory. Check the files you send for keys and tokens."
             />
           </Reveal>
         </div>

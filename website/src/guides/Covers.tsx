@@ -475,6 +475,28 @@ function WorkspaceStudy({ p }: { p: string }) {
   );
 }
 
+function ScriptStudy() {
+  return (
+    <>
+      <Flow d="M90 84 H129 M189 84 H224" />
+      <Pill x={26} y={84} label="src B" anchor="start" />
+      <Pill x={159} y={84} label="pretest" tone="bad" />
+      <Pill x={224} y={84} label="test A" tone="ok" anchor="start" />
+    </>
+  );
+}
+
+function PortStudy() {
+  return (
+    <>
+      <Flow d="M114 56 H216 M114 112 H160 Q172 112 172 100 V68 Q172 56 184 56 H216" />
+      <Pill x={39} y={56} label="tree A" tone="ok" anchor="start" />
+      <Pill x={39} y={112} label="tree B" tone="bad" anchor="start" />
+      <Pill x={216} y={56} label="200 · A" tone="accent" anchor="start" />
+    </>
+  );
+}
+
 const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "verify-pr": VerifyPr,
   "verify-patch": VerifyPatch,
@@ -512,6 +534,8 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "stop-npm-postinstall-supply-chain-attacks-coding-agents": SupplyChain,
   "isolate-client-secrets-freelance-agencies-coding-agents": Playbook,
   "can-coding-agents-read-env-files": WorkspaceStudy,
+  "npm-test-ignore-scripts": ScriptStudy,
+  "git-worktrees-share-ports": PortStudy,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

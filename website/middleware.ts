@@ -42,6 +42,8 @@ export const config = {
     "/guides/stop-npm-postinstall-supply-chain-attacks-coding-agents",
     "/guides/isolate-client-secrets-freelance-agencies-coding-agents",
     "/guides/can-coding-agents-read-env-files",
+    "/guides/npm-test-ignore-scripts",
+    "/guides/git-worktrees-share-ports",
     "/about",
     "/contact",
     "/privacy",

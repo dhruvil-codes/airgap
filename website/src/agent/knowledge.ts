@@ -355,7 +355,7 @@ export type SitePage = {
 export const PAGES: SitePage[] = [
   { path: "/", title: "airgap: Run your coding agent in disposable microVMs", description: "airgap is an open-source MCP server for coding agents. Run commands in a sandbox or verify a pull request with injection and dependency checks.", markdown: "/index.md" },
   { path: "/docs", title: "Docs: Install & MCP Tool Reference · airgap", description: "Install airgap, register it with Claude Code, Cursor, VS Code or Factory Droid, configure sandboxes, and look up all 12 MCP tools.", markdown: "/docs.md" },
-  { path: "/pricing", title: "Pricing: Free MCP Sandbox & MicroVM Costs · airgap", description: "Free MIT/Apache-2.0 MCP sandbox ($0 software, $0/seat, $0 idle). Free local scanners & Docker mode; cloud microVMs bill pass-through via GMI or E2B.", markdown: "/pricing.md" },
+  { path: "/pricing", title: "Pricing: Free MCP Sandbox & MicroVM Costs · airgap", description: "airgap is free, open-source software. Local tools and Docker trials need no cloud key. Providers bill cloud compute and model calls separately.", markdown: "/pricing.md" },
   { path: "/guides", title: "AI Coding Agent Sandbox & MCP Security Guides · airgap", description: "Practical guides on verifying GitHub PRs, running AI code in disposable microVMs, stopping npm postinstall attacks, and redacting agent secrets.", markdown: "/guides.md" },
   ...GUIDE_META.map((g) => ({
     path: guidePath(g.slug),

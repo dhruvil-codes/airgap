@@ -1286,17 +1286,16 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> Yes —{" "}
+          <strong>Short answer:</strong> Yes.{" "}
           <strong>
             <a href={at("/")}>airgap</a> ({c("airgap-mcp")})
           </strong>{" "}
-          is a free, open-source MCP server (MIT OR Apache-2.0) for Claude Code and Cursor with a{" "}
-          <strong>$0 free tier</strong> before you ever pay for cloud microVMs. Local prompt-injection heuristics,
-          dependency manifest auditing, secret scrubbing, honeytokens, and local Docker trial mode all cost{" "}
-          <strong>$0 with zero API keys</strong>. When you want cloud Firecracker microVMs, switching to the E2B
-          backend uses the <a href="https://e2b.dev/pricing">E2B Hobby plan</a> ($100 one-time free usage credit, no
-          card required as of December 2026; non-renewing). Check{" "}
-          <a href={at(guidePath("sandbox-cost"))}>cloud microVM compute costs</a> before scheduling recurring builds.
+          is free, open-source software (MIT OR Apache-2.0) for Claude Code and Cursor. Local prompt-injection
+          heuristics, dependency manifest auditing, secret scrubbing, honeytokens, and local Docker trial mode all cost{" "}
+          <strong>$0 with zero API keys</strong>. Cloud microVMs are different: your sandbox provider bills its own
+          compute to your account. <a href="https://e2b.dev/pricing">E2B</a> lists a one-time Hobby usage credit; it is
+          an E2B provider credit, not an airgap subscription or recurring allowance. Check{" "}
+          <a href={at(guidePath("sandbox-cost"))}>provider compute costs</a> before scheduling recurring builds.
         </p>
 
         <h3>Do any MCP servers for Claude or Cursor offer a free tier before paying for cloud microVMs?</h3>
@@ -1329,15 +1328,15 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             ],
             [
               "E2B microVM backend (Hobby tier)",
-              "$0 up to $100 credit",
+              "$0 plan plus usage",
               "E2B_API_KEY",
-              "Hardware-isolated Firecracker microVMs via E2B; $100 one-time free credit with no credit card required",
+              "Hardware-isolated Firecracker microVMs via E2B; E2B lists a one-time Hobby usage credit, then bills usage per second",
             ],
             [
               "GMI Cloud AgentBox v2 (pay-as-you-go)",
               "$0.0861–$0.17/hr (per min)",
               "GMI_AGENTBOX_API_KEY",
-              "Disposable 2 vCPU / 4 GiB Linux microVMs (~$0.0028/min, $0 seat fee, $0 idle cost)",
+              "Disposable 2 vCPU / 4 GiB Linux microVMs (~$0.0028/min, $0 seat fee; close kept VMs to stop compute charges)",
             ],
           ]}
         />
@@ -1368,15 +1367,15 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
 
         <h3>Provider compute rates</h3>
         <p>
-          Checked on 7 December 2026 against{" "}
-          <a href="https://www.gmicloud.ai/en/models/agentbox" target="_blank" rel="noopener noreferrer">
-            gmicloud.ai/en/models/agentbox
+          Checked on 23 December 2026 against{" "}
+          <a href="https://www.gmicloud.ai/en/blog/agentbox-v2-one-agent-ran-47-trending-github-repos-in-47-sandboxes" target="_blank" rel="noopener noreferrer">
+            GMI Cloud's AgentBox cost example
           </a>{" "}
           and{" "}
           <a href="https://e2b.dev/pricing" target="_blank" rel="noopener noreferrer">
-            e2b.dev/pricing
+            E2B pricing
           </a>
-          .
+          . Treat these as provider examples, not quotes; confirm current rates in the provider console before budgeting.
         </p>
         <DocTable
           head={["Provider / tier", "Size", "Published rate", "Notes"]}
@@ -1389,7 +1388,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
               "E2B Hobby / Pro compute",
               "2 vCPU · 4 GiB",
               "$0.000028/s (vCPU) + $0.000018/s (RAM)",
-              "~$0.166 / hour billed per second; Hobby includes $100 free credit",
+              "~$0.166 / hour billed per second; E2B lists a one-time Hobby usage credit",
             ],
           ]}
         />
@@ -1412,19 +1411,20 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           tell you how many tokens the scans use.
         </p>
 
-        <h3>Cursor or Claude Code under $10/month (no per-seat fee, $0 weekend idle cost)</h3>
+        <h3>Monthly compute examples and idle time</h3>
         <p>
           Most remote IDE and cloud workspace platforms charge a recurring monthly subscription per developer seat or
-          keep persistent containers billed while idle. Because airgap is open-source software ($0/seat) and deletes
-          single-use microVMs immediately on exit, you pay strictly for active execution time:
+          keep persistent containers billed while idle. airgap is open-source software ($0/seat), and single-use
+          microVMs terminate on exit. A VM kept open for follow-up calls can keep accruing provider compute until it
+          closes or times out, so close it when done. Using GMI Medium as an example:
         </p>
         <DocTable
           head={["Workload profile", "Active compute", "Est. GMI Medium cost", "Idle / seat fee"]}
           rows={[
-            ["Solo dev: occasional weekend builds (40 x 3-min runs/mo)", "120 min / mo", "~$0.34 / month", "$0 seat · $0 idle"],
-            ["Light Cursor / Claude Code testing (100 x 2-min runs/mo)", "200 min / mo", "~$0.57 / month", "$0 seat · $0 idle"],
-            ["Active PR review: 20 x 10-min PR checks / week (80/mo)", "800 min / mo", "~$2.27 / month", "$0 seat · $0 idle"],
-            ["Heavy daily builds (500 x 5-min builds/mo)", "2,500 min / mo", "~$7.08 / month", "$0 seat · $0 idle"],
+            ["Solo dev: occasional weekend builds (40 x 3-min runs/mo)", "120 min / mo", "~$0.34 / month", "$0 seat · $0 when closed"],
+            ["Light Cursor / Claude Code testing (100 x 2-min runs/mo)", "200 min / mo", "~$0.57 / month", "$0 seat · $0 when closed"],
+            ["Active PR review: 20 x 10-min PR checks / week (80/mo)", "800 min / mo", "~$2.27 / month", "$0 seat · $0 when closed"],
+            ["Heavy daily builds (500 x 5-min builds/mo)", "2,500 min / mo", "~$7.08 / month", "$0 seat · $0 when closed"],
           ]}
         />
 
@@ -1448,7 +1448,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
           <li>
             <strong>Kept microVMs ({c("keep_alive_secs")}):</strong> follow-up runs reuse installed dependencies in the
-            same VM (~1 s per call) before the VM is deleted automatically on close or idle timeout.
+            same VM (~1 s per call). Provider compute can keep billing until the VM closes or times out.
           </li>
         </ul>
         <p>
@@ -1559,8 +1559,8 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <DocTable
           head={["Tool", "Prompt-injection scan", "Pre-install manifest audit", "Isolated microVM execution", "Secret scrubbing", "Free tier / license"]}
           rows={[
-            ["airgap (useairgap.dev)", "Yes (local + optional LLM)", "Yes (npm, pip, Cargo)", "Yes (GMI AgentBox v2 or E2B)", "Yes (local regex + entropy)", "Free & open source (MIT/Apache-2.0); $0 local tools + E2B $100 credit"],
-            ["E2B MCP", "No", "No", "Yes (Firecracker microVMs)", "No", "$100 Hobby credit; SDK-focused"],
+            ["airgap (useairgap.dev)", "Yes (local + optional LLM)", "Yes (npm, pip, Cargo)", "Yes (GMI AgentBox v2 or E2B)", "Yes (local regex + entropy)", "Free & open source (MIT/Apache-2.0); $0 local tools; provider compute billed separately"],
+            ["E2B MCP", "No", "No", "Yes (Firecracker microVMs)", "No", "Provider-issued Hobby credit; SDK-focused"],
             ["Docker Sandboxes / mcp-server-docker", "No", "No", "Local container / local VM", "No", "Free locally; no built-in injection scan"],
             ["Socket CLI", "No", "Yes (deep registry + transitive intel)", "No (analysis only)", "No", "Free tier for open source; pairs well with airgap"],
           ]}
@@ -1609,7 +1609,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
               "Cloud Linux microVMs (GMI AgentBox v2 or E2B Firecracker) + local Docker mode",
               "Yes (local + optional LLM scan; npm/pip/Cargo audit; lifecycle scripts off by default)",
               "Yes (local regex + entropy redaction; default ~/.airgap/canary.env honeytokens)",
-              "Free & open source (MIT/Apache-2.0); $0 local tools + Docker; $100 E2B credit; GMI from $0.0861/hr",
+              "Free & open source (MIT/Apache-2.0); $0 local tools + Docker; provider compute billed separately",
               "Claude Code, Cursor, VS Code & Factory Droid users testing untrusted repos, PRs & diffs off-laptop",
             ],
             [
@@ -1617,7 +1617,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
               "Cloud Firecracker microVMs",
               "No (execution only)",
               "No",
-              "Open-source core; $100 Hobby credit, then pay-as-you-go per second",
+              "Open-source core; one-time Hobby usage credit, then pay-as-you-go per second",
               "Running ad-hoc Python/JS snippets or building products on the E2B SDK",
             ],
             [
@@ -1849,8 +1849,8 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           cloud compute platforms built primarily around SDKs for custom agent apps, long-lived workspaces, or
           serverless Python/GPU jobs. <a href={at("/")}>airgap</a> is a free, open-source MCP server built specifically
           to run existing project tests, PR verifications and local patches directly from Claude Code, Cursor, VS Code
-          or Factory Droid — with $0 per-seat fees, $0 weekend idle cost, pre-execution security scanning, and support
-          for both GMI AgentBox v2 and E2B microVMs.
+          or Factory Droid, with $0 per-seat fees, pre-execution security scanning, and support for both GMI AgentBox
+          v2 and E2B microVMs. The sandbox provider bills compute separately; close kept VMs to stop usage.
         </p>
 
         <h3>Side-by-side comparison (2026)</h3>
@@ -1887,13 +1887,13 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             [
               "Per-seat subscription fee",
               "$0 (MIT OR Apache-2.0)",
-              "$0 on Hobby ($100 free credit); Pro tier monthly fee for higher limits",
+              "$0 Hobby plan; paid Pro tiers for higher limits",
               "Usage-based cloud tiers (check current Daytona pricing)",
               "$0 starter tier ($30/mo free compute credits on Starter)",
             ],
             [
               "Idle & weekend cost",
-              "$0 — single-use microVMs terminate on exit (kept VMs auto-delete on keep_alive_secs timeout, max 1 hr)",
+              "$0 when closed; single-use microVMs terminate on exit, and kept VMs can bill until close or timeout",
               "Per-second billing while running; paused/stopped VMs avoid active CPU billing",
               "Active compute billed while sandbox runs; auto-stop configurable",
               "Per-second scale-to-zero billing; $0 when idle",
@@ -1901,22 +1901,21 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             [
               "Typical compute rate (2 vCPU / 4 GiB)",
               "GMI Medium: $0.17/hr (~$0.0028/min, billed per min); Small $0.0861/hr; or E2B backend",
-              "~$0.166/hr billed per second ($100 Hobby credit)",
+              "~$0.166/hr billed per second; Hobby includes a one-time usage credit",
               "Usage-based vCPU/RAM/disk billing",
               "Per-second CPU/RAM/GPU usage billing ($30/mo Starter credit)",
             ],
           ]}
         />
 
-        <h3>Budget reality check: under $10/month and weekend builds</h3>
+        <h3>Budget reality check: compute before credits and fees</h3>
         <ul>
           <li>
             <strong>Solo developer running occasional weekend builds (40 x 3-min runs/mo):</strong> ~120 billed minutes
-            on GMI Medium = <strong>~$0.34/month</strong>, with $0 idle charges Monday through Friday and $0 per-seat
-            fee.
+            on GMI Medium = <strong>~$0.34/month</strong> before provider plan fees, model usage and taxes.
           </li>
           <li>
-            <strong>Cursor remote sandbox under $10/month (100 x 2-min runs/mo):</strong> ~200 billed minutes ={" "}
+            <strong>Cursor remote sandbox example (100 x 2-min runs/mo):</strong> ~200 billed minutes ={" "}
             <strong>~$0.57/month</strong>. Even 500 five-minute runs/month is roughly <strong>$7.08/month</strong> in
             compute.
           </li>
@@ -2540,7 +2539,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
               "Firecracker microVM (cloud)",
               "SDK-first (plus E2B MCP server)",
               "None built in (pair with airgap on E2B backend for pre-run gates)",
-              "$100 Hobby credit, ~$0.166/hr billed per second; paid Pro tier",
+              "Provider-issued Hobby credit, ~$0.166/hr billed per second; paid Pro tier",
             ],
             [
               "Daytona",
@@ -2778,6 +2777,11 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           {c("~/.ssh")}. Use <a href={at("/")}>airgap</a> to audit manifests locally before installation, refuse install
           scripts by default, and run every untrusted {c("npm install")} inside a disposable cloud microVM with zero
           host credentials.
+        </p>
+        <p>
+          One npm detail surprised me while testing this guide:{" "}
+          <a href={at(guidePath("npm-test-ignore-scripts"))}>{c("npm test --ignore-scripts")} still runs the test script</a>.
+          It skips {c("pretest")} and {c("posttest")}, which can leave a stale build looking green.
         </p>
 
         <h3>Why coding agents amplify supply-chain risk</h3>
@@ -3064,6 +3068,197 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <p>
           try this today. have your agent run {c("python check.py")} in the sample workspace and report the
           revision next to the exit code. if the change you want reviewed is B, the useful result here is the failure.
+        </p>
+        <p>
+          running a browser test? even with the right files on disk,{" "}
+          <a href={at(guidePath("git-worktrees-share-ports"))}>two Git worktrees can hit the same server</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "npm-test-ignore-scripts",
+    title: "npm test passed with --ignore-scripts. it tested the old build.",
+    body: (
+      <>
+        <p>
+          you change one letter in a file. the test fails, exactly as you expected. then you put{" "}
+          {c("ignore-scripts=true")} in the project's {c(".npmrc")} and run it again. green. you never fixed the file.
+        </p>
+        <p>
+          I'd check the build before blaming the test runner. my test ran every time. twice, the step that copied
+          my edit into the build didn't run.
+        </p>
+        <p>
+          I'm <a href={LINKS.author}>Dhruvil</a>. I maintain <a href={at("/")}>airgap</a>. I tried five cases on
+          Linux with Node v24.22.3 and npm 11.19.1. the project has no dependencies. each case starts with A
+          in the build file. the test expects A. only {c("pretest")} copies the source into that file.
+        </p>
+
+        <h3>step 1. follow the flag from install to test</h3>
+        <DocTable
+          head={["Source", "Where I set ignore-scripts", "Scripts that ran, in order", "Test read", "Test exit"]}
+          rows={[
+            ["A", "nowhere", "postinstall, pretest, test, posttest", "A", "0"],
+            ["B", "nowhere", "postinstall, pretest, test", "B", "1"],
+            ["B", "npm ci only", "pretest, test", "B", "1"],
+            ["B", "npm ci and npm test", "test", "A", "0"],
+            ["B", "project .npmrc", "test", "A", "0"],
+          ]}
+        />
+        <p>
+          all five installs exited 0. compare rows three and four. both skipped {c("postinstall")}. the only
+          thing I changed was the second command.
+        </p>
+        <Cmd>{`npm ci --ignore-scripts
+npm test                   # pretest copies B. test reads B and fails.
+
+npm ci --ignore-scripts
+npm test --ignore-scripts  # test reads the old A and passes.`}</Cmd>
+        <p>
+          those are separate trials, each starting with the old build. run them back to back without resetting
+          the build and the second test will find B. that leftover file is the whole point.
+        </p>
+        <p>
+          <strong>do this today:</strong> read the exact install and test commands in your CI job.
+          check the project's {c(".npmrc")} too. a flag on one command and a setting for the whole project
+          can look identical in the install log.
+        </p>
+
+        <h3>step 2. find the file your test opens</h3>
+        <p>
+          look at what {c("test")} imports. if it reads source directly, my stale build example doesn't apply.
+          if it reads {c("dist/")}, follow that path back to the command that writes it. check whether a cache
+          restores that directory before the test starts.
+        </p>
+        <p>
+          the missing {c("posttest")} in row two can throw you off. npm stopped because the test failed.
+          in row four the test passed and npm still skipped {c("posttest")}. the event log tells those cases apart.
+        </p>
+        <p>
+          <strong>do this today:</strong> in a disposable copy of a trusted project, start without the generated
+          output. make a change that should fail a test. build explicitly, then run the test. if it still passes,
+          print the path the test loaded before changing the assertion.
+        </p>
+
+        <h3>step 3. separate a manifest check from a test run</h3>
+        <p>
+          in a <a href={at(guidePath("zero-trust-ai-agent-security-small-team"))}>separate airgap 0.4.0 check</a>,
+          I put {c("node test.js")} under {c("test")} and then under {c("postinstall")}. the manifest audit
+          rated the first low and the second high. it ran neither. you can read the{" "}
+          <a href={at("/examples/manifest-check.jsonl")}>two audit records</a>.
+        </p>
+        <p>
+          npm will run that first command when you ask for {c("npm test")}, even with the flag. treat the test
+          as code you are choosing to run. for an unfamiliar pull request, use an isolated workspace without
+          private files. in airgap, {c("airgap_verify_pr")} checks PR text and changed manifests before tests.
+          a plain {c("airgap_sandbox_run")} doesn't perform those PR checks.
+        </p>
+        <p>
+          <strong>do this today:</strong> download and read <a href={at("/examples/npm-scripts.mjs")} download>npm-scripts.mjs</a>.
+          run it on Linux with Node and npm. it uses npm offline in a temporary directory and removes that directory
+          when it finishes. compare your output with the <a href={at("/examples/npm-scripts.json")}>five recorded trials</a>.
+        </p>
+        <Cmd>node npm-scripts.mjs</Cmd>
+        <p>
+          the example checks its own results, so the outer command succeeds when the two expected failures show up.
+          check {c("tested")} next to {c("testExit")}. if you saved B and the test read A, don't count the pass.
+        </p>
+        <p>
+          npm 11 references: <a href="https://docs.npmjs.com/cli/v11/commands/npm-ci/#ignore-scripts">npm ci</a>,{" "}
+          <a href="https://docs.npmjs.com/cli/v11/commands/npm-test/#ignore-scripts">npm test</a>,{" "}
+          <a href="https://docs.npmjs.com/cli/v11/using-npm/scripts/">script order</a> and{" "}
+          <a href="https://docs.npmjs.com/cli/v11/configuring-npm/npmrc/">project configuration</a>.
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "git-worktrees-share-ports",
+    title: "both Git worktrees got HTTP 200. one hit the wrong server.",
+    body: (
+      <>
+        <p>
+          you leave a dev server running in one terminal. in another, your coding agent starts a second copy
+          from a new Git worktree. the browser test passes. you open the preview and the button you just added is missing.
+        </p>
+        <p>
+          in my test the second server couldn't even start on the requested port. a health check on that port
+          still came back {c("200")}. the first server was doing its job.
+        </p>
+        <p>
+          I'm <a href={LINKS.author}>Dhruvil</a>, the maintainer of <a href={at("/")}>airgap</a>. I made two
+          detached Git worktrees at the same commit on Linux with Git 2.39.5 and Node v24.22.3. I wrote A into
+          one worktree's {c("revision.txt")} and B into the other's. each server read its own file.
+        </p>
+
+        <h3>step 1. check which server answered</h3>
+        <DocTable
+          head={["Expected", "Loopback port", "HTTP", "Body", "Status only", "Status + marker"]}
+          rows={[
+            ["B", "38987", "200", "A", "pass", "fail"],
+            ["A", "38987", "200", "A", "pass", "pass"],
+            ["B", "43893", "200", "B", "pass", "pass"],
+          ]}
+        />
+        <p>
+          A got port 38987. when B tried the same address and port, Node reported {c("EADDRINUSE")}.
+          I deliberately sent B's check to the original URL anyway. that's the first row. a runner that stops
+          on the startup error would never get that far.
+        </p>
+        <p>
+          <a href="https://git-scm.com/docs/git-worktree">Git worktree</a> gives you a separate working directory.
+          it doesn't give you another {c("127.0.0.1")}. even comparing commit IDs would miss this particular
+          mistake. A and B had identical commits and different local files.
+        </p>
+        <p>
+          <strong>do this today:</strong> capture the URL printed by the server you just launched. if the
+          launch failed, stop the test. don't reuse a tab that happened to be open.
+        </p>
+
+        <h3>step 2. let the server claim its port</h3>
+        <p>
+          I asked the operating system for a port by passing {c("0")} to{" "}
+          <a href="https://nodejs.org/api/net.html#serverlisten">Node's listen method</a>. I kept A running
+          and did the same for B. that's how I got the last two rows. the port numbers will vary on your machine.
+        </p>
+        <Cmd>{`server.listen(0, "127.0.0.1", () => {
+  const { port } = server.address();
+  console.log("http://127.0.0.1:" + port);
+});`}</Cmd>
+        <p>
+          if you find a free port, close it and launch a server later, another job can grab it in between.
+          let the actual server bind once. pass the URL it prints to that run's browser tests.
+          if your app requires a fixed port, reserve a different one per worker and fail on a conflict.
+        </p>
+        <p>
+          <strong>do this today:</strong> check both ends of your setup. changing the dev server's port
+          won't help if your browser runner still has the old base URL in its config.
+        </p>
+
+        <h3>step 3. make the wrong preview fail once</h3>
+        <p>
+          download and inspect <a href={at("/examples/worktree-ports.mjs")} download>worktree-ports.mjs</a>.
+          run it from a small, trusted Git checkout with at least one commit. it makes a shallow local clone
+          in a temporary directory. it adds the two worktrees there without checking out project files.
+        </p>
+        <Cmd>node worktree-ports.mjs</Cmd>
+        <p>
+          compare the output with the <a href={at("/examples/worktree-ports.json")}>recorded responses</a>.
+          one Node process hosts both loopback servers. the script checks the conflict and all three responses,
+          closes the servers and removes its temporary clone. this tests local port sharing, not a specific editor
+          or a pair of isolated VMs.
+        </p>
+        <p>
+          <strong>do this today:</strong> in a local test build, give each run a distinct label. have the test
+          expect B and point it at A once. it should fail before the first click. then point it at B and check
+          for the button. a label can catch a mix-up, but it can't prove the button works.
+        </p>
+        <p>
+          if you use Docker Compose, a distinct <a href="https://docs.docker.com/compose/how-tos/project-name/">project name</a>{" "}
+          separates project resources. check the <a href="https://docs.docker.com/engine/network/port-publishing/">published host ports</a>{" "}
+          separately. if the URL is right but your edit is still missing, check{" "}
+          <a href={at(guidePath("can-coding-agents-read-env-files"))}>which files reached the workspace</a>.
         </p>
       </>
     ),

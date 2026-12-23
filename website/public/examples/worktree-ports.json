@@ -1,0 +1,32 @@
+{
+  "os": "linux",
+  "node": "v24.22.3",
+  "git": "git version 2.39.5",
+  "conflict": "EADDRINUSE",
+  "trials": [
+    {
+      "expected": "B",
+      "port": 38987,
+      "status": 200,
+      "received": "A",
+      "statusOnly": true,
+      "guarded": false
+    },
+    {
+      "expected": "A",
+      "port": 38987,
+      "status": 200,
+      "received": "A",
+      "statusOnly": true,
+      "guarded": true
+    },
+    {
+      "expected": "B",
+      "port": 43893,
+      "status": 200,
+      "received": "B",
+      "statusOnly": true,
+      "guarded": true
+    }
+  ]
+}
