@@ -41,6 +41,7 @@ export const config = {
     "/guides/test-ai-generated-pull-requests-safely-open-source",
     "/guides/stop-npm-postinstall-supply-chain-attacks-coding-agents",
     "/guides/isolate-client-secrets-freelance-agencies-coding-agents",
+    "/guides/can-coding-agents-read-env-files",
     "/about",
     "/contact",
     "/privacy",

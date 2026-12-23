@@ -1,0 +1,239 @@
+{
+  "date": "2026-12-23",
+  "host": "Windows 10.0.19045",
+  "git": "2.47.1.windows.2",
+  "airgap": "0.3.2",
+  "backend": "GMI AgentBox, gmi.sandbox.medium",
+  "image": "docker.io/library/python:3.12-bookworm",
+  "digest": null,
+  "network": "provider default; no outbound request in check.py",
+  "test": "revision A passes (0), B fails (1), invalid control (2)",
+  "unmeasured": [
+    "Docker Engine read-only mount: Desktop failed to start",
+    "Docker Sandboxes: sbx not installed"
+  ],
+  "trials": [
+    {
+      "trial": 1,
+      "fixture": "HEAD 27c59a993a5514fca6b99d821e667365d2bdd742\ntree 37599f9d3806328b1e1181b4b4a923603ce36423\n M revision.txt\n?? scratch.txt\n!! .env\n!! ignored.txt\ndiff --git a/revision.txt b/revision.txt\nindex f70f10e..223b783 100644\n--- a/revision.txt\n+++ b/revision.txt\n@@ -1 +1 @@\n-A\n+B",
+      "observations": [
+        {
+          "label": "Working tree",
+          "folder": "work",
+          "command": "python check.py",
+          "exit": 1,
+          "uploaded": null,
+          "report": {
+            "control": "present",
+            "untracked": "present",
+            "ignored": "present",
+            "env": "present",
+            "revision": "B",
+            "python": "3.11.9",
+            "os": "Windows",
+            "test": "fail"
+          }
+        },
+        {
+          "label": "Git archive",
+          "folder": "export",
+          "command": "python check.py",
+          "exit": 0,
+          "uploaded": null,
+          "report": {
+            "control": "present",
+            "untracked": "absent",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "A",
+            "python": "3.11.9",
+            "os": "Windows",
+            "test": "pass"
+          }
+        },
+        {
+          "label": "airgap dir",
+          "folder": "work",
+          "command": "airgap exec --dir . --image docker.io/library/python:3.12-bookworm -- python check.py",
+          "exit": 1,
+          "uploaded": 5,
+          "report": {
+            "control": "present",
+            "untracked": "present",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "B",
+            "python": "3.12.16",
+            "os": "Linux",
+            "test": "fail"
+          }
+        },
+        {
+          "label": "airgap git-ref",
+          "folder": "work",
+          "command": "airgap exec --git-ref HEAD --image docker.io/library/python:3.12-bookworm -- python check.py",
+          "exit": 0,
+          "uploaded": 4,
+          "report": {
+            "control": "present",
+            "untracked": "absent",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "A",
+            "python": "3.12.16",
+            "os": "Linux",
+            "test": "pass"
+          }
+        }
+      ]
+    },
+    {
+      "trial": 2,
+      "fixture": "HEAD 30281fda25f2bd7f408908b2f1ce6aee20c5ce2f\ntree 37599f9d3806328b1e1181b4b4a923603ce36423\n M revision.txt\n?? scratch.txt\n!! .env\n!! ignored.txt\ndiff --git a/revision.txt b/revision.txt\nindex f70f10e..223b783 100644\n--- a/revision.txt\n+++ b/revision.txt\n@@ -1 +1 @@\n-A\n+B",
+      "observations": [
+        {
+          "label": "airgap git-ref",
+          "folder": "work",
+          "command": "airgap exec --git-ref HEAD --image docker.io/library/python:3.12-bookworm -- python check.py",
+          "exit": 0,
+          "uploaded": 4,
+          "report": {
+            "control": "present",
+            "untracked": "absent",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "A",
+            "python": "3.12.16",
+            "os": "Linux",
+            "test": "pass"
+          }
+        },
+        {
+          "label": "airgap dir",
+          "folder": "work",
+          "command": "airgap exec --dir . --image docker.io/library/python:3.12-bookworm -- python check.py",
+          "exit": 1,
+          "uploaded": 5,
+          "report": {
+            "control": "present",
+            "untracked": "present",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "B",
+            "python": "3.12.16",
+            "os": "Linux",
+            "test": "fail"
+          }
+        },
+        {
+          "label": "Git archive",
+          "folder": "export",
+          "command": "python check.py",
+          "exit": 0,
+          "uploaded": null,
+          "report": {
+            "control": "present",
+            "untracked": "absent",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "A",
+            "python": "3.11.9",
+            "os": "Windows",
+            "test": "pass"
+          }
+        },
+        {
+          "label": "Working tree",
+          "folder": "work",
+          "command": "python check.py",
+          "exit": 1,
+          "uploaded": null,
+          "report": {
+            "control": "present",
+            "untracked": "present",
+            "ignored": "present",
+            "env": "present",
+            "revision": "B",
+            "python": "3.11.9",
+            "os": "Windows",
+            "test": "fail"
+          }
+        }
+      ]
+    },
+    {
+      "trial": 3,
+      "fixture": "HEAD c7e9ee28685f5f9a0ee0f6407d28bf839fb847bb\ntree 37599f9d3806328b1e1181b4b4a923603ce36423\n M revision.txt\n?? scratch.txt\n!! .env\n!! ignored.txt\ndiff --git a/revision.txt b/revision.txt\nindex f70f10e..223b783 100644\n--- a/revision.txt\n+++ b/revision.txt\n@@ -1 +1 @@\n-A\n+B",
+      "observations": [
+        {
+          "label": "Working tree",
+          "folder": "work",
+          "command": "python check.py",
+          "exit": 1,
+          "uploaded": null,
+          "report": {
+            "control": "present",
+            "untracked": "present",
+            "ignored": "present",
+            "env": "present",
+            "revision": "B",
+            "python": "3.11.9",
+            "os": "Windows",
+            "test": "fail"
+          }
+        },
+        {
+          "label": "Git archive",
+          "folder": "export",
+          "command": "python check.py",
+          "exit": 0,
+          "uploaded": null,
+          "report": {
+            "control": "present",
+            "untracked": "absent",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "A",
+            "python": "3.11.9",
+            "os": "Windows",
+            "test": "pass"
+          }
+        },
+        {
+          "label": "airgap dir",
+          "folder": "work",
+          "command": "airgap exec --dir . --image docker.io/library/python:3.12-bookworm -- python check.py",
+          "exit": 1,
+          "uploaded": 5,
+          "report": {
+            "control": "present",
+            "untracked": "present",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "B",
+            "python": "3.12.16",
+            "os": "Linux",
+            "test": "fail"
+          }
+        },
+        {
+          "label": "airgap git-ref",
+          "folder": "work",
+          "command": "airgap exec --git-ref HEAD --image docker.io/library/python:3.12-bookworm -- python check.py",
+          "exit": 0,
+          "uploaded": 4,
+          "report": {
+            "control": "present",
+            "untracked": "absent",
+            "ignored": "absent",
+            "env": "absent",
+            "revision": "A",
+            "python": "3.12.16",
+            "os": "Linux",
+            "test": "pass"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -461,6 +461,20 @@ function Playbook({ p }: { p: string }) {
   );
 }
 
+function WorkspaceStudy({ p }: { p: string }) {
+  return (
+    <>
+      <Flow d="M97 84 H136" />
+      <Flow d="M184 84 H194 Q200 84 200 78 V56 H216" />
+      <Flow d="M184 84 H194 Q200 84 200 90 V112 H216" />
+      <Pill x={50} y={84} label="A → B" tone="accent" anchor="start" />
+      <Hub p={p} x={160} y={84} s={48} />
+      <Pill x={216} y={56} label="dir · B" tone="bad" anchor="start" />
+      <Pill x={216} y={112} label="HEAD · A" tone="ok" anchor="start" />
+    </>
+  );
+}
+
 const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "verify-pr": VerifyPr,
   "verify-patch": VerifyPatch,
@@ -497,6 +511,7 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "test-ai-generated-pull-requests-safely-open-source": VerifyPr,
   "stop-npm-postinstall-supply-chain-attacks-coding-agents": SupplyChain,
   "isolate-client-secrets-freelance-agencies-coding-agents": Playbook,
+  "can-coding-agents-read-env-files": WorkspaceStudy,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

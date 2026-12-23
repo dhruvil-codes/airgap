@@ -554,6 +554,17 @@ export const GUIDE_META: GuideMeta[] = [
     related: ["zero-trust-ai-agent-security-small-team", "team-playbook", "cursor-claude-shared-linux-sandbox-windows", "secret-scrubbing"],
     updated: "2026-12-20",
   },
+  {
+    slug: "can-coding-agents-read-env-files",
+    group: "compare",
+    title: "Can a coding agent read your .env in a sandbox?",
+    seoTitle: "Can a coding agent read .env in a sandbox?",
+    card: "A test passed on the wrong revision. See which files reached four workspaces in 12 runs.",
+    summary: "yes, if the sandbox shares your .env and the command has permission to read it. a read-only mount still allows reads. in my six remote runs, both airgap snapshot modes left out the dummy .env. only the directory snapshot included my uncommitted edit.",
+    metaDescription: "Can a coding agent read .env? Compare Git exports and airgap snapshots across 12 runs, see what Docker shares and repeat the test on a sample project.",
+    related: ["run-untrusted-ai-code-without-exposing-cloud-credentials", "verify-patch", "verify-pr", "docker-vs-microvm"],
+    updated: "2026-12-23",
+  },
 ];
 
 export const guidePath = (slug: string) => `/guides/${slug}`;

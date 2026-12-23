@@ -3114,6 +3114,155 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         </p>
       </>
     ),
-  },];
+  },
+  {
+    id: "can-coding-agents-read-env-files",
+    title: "Can a coding agent read your .env in a sandbox?",
+    body: (
+      <>
+        <p>
+          you change one line, save the file and run the test. it fails. you ask your coding agent to run it
+          in a sandbox. it passes. which result would you put in the pull request?
+        </p>
+        <p>
+          I made that happen with a one-letter edit. I committed {c("A")} in {c("revision.txt")}, then saved{" "}
+          {c("B")} without committing it. the test expected A. <strong>every passing run missed my edit.</strong>
+        </p>
+        <p>
+          I'm <a href={LINKS.author}>Dhruvil</a>, the maintainer of <a href={at("/")}>airgap</a>.
+          I ran the same Python check 12 times across four workspaces.
+          I wanted to know whether the command got my edit and what else came along with it. I used a dummy{" "}
+          {c(".env")} and no real credentials.
+        </p>
+
+        <h3>what the test could read</h3>
+        <DocTable
+          head={["Workspace", "Revision", "scratch.txt", "ignored.txt", ".env", "Test"]}
+          rows={[
+            ["Local working tree", "B", "present", "present", "present", "fail 3/3"],
+            ["Git archive of HEAD", "A", "absent", "absent", "absent", "pass 3/3"],
+            [c("airgap exec --dir ."), "B", "present", "absent", "absent", "fail 3/3"],
+            [c("airgap exec --git-ref HEAD"), "A", "absent", "absent", "absent", "pass 3/3"],
+          ]}
+        />
+        <p>
+          all 12 runs could read the tracked {c("control.txt")}. for each marker, the check tried to read one
+          byte without printing it. {c("absent")} means the file wasn't there at that path. a permission error would
+          have shown up as {c("denied")}.
+        </p>
+        <p>
+          <a href={at("/workspace-study/results.webp")}>
+            <img src={at("/workspace-study/results.webp")} width={1402} height={516} loading="lazy"
+              style={{ width: "100%", height: "auto", borderRadius: 10 }}
+              alt="Trial 1: both checks of B failed as intended. Only the local working tree included the dummy .env." />
+          </a>
+        </p>
+        <p>
+          <a href={at("/workspace-study/results.webp")}>first trial, terminal report</a> ·{" "}
+          <a href={at("/workspace-study/results.json")}>all 12 runs as JSON, including commands and exit codes</a>
+        </p>
+        <p>
+          the file I'd pay attention to is {c("scratch.txt")}. I never added it to Git. the directory snapshot
+          still picked it up. if you keep a local data export beside your code, leaving it out of a commit
+          doesn't tell you whether it will leave your laptop.
+        </p>
+        <p>
+          I put both {c("ignored.txt")} and {c(".env")} in {c(".gitignore")}. the local command could read both.
+          neither reached the directory snapshot. the{" "}
+          <a href="https://github.com/dhruvil-codes/airgap/blob/a289824ae7e4f5a192550e010648672640f9e76b/docs/reference.md">airgap reference</a>{" "}
+          also documents separate exclusions for sensitive filenames. this experiment can't tell you which rule
+          kept {c(".env")} out. I didn't test an explicit {c("files")} upload.
+        </p>
+
+        <h3>step 1. make a change you can spot</h3>
+        <p>
+          save <a href={at("/workspace-study/fixture.py")}>fixture.py</a> in an empty folder outside your projects.
+          read it first. you'll need Python 3 and Git with a commit identity configured. the script creates a
+          local repository and a ZIP export of its commit. choose a new folder name if {c("lab")} already exists.
+        </p>
+        <Cmd>{`python fixture.py lab\ncd lab/work\ngit status --short --ignored\ngit diff -- revision.txt`}</Cmd>
+        <p>
+          <a href={at("/workspace-study/git.webp")}>
+            <img src={at("/workspace-study/git.webp")} width={1402} height={824} loading="lazy"
+              style={{ width: "100%", height: "auto", borderRadius: 10 }}
+              alt="Git shows revision.txt changed from A to B, scratch.txt untracked, and .env and ignored.txt ignored." />
+          </a>
+        </p>
+        <p>
+          <a href={at("/workspace-study/git.webp")}>first trial, Git report</a>. look for {c("-A")} and {c("+B")}.
+          your commit ID can differ. the file you just saved and the file in {c("HEAD")} should differ too.
+        </p>
+
+        <h3>step 2. reproduce the passing test with Git alone</h3>
+        <p>
+          run these lines one at a time in the sample project. start in {c("lab/work")}. the first check
+          should exit with code 1. keep going.
+        </p>
+        <Cmd>{`python check.py\ncd ../export\npython check.py\ncd ../work`}</Cmd>
+        <p>
+          the second check should pass. the script used{" "}
+          <a href="https://git-scm.com/docs/git-archive">{c("git archive --format=zip HEAD")}</a> to make that
+          folder. you just changed the files under the same Python interpreter. you can get the entire
+          disagreement without a VM, a coding agent or airgap.
+        </p>
+        <p>
+          a Git export selects files. it doesn't isolate the process. only run code you trust locally.
+        </p>
+
+        <h3>step 3. compare the two sandbox inputs</h3>
+        <p>
+          if you have the <a href={LINKS.setup}>airgap CLI configured</a>, run each command separately
+          from {c("lab/work")}. these calls upload the sample project to a provider and can incur charges.
+        </p>
+        <Cmd>{`airgap exec --dir . --image docker.io/library/python:3.12-bookworm -- python check.py`}</Cmd>
+        <Cmd>{`airgap exec --git-ref HEAD --image docker.io/library/python:3.12-bookworm -- python check.py`}</Cmd>
+        <p>
+          my first command sent five files and failed on B. the second sent four and passed on A.
+          both included {c("revision.txt")}. counting the files would have caught the extra {c("scratch.txt")},
+          but it wouldn't have told me which version of {c("revision.txt")} I tested.
+        </p>
+        <p>
+          I ran three trials on December 23, 2026 with a new repository each time. locally I used Windows 10,
+          Python 3.11.9 and Git 2.47.1.windows.2. my installed airgap CLI was 0.3.2. each remote run used a
+          fresh GMI AgentBox VM, {c("gmi.sandbox.medium")}, with Linux and Python 3.12.16. I recorded the image
+          tag above but didn't get a digest. the check made no network requests. I left the provider's network
+          settings at their defaults.
+        </p>
+
+        <h3>does a read-only Docker mount hide .env?</h3>
+        <p>
+          no. a <a href="https://docs.docker.com/engine/storage/bind-mounts/#use-a-read-only-bind-mount">read-only bind mount</a>{" "}
+          stops writes through that mount. if the process has read permission, it can still open files there.
+        </p>
+        <p>
+          <a href="https://docs.docker.com/sandboxes/">Docker Sandboxes</a> is a separate product. its{" "}
+          <a href="https://docs.docker.com/sandboxes/workspaces/">workspace docs</a> say a local {c("sbx run")} shares
+          the current directory by default. even in clone mode, the original workspace remains mounted read-only,
+          including ignored and untracked files. check the original mount as well as the copy.
+        </p>
+        <p>
+          those are documented behaviors. Docker Desktop wouldn't start on my machine and I didn't have {c("sbx")}.
+          neither Docker workflow is in the 12 runs.
+        </p>
+
+        <h3>which workspace should you use?</h3>
+        <ul>
+          <li>for a trusted project where you need live edits, use your working tree. a snapshot goes stale on the next save.</li>
+          <li>for an uncommitted fix in a remote test, save it to disk and review the directory before using {c("--dir")}. include any new tests you need.</li>
+          <li>for a CI failure, start with the exact commit CI tested. use a Git export or pass that SHA to {c("--git-ref")}. your current {c("HEAD")} may have moved.</li>
+        </ul>
+        <p>
+          if a private value is already in a tracked source file, exporting the commit can carry it along.
+          keep private data out of the input. check environment variables and editor permissions separately.
+          I measured what one Python process could read, not what Cursor or Claude Code could access through other tools.
+        </p>
+        <p>
+          try this today. have your agent run {c("python check.py")} in the sample workspace and report the
+          revision next to the exit code. if the change you want reviewed is B, the useful result here is the failure.
+        </p>
+      </>
+    ),
+  },
+];
 
 export const GUIDE_BODY: Record<string, ReactNode> = Object.fromEntries(SECTIONS.map((s) => [s.id, s.body]));
