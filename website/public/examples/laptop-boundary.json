@@ -1,0 +1,76 @@
+{
+  "date": "2026-12-23",
+  "purpose": "Compare which tool runs and which files it can read when a developer uses an agent client alongside a remote microVM sandbox.",
+  "environment": {
+    "host_os": "win32",
+    "client": "Factory Droid",
+    "mcp_server": "airgap-mcp",
+    "mcp_server_version": "0.3.2",
+    "sandbox_backend": "agentbox",
+    "sandbox_image": "docker.io/library/python:3.12-bookworm",
+    "pre_tool_use_hook": "active (blocked host `npm run build` in the same session; allowed local `Get-Content`)"
+  },
+  "fixtures": {
+    "real_credentials_used": false,
+    "files": {
+      "public-note.txt": "marker shared-one\n",
+      "host-only.txt": "marker host-two\n"
+    },
+    "note": "Both files are plain .txt files, so filename-based secret exclusions do not apply. The variable is which tool runs and what is passed to it."
+  },
+  "rows": [
+    {
+      "id": "client-read",
+      "tool": "Client file read (Read on host)",
+      "execution_location": "Host (Windows)",
+      "passed_files": "Local filesystem paths",
+      "saw_public_marker": true,
+      "saw_host_marker": true,
+      "status": "tested",
+      "note": "Registering the airgap MCP server did not disable the client's own file-read tool."
+    },
+    {
+      "id": "local-shell-read",
+      "tool": "Local shell (PowerShell Get-Content on host)",
+      "execution_location": "Host (Windows)",
+      "passed_files": "Local filesystem paths",
+      "saw_public_marker": true,
+      "saw_host_marker": true,
+      "status": "tested",
+      "note": "The active PreToolUse hook blocked host `npm run build`, but did not block a read-only local file read."
+    },
+    {
+      "id": "remote-one-file",
+      "tool": "airgap_sandbox_run (1 file supplied)",
+      "execution_location": "Remote Linux microVM (GMI AgentBox v2)",
+      "passed_files": ["public-note.txt"],
+      "duration_ms": 3936,
+      "saw_public_marker": true,
+      "saw_host_marker": false,
+      "host_file_result": "cat: host-only.txt: No such file or directory",
+      "status": "tested",
+      "note": "Absence of host-only.txt confirms it was not uploaded to the VM; it does not by itself prove host isolation if local tools remain enabled."
+    },
+    {
+      "id": "remote-positive-control",
+      "tool": "airgap_sandbox_run (positive control, both files supplied)",
+      "execution_location": "Remote Linux microVM (GMI AgentBox v2)",
+      "passed_files": ["public-note.txt", "host-only.txt"],
+      "duration_ms": 3894,
+      "saw_public_marker": true,
+      "saw_host_marker": true,
+      "status": "tested",
+      "note": "A remote microVM can read any file explicitly passed to it."
+    },
+    {
+      "id": "other-client-permission-policies",
+      "tool": "Claude Code / Cursor client deny-list rules",
+      "execution_location": "Host",
+      "passed_files": null,
+      "saw_public_marker": null,
+      "saw_host_marker": null,
+      "status": "untested",
+      "note": "Not exercised in this run; test your own client permission policy with harmless markers."
+    }
+  ]
+}

@@ -170,6 +170,25 @@ await test("a client or tool name does not override a specific question", async 
   const client = await (await call("/ask?query=Cursor")).json();
   assert.match(client.summary.text, /airgap setup --cursor/);
 });
+await test("laptop-boundary study artifacts and citations are present in J1, J4 and J6 guides", async () => {
+  assert.ok(await exists(join(dist, "/examples/laptop-boundary.json")));
+  assert.ok(await exists(join(dist, "/examples/laptop-boundary.mjs")));
+  const data = JSON.parse(await readDist("/examples/laptop-boundary.json"));
+  assert.equal(data.fixtures.real_credentials_used, false);
+  assert.ok(data.rows.some((r) => r.id === "remote-one-file" && r.saw_public_marker === true && r.saw_host_marker === false));
+  assert.ok(data.rows.some((r) => r.id === "remote-positive-control" && r.saw_public_marker === true && r.saw_host_marker === true));
+  assert.ok(data.rows.some((r) => r.status === "untested"));
+  for (const slug of [
+    "firecracker-vs-mcp-servers",
+    "zero-trust-ai-agent-security-small-team",
+    "run-untrusted-ai-code-without-exposing-cloud-credentials",
+  ]) {
+    for (const suffix of [".md", "/index.html"]) {
+      const page = await readDist(`/guides/${slug}${suffix}`);
+      assert.ok(page.includes("/examples/laptop-boundary.json"), `${slug}${suffix}`);
+    }
+  }
+});
 await test("Docker vs Kata comparison separates PR checks from standalone runs and local Docker", async () => {
   for (const suffix of [".md", "/index.html"]) {
     const page = await readDist(`/guides/airgap-vs-docker-vs-kata-containers${suffix}`);

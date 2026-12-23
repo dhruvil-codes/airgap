@@ -1508,6 +1508,29 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             ["Security checks", "Add checks before submitting work and before sharing logs.", "Use PR verification for PRs and explicit scanners for other inputs."],
           ]}
         />
+        <h3>What stays on your laptop?</h3>
+        <p>
+          An MCP server does not isolate your editor, hooks or local shell. On 23 December 2026, we ran a
+          disposable two-file check with plain text markers ({c("public-note.txt")} and {c("host-only.txt")},
+          no real credentials) using Factory Droid and {c("airgap-mcp")} 0.3.2 on GMI AgentBox v2.
+        </p>
+        <DocTable
+          head={["Tool run", "Where it ran", "public-note.txt", "host-only.txt"]}
+          rows={[
+            ["Client file read", "Host (Windows)", "Seen", "Seen"],
+            ["Local shell read (Get-Content)", "Host (Windows)", "Seen", "Seen"],
+            ["airgap_sandbox_run (1 file passed)", "Remote Linux microVM", "Seen", "Not found"],
+            ["airgap_sandbox_run (positive control, 2 files)", "Remote Linux microVM", "Seen", "Seen"],
+          ]}
+        />
+        <p>
+          An absent file in the remote run shows that {c("host-only.txt")} was not uploaded. It does not prove
+          host isolation while local file and shell tools stay enabled. The active {c("PreToolUse")} hook
+          blocked {c("npm run build")} on the host in the same session, but allowed a plain local file read.
+          Claude Code and Cursor deny-list rules were not tested in this run. Inspect the{" "}
+          <a href={at("/examples/laptop-boundary.json")}>recorded observations</a> and{" "}
+          <a href={at("/examples/laptop-boundary.mjs")}>helper script</a>.
+        </p>
         <p>
           See the <a href="https://firecracker-microvm.github.io/">Firecracker project</a>,{" "}
           <a href={at(guidePath("airgap-vs-e2b"))}>airgap and E2B setup</a> and{" "}
@@ -2229,6 +2252,18 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           ]}
         />
 
+        <h3>If a job needs authenticated API access</h3>
+        <p>
+          Before giving any agent task a token, decide two things: who authorizes the request and where the
+          credential is held. Static manifest checks and remote microVMs keep unapproved files out of{" "}
+          {c("/workspace")}, as shown in the{" "}
+          <a href={at("/examples/laptop-boundary.json")}>23 December 2026 tool-boundary check</a>, where a
+          remote {c("airgap_sandbox_run")} saw only the file explicitly uploaded while local host tools could
+          still read both files. Neither check acts as a credential proxy: if a build requires a live API
+          credential, keep the secret behind a scoped proxy or a separate post-review deployment step instead
+          of passing a long-lived developer key into the sandbox.
+        </p>
+
         <h3>Try it with one repository</h3>
         <p>
           Start with a public PR and a known test command. Compare the SHA in the result with the head you reviewed.
@@ -2264,7 +2299,12 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <p>
           <a href={at("/workspace-study/results.json")}>Read all 12 observations</a>. This measured file
           selection with airgap 0.3.2, not every credential format, provider or version. No real credentials
-          were used. The test made no outbound request.
+          were used. The test made no outbound request. In a follow-up{" "}
+          <a href={at("/examples/laptop-boundary.json")}>tool-boundary check</a> using plain {c(".txt")} markers
+          (not {c(".env")} filenames), withholding {c("host-only.txt")} kept it absent from the remote GMI
+          AgentBox microVM while a positive control that explicitly passed both files read both, and local
+          client tools still read both on the host. Filename exclusion is not credential brokerage: reproduce
+          the check with the <a href={at("/examples/laptop-boundary.mjs")}>marker helper script</a>.
         </p>
 
         <h3>Choose the smallest input for the job</h3>
