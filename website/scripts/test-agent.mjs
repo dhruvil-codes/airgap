@@ -170,6 +170,21 @@ await test("a client or tool name does not override a specific question", async 
   const client = await (await call("/ask?query=Cursor")).json();
   assert.match(client.summary.text, /airgap setup --cursor/);
 });
+await test("Docker vs Kata comparison separates PR checks from standalone runs and local Docker", async () => {
+  for (const suffix of [".md", "/index.html"]) {
+    const page = await readDist(`/guides/airgap-vs-docker-vs-kata-containers${suffix}`);
+    assert.match(page, /airgap_verify_pr/);
+    assert.match(page, /airgap_sandbox_run/);
+    assert.match(page, /GMI MaaS/i);
+    assert.match(page, /What checks the input/i);
+    assert.match(page, /Where does the process run/i);
+    assert.doesNotMatch(page, /four sequential gates/i);
+    assert.doesNotMatch(page, /~50.?200 ms|~500 ms.?1\.5 s|~60.?120 MiB/i);
+  }
+  const { results, summary } = await (await call("/ask?query=airgap+vs+Docker+vs+Kata+Containers")).json();
+  assert.equal(results[0].url.split("#")[0], `${O}/guides/airgap-vs-docker-vs-kata-containers`);
+  assert.match(summary.text, /airgap_verify_pr/);
+});
 await test("team and cloud credential guides cite reproducible evidence in both formats", async () => {
   for (const [slug, evidence] of [
     ["zero-trust-ai-agent-security-small-team", "/examples/manifest-check.jsonl"],

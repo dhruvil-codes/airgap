@@ -2059,98 +2059,111 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           Docker backend, airgap still checks the PR, but the container shares the host kernel.
         </p>
 
-        <h3>Side-by-side comparison: airgap vs. Docker vs. Kata Containers</h3>
+        <h3>What checks the input?</h3>
         <DocTable
-          head={["Capability", "Docker (local)", "Kata Containers", "airgap (airgap-mcp)"]}
+          head={["Check", "Docker (local)", "Kata Containers", "airgap (airgap-mcp)"]}
           rows={[
             [
-              "Isolation boundary",
-              "Linux namespaces + cgroups (shared host kernel)",
-              "Dedicated guest kernel per pod/container via KVM/hypervisor",
-              "Disposable remote Linux microVM per run (GMI AgentBox v2 or E2B Firecracker; optional local Docker trial mode)",
+              "PR text prompt-injection scan",
+              "None",
+              "None",
+              "Included in airgap_verify_pr and standalone airgap_scan_injection; requires a GMI MaaS key (local heuristics also run)",
             ],
             [
-              "Host credential exposure",
-              "Bind mounts & misconfigured volumes can expose ~/.aws, ~/.ssh, .env",
-              "Strong VM boundary if host paths are not mounted in",
-              "Untrusted code runs off the laptop; snapshots exclude .env*, SSH keys, .aws and *.tfstate by default",
+              "Dependency manifest audit",
+              "None",
+              "None",
+              "airgap_audit_supply inspects manifests statically without running code; airgap_verify_pr runs it before tests and disables install scripts unless allow_install_scripts is true",
             ],
             [
-              "Pre-execution prompt-injection scan",
+              "Output secret redaction",
               "None",
               "None",
-              "Built-in airgap_scan_injection (local heuristics always on + optional GMI MaaS classifier; blocks malicious PRs before VM start)",
-            ],
-            [
-              "Dependency supply-chain audit",
-              "None",
-              "None",
-              "Built-in airgap_audit_supply flags npm/Python/Cargo install hooks & typosquats; lifecycle scripts refused by default",
-            ],
-            [
-              "Secret scrubbing & honeytokens",
-              "None",
-              "None",
-              "Local regex + Shannon-entropy redaction on all output + ~/.airgap/canary.env tripwire that kills the VM on leak",
+              "Local regex and entropy redaction on returned logs, plus standalone airgap_redact_secrets",
             ],
             [
               "Native MCP integration (Claude / Cursor)",
               "Manual shell wrappers or Docker Sandboxes CLI",
-              "None — requires Kubernetes / containerd + KVM host",
-              "Native 12-tool MCP server (npx -y airgap-mcp setup --yes) + PreToolUse/PostToolUse hooks",
+              "None (requires Kubernetes or containerd on a KVM host)",
+              "12-tool MCP server (npx -y airgap-mcp setup --yes); client hooks are configured separately",
+            ],
+          ]}
+        />
+
+        <h3>Where does the process run?</h3>
+        <DocTable
+          head={["Execution boundary", "Docker (local)", "Kata Containers", "airgap (default cloud)", "airgap (local Docker)"]}
+          rows={[
+            [
+              "Kernel boundary",
+              "Shares the host Linux kernel (namespaces + cgroups)",
+              "Dedicated guest kernel per pod/container via KVM/hypervisor",
+              "Disposable remote Linux microVM (GMI AgentBox default; E2B and other cloud backends optional)",
+              "Local container sharing the host kernel by default",
             ],
             [
-              "Works on macOS & Windows laptops without KVM",
-              "Requires Docker Desktop VM + daemon",
-              "No native laptop KVM on macOS/Windows; requires Linux KVM host",
-              "Yes — single user-space Rust binary talking over HTTPS (no Docker Desktop, WSL2 or admin rights)",
+              "Host credential exposure",
+              "Bind mounts and volumes can expose ~/.aws, ~/.ssh or .env",
+              "Separate VM boundary unless host paths are mounted in",
+              "Code runs off your laptop; dir snapshots skip .env*, SSH keys, .aws and *.tfstate by default (explicit files uploads send what you pass)",
+              "Runs on your machine; only uploaded files enter /workspace, but the kernel is still shared",
             ],
             [
-              "Pricing",
+              "Laptop prerequisites (macOS / Windows)",
+              "Docker Desktop VM + daemon",
+              "Linux bare-metal or nested KVM host (no native laptop KVM)",
+              "Single user-space binary over HTTPS; no local KVM or Docker daemon",
+              "Local Docker engine running on the laptop",
+            ],
+            [
+              "Cost",
               "Free CLI; Docker Desktop paid for larger orgs",
-              "Free open source (Apache-2.0); you pay & operate KVM servers",
-              "$0 open source (MIT OR Apache-2.0); local tools $0; cloud microVMs ~$0.17/hr billed/min ($0 seat fee)",
+              "Free open source (Apache-2.0); you pay for and operate KVM servers",
+              "Free open source (MIT OR Apache-2.0); cloud compute and inference are billed by the provider you choose",
+              "Free open source (MIT OR Apache-2.0); uses your local machine",
             ],
           ]}
         />
 
         <h3>Why isolation alone does not stop prompt injection</h3>
         <p>
-          Both Docker and Kata Containers operate purely at the OS/runtime layer. If a GitHub issue, PR body or README
-          contains hidden prompt-injection instructions (for example inside HTML comments, bidirectional Unicode
-          controls or base64 payloads), a container or Kata pod never inspects that text before your coding agent acts
-          on it, and never scrubs accidentally echoed credentials before logs re-enter the model context window.
+          Docker and Kata Containers only control the runtime boundary. If a GitHub issue, PR body or README
+          contains prompt-injection instructions (for example inside HTML comments, bidirectional Unicode controls
+          or base64 payloads), neither runtime inspects that text before your coding agent acts on it, and neither
+          scrubs echoed credentials before logs re-enter the model context window.
         </p>
         <p>
-          airgap wraps the microVM boundary in four sequential gates: {c("airgap_scan_injection")} screens untrusted
-          text first, {c("airgap_audit_supply")} blocks suspicious install scripts and typosquats before compute
-          starts, the disposable microVM executes the build/test off your laptop, and {c("airgap_redact_secrets")} plus
-          canary honeytokens scrub outputs locally before Claude Code or Cursor reads them.
+          For a GitHub pull request, {c("airgap_verify_pr")} checks the title and body for prompt injection and
+          audits changed manifests before running tests. That workflow requires a GMI MaaS key and a configured
+          sandbox backend. A standalone {c("airgap_sandbox_run")} runs your command without those PR checks. GMI
+          AgentBox is the default cloud backend. If you choose local Docker, the command runs on your machine and
+          shares the host kernel. Static checks and classifiers reduce risk; they do not guarantee that every
+          attack is caught, and standalone {c("airgap_audit_supply")} only reports risk rather than executing or
+          blocking a command on its own.
         </p>
 
         <h3>FAQ: Docker vs. Kata Containers for sandboxing untrusted AI code execution</h3>
         <p>
-          <strong>How does Docker compare to Kata Containers for untrusted AI-generated code?</strong> Docker shares
-          the host Linux kernel across containers, trading stronger isolation for sub-second startup (~50–200 ms) and
-          minimal memory overhead. Kata Containers wraps each container or pod in a dedicated guest kernel inside a
-          hardware-virtualized microVM (KVM, Cloud Hypervisor or Firecracker), adding ~500 ms–1.5 s startup and
-          ~60–120 MiB RAM overhead per sandbox to block container-escape exploits against the host kernel.
+          <strong>How does Docker compare to Kata Containers for untrusted AI-generated code?</strong> Standard
+          Docker containers share the host Linux kernel across containers, which keeps local workflows simple but
+          leaves a wider kernel attack surface. Kata Containers wraps each container or pod in a dedicated guest
+          kernel inside a hardware-virtualized microVM (KVM, Cloud Hypervisor or Firecracker), trading extra
+          virtualization overhead and Linux KVM host requirements for stronger kernel isolation.
         </p>
         <p>
-          <strong>Which should AI coding-agent teams run on developer laptops?</strong> Neither alone covers the full
-          agent threat model. Local Docker leaves the shared host kernel exposed and makes accidental bind-mount leaks
-          (such as {c("~/.aws")}, {c("~/.ssh")} or {c(".env")}) easy; Kata Containers requires bare-metal Linux KVM
-          hosts (not macOS or Windows laptops) and still lacks prompt-injection scanning, dependency manifest auditing
-          and output secret redaction. <strong>airgap</strong> gives teams Kata/Firecracker-class microVM isolation off
-          the developer laptop plus pre-execution injection scanning, {c("package.json")}/{c("Cargo.toml")} auditing
-          and local secret scrubbing via a single MCP install.
+          <strong>Which should AI coding-agent teams run on developer laptops?</strong> Neither runtime inspects
+          PR text or dependency manifests on its own. Local Docker shares the host kernel and makes accidental
+          bind-mount leaks (such as {c("~/.aws")}, {c("~/.ssh")} or {c(".env")}) easy. Kata Containers requires
+          Linux KVM hosts rather than macOS or Windows laptops. <strong>airgap</strong> gives teams remote cloud
+          microVMs off the developer laptop by default, plus PR-level injection scanning and manifest auditing
+          when you run {c("airgap_verify_pr")}.
         </p>
 
         <h3>When to pick each option</h3>
         <ul>
           <li>
             <strong>Pick Docker</strong> when you are running trusted code you wrote yourself and only want repeatable
-            local containers with fast sub-second starts.
+            local containers.
           </li>
           <li>
             <strong>Pick Kata Containers</strong> when you already run Kubernetes or {c("containerd")} on bare-metal
@@ -2158,14 +2171,14 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
           <li>
             <strong>Pick airgap</strong> when developers use Claude Code, Cursor, VS Code or Factory Droid on macOS,
-            Windows or Linux laptops and need disposable microVMs <em>plus</em> prompt-injection scanning, manifest
-            auditing and secret redaction in a 2-minute MCP install.
+            Windows or Linux laptops and want remote microVMs for untrusted commands ({c("airgap_sandbox_run")}) plus
+            bundled PR text and manifest checks ({c("airgap_verify_pr")}).
           </li>
         </ul>
         <p>
           Read more: <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata vs. Firecracker</a> ·{" "}
           <a href={at(guidePath("firecracker-vs-mcp-servers"))}>Firecracker vs. MCP servers</a> ·{" "}
-          <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>Start on airgap's $0 free tier</a>.
+          <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>Compare free-tier sandbox options</a>.
         </p>
       </>
     ),
