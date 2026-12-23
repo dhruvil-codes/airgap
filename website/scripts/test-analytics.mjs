@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { startAnalytics, track } from "../src/analytics.ts";
+import { startAnalytics, track, trackInstallCopy } from "../src/analytics.ts";
 
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -65,8 +65,24 @@ test("anonymous referral, UUIDv7 session, scroll depth, proxy host and intent", 
 
   document.referrer = "https://www.useairgap.dev/";
   start();
-  track("install_command_copied");
-  assert.equal(requests.at(-1).data.event, "install_command_copied");
+  const installers = [{ command: "cargo install --git https://github.com/dhruvil-codes/airgap --locked" }];
+  for (const command of [
+    installers[0].command,
+    "npx -y airgap-mcp setup --cursor --yes",
+    "npx -y airgap-mcp --version",
+    "airgap setup --claude --yes",
+    "npx -y airgap-mcp --version\nnpx -y airgap-mcp setup --cursor --yes\nnpx -y airgap-mcp doctor --offline",
+  ]) {
+    const before = requests.length;
+    trackInstallCopy(command, installers);
+    assert.equal(requests.length, before + 1);
+    assert.equal(requests.at(-1).data.event, "install_command_copied");
+    assert.ok(!requests.at(-1).body.includes(command.split("\n")[0]));
+  }
+  const afterCopies = requests.length;
+  trackInstallCopy("npx -y airgap-mcp doctor --offline", installers);
+  trackInstallCopy("npx -y airgap-mcpssetup --yes", installers);
+  assert.equal(requests.length, afterCopies);
   assert.equal(requests.at(-1).data.distinct_id, requests[0].data.distinct_id);
   assert.equal(requests.at(-1).data.properties.ai_source, "ChatGPT");
 

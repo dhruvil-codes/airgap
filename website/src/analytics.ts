@@ -31,6 +31,16 @@ export function track(event: Intent) {
   capture?.(event);
 }
 
+export function trackInstallCopy(value: string, installers: readonly { command: string }[]) {
+  const installs = value.split("\n").some((line) => {
+    const text = line.trim();
+    return installers.some(({ command }) => text === command) ||
+      /^npx -y airgap-mcp(?:$|\s+(?:--version$|setup(?:\s|$)))/.test(text) ||
+      /^airgap setup(?:\s|$)/.test(text);
+  });
+  if (installs) track("install_command_copied");
+}
+
 // PostHog Web Analytics requires UUIDv7 for $session_id (RFC 9562).
 function uuidv7(): string {
   const bytes = new Uint8Array(16);

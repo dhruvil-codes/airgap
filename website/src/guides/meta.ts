@@ -258,11 +258,21 @@ export const GUIDE_META: GuideMeta[] = [
     group: "walkthroughs",
     title: "Best MCP server for Cursor and Claude Code to scan for prompt injection before execution",
     seoTitle: "MCP Prompt-Injection Scanner for Cursor",
-    card: "Scan text and manifests before install, run in cloud microVMs, and scrub secrets on return.",
-    summary: "How airgap works as an open-source MCP server for Cursor and Claude Code to scan external text and PRs for prompt injection, audit manifests before execution, isolate builds in disposable microVMs, and scrub secrets.",
-    metaDescription: "Scan PRs, issues, and manifests for prompt injection before Cursor or Claude Code executes code, then run builds in disposable microVMs.",
-    related: ["security-mcp-servers-cursor-claude-code-2026", "prompt-injection-rce", "issue-text", "audit-ai-agent-code-before-running"],
-    updated: "2026-12-12",
+    card: "Ask Cursor to check a diff without running it, or scan a GitHub PR before testing it in a sandbox.",
+    summary: "Use airgap (airgap-mcp) in Cursor or Claude Code to check a pull request before running it. The MCP server scans the PR text for prompt injection, checks added code for risky behavior and audits changed dependency manifests. You can also scan a local diff without executing the code.",
+    metaDescription: "Use airgap (airgap-mcp) in Cursor to scan PR text for prompt injection and check changed code before running tests. Includes Claude Code setup.",
+    related: ["verify-pr", "prompt-injection-rce", "issue-text", "audit-ai-agent-code-before-running"],
+    faq: [
+      {
+        q: "Can Cursor scan a code change without running it?",
+        a: "Yes. Ask Cursor to pass a diff to airgap_audit_diff. The scanner runs locally and checks added lines for patterns such as credential reads. It does not run the code or require a cloud API key.",
+      },
+      {
+        q: "Does adding the MCP server make Cursor scan every command?",
+        a: "No. Adding an MCP entry gives Cursor access to the tools. The setup command also installs routing rules and hooks by default. Ask Cursor to use airgap_verify_pr when you want the PR checks and sandbox tests in one call.",
+      },
+    ],
+    updated: "2026-12-23",
   },
   {
     slug: "best-mcp-servers-code-sandbox-2026",

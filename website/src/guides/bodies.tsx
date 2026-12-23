@@ -1569,32 +1569,36 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> <a href={at("/")}>airgap</a> ({c("airgap-mcp")}, MIT OR Apache-2.0, OX.Radar risk
-          score 0/100) is a free, open-source Rust MCP server for Cursor, Claude Code, VS Code, and Factory Droid that scans
-          external text and GitHub PRs for prompt-injection attacks <em>before</em> execution, audits dependency manifests for
-          malicious install hooks, executes builds and tests inside disposable cloud microVMs, and scrubs secrets before
-          output returns to your agent.
+          <strong>Short answer:</strong> With <a href={at("/")}>airgap</a> ({c("airgap-mcp")}), ask Cursor to{" "}
+          <strong>check this diff with {c("airgap_audit_diff")} without running it</strong>. For a GitHub pull request,
+          give Cursor the PR URL and ask it to call <a href={at(guidePath("verify-pr"))}>{c("airgap_verify_pr")}</a>.
+          If the checks pass, airgap builds and tests the exact commit it checked on your configured backend.
         </p>
 
         <h3>What does the scanner actually read?</h3>
         <p>
-          The injection check reads text such as an issue or PR description. The manifest audit checks
-          dependency declarations. Neither is a full source-code review. See{" "}
+          An instruction hidden in a PR description and a script that reads credentials need different checks.{" "}
+          <a href={at(guidePath("issue-text"))}>{c("airgap_scan_injection")}</a> looks for instructions in untrusted
+          text. {c("airgap_audit_diff")} checks added lines for risky code patterns. Neither replaces a full code review. See{" "}
           <a href={at(guidePath("team-playbook"))}>the measured results and the case the audit missed</a>.
         </p>
         <h3>Set up in Cursor or Claude Code</h3>
-        <Cmd>{`# Auto-configure Cursor, Claude Code, VS Code, or Factory Droid:\nnpx -y airgap-mcp setup --cursor --yes\n# Or for Claude Code:\nnpx -y airgap-mcp setup --claude --yes`}</Cmd>
-        <p>Or add airgap directly to {c(".cursor/mcp.json")} (or {c("~/.cursor/mcp.json")}):</p>
+        <p>For Cursor, run this from your project directory:</p>
+        <Cmd>npx -y airgap-mcp setup --cursor --yes</Cmd>
+        <p>For Claude Code, use this command instead:</p>
+        <Cmd>npx -y airgap-mcp setup --claude --yes</Cmd>
+        <p>To register only the MCP server in Cursor, add this entry to {c(".cursor/mcp.json")} or {c("~/.cursor/mcp.json")}:</p>
         <Cmd>{`{\n  "mcpServers": {\n    "airgap": {\n      "command": "npx",\n      "args": ["-y", "airgap-mcp"]\n    }\n  }\n}`}</Cmd>
 
-        <h3>How pre-execution scanning and auditing work</h3>
+        <h3>Which tool should Cursor call?</h3>
         <DocTable
-          head={["Step", "MCP tool", "Cost", "What it catches before code runs"]}
+          head={["Task", "MCP tool", "What happens"]}
           rows={[
-            ["1. Scan external text", c("airgap_scan_injection"), "$0 local heuristics (optional GMI MaaS)", "Instruction overrides, forged system markers, hidden HTML comments, bidi/zero-width chars, base64 payloads"],
-            ["2. Audit manifests", c("airgap_audit_supply"), "$0 local", "npm preinstall/postinstall scripts, Python setup.py, Cargo build.rs, git/tarball URLs, typosquats"],
-            ["3. Execute in microVM", c("airgap_verify_pr / airgap_sandbox_run"), "Free local Docker trial, E2B $100 credit, or GMI AgentBox", "Isolates untrusted builds/tests in a single-use Linux microVM with no host ~/.aws or ~/.ssh"],
-            ["4. Scrub output", c("airgap_redact_secrets"), "$0 local", "Strips AWS keys, GitHub/OpenAI/Slack tokens, JWTs, PEM blocks, and high-entropy secrets to [REDACTED]"],
+            ["Check a local diff", c("airgap_audit_diff"), "Scans added lines locally without executing them."],
+            ["Read an issue", c("airgap_scan_injection"), "Flags possible prompt injection, such as instructions hidden in HTML comments."],
+            ["Review dependencies", c("airgap_audit_supply"), "Checks manifests for risky install scripts and unexpected dependency sources."],
+            ["Test a GitHub PR", c("airgap_verify_pr"), "Combines the text, code and dependency checks before sandbox tests. High-risk code findings block the run by default."],
+            ["Share an existing log", c("airgap_redact_secrets"), "Redacts recognized secrets locally. PR verification already scrubs its own output."],
           ]}
         />
 

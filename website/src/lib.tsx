@@ -3,7 +3,7 @@ import { AnimatePresence, m, useInView, useReducedMotion, useScroll, useSpring, 
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Check, Copy, X } from "lucide-react";
 import { INSTALL, type CodeLine } from "./content";
-import { track } from "./analytics";
+import { trackInstallCopy } from "./analytics";
 
 export const EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
 export const SPRING = { type: "spring", stiffness: 380, damping: 32, mass: 0.9 } as const;
@@ -82,13 +82,7 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setState("idle"), 1600);
     }
-    const installs = value.split("\n").some((line) => {
-      const t = line.trim();
-      return INSTALL.some(({ command }) => t === command) ||
-        /^npx -y airgap-mcp(?:$|s+(?:--version$|setup(?: |$)))/.test(t) ||
-        /^airgap setup(?: |$)/.test(t);
-    });
-    if (installs) track("install_command_copied");
+    trackInstallCopy(value, INSTALL);
   }
 
   const Glyph = state === "copied" ? Check : state === "failed" ? X : Copy;
