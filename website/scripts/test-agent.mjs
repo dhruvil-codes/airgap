@@ -122,6 +122,54 @@ await test("CORS preflight", async () => {
 });
 
 // ---------- NLWeb /ask ----------
+await test("product questions distinguish the MCP server from execution and PR checks", async () => {
+  const body = await (await call("/ask?query=What+is+the+airgap+MCP+server%3F")).json();
+  const opening = body.summary.text.split("\n")[0];
+  assert.match(opening, /Model Context Protocol/);
+  assert.match(opening, /airgap_verify_pr/);
+  assert.match(opening, /airgap_sandbox_run/);
+});
+await test("comparisons return evidence before client setup instructions", async () => {
+  for (const [query, slug, fact] of [
+    ["Firecracker vs MCP servers for Claude Code", "firecracker-vs-mcp-servers", /guest kernel/i],
+    ["airgap MCP server vs E2B", "airgap-vs-e2b", /E2B_API_KEY|AIRGAP_SANDBOX_BACKEND=e2b/],
+    ["Docker vs Firecracker for AI agents and prompt injection", "docker-vs-firecracker-ai-agent-prompt-injection", /neither/i],
+  ]) {
+    const body = await (await call(`/ask?query=${encodeURIComponent(query)}`)).json();
+    assert.equal(body.results[0].url.split("#")[0], `${O}/guides/${slug}`);
+    assert.match(body.summary.text.slice(0, 360), fact, query);
+  }
+  const setup = await (await call("/ask?query=How+do+I+configure+VS+Code%3F")).json();
+  assert.match(setup.summary.text, /airgap setup --vscode/);
+});
+await test("a client or tool name does not override a specific question", async () => {
+  for (const query of [
+    "How can Claude Code builds protect AWS credentials?",
+    "Can Cursor check prompt injection before execution?",
+    "Do Claude MCP servers have a free tier?",
+    "What tools help small teams with secret scrubbing?",
+  ]) {
+    const { summary } = await (await call(`/ask?query=${encodeURIComponent(query)}`)).json();
+    assert.match(summary.text, /^From the airgap docs:/, query);
+    assert.match(summary.text.slice(0, 500), /https:\/\/www\.useairgap\.dev\/(guides|docs|pricing)/, query);
+  }
+  const client = await (await call("/ask?query=Cursor")).json();
+  assert.match(client.summary.text, /airgap setup --cursor/);
+});
+await test("team and cloud credential guides cite reproducible evidence in both formats", async () => {
+  for (const [slug, evidence] of [
+    ["zero-trust-ai-agent-security-small-team", "/examples/manifest-check.jsonl"],
+    ["run-untrusted-ai-code-without-exposing-cloud-credentials", "/workspace-study/results.json"],
+  ]) {
+    assert.ok(await exists(join(dist, evidence)), evidence);
+    for (const suffix of [".md", "/index.html"]) {
+      const page = await readDist(`/guides/${slug}${suffix}`);
+      assert.ok(page.includes(evidence), `${slug}${suffix}`);
+      assert.match(page, /airgap_verify_pr/);
+      assert.match(page, /airgap_sandbox_run/);
+    }
+  }
+});
 await test("GET /ask returns NLWeb JSON with schema.org results", async () => {
   const res = await call("/api/router?route=/ask&query=what%20does%20airgap%20send%20to%20the%20cloud&streaming=false");
   assert.equal(res.status, 200);

@@ -11,7 +11,7 @@ url: https://www.useairgap.dev/
 
 **Let your agent run anything. Just not on your machine.**
 
-airgap is a Rust MCP server for coding agents. The default backend runs commands in GMI Cloud AgentBox microVMs. [Compare backends](https://www.useairgap.dev/api/v1/backends) for local options, networking and credentials. PR verification checks PR text and changed manifests. An ordinary sandbox run does not perform these checks.
+airgap (`airgap-mcp`) is an open-source Model Context Protocol (MCP) server for coding agents, written in Rust. `airgap_verify_pr` checks PR text and changed manifests before running tests. `airgap_sandbox_run` runs a command without those PR checks. GMI AgentBox is the default sandbox provider. [Compare backends](https://www.useairgap.dev/api/v1/backends) for local options, networking and credentials.
 
 Works with Claude Code, Cursor, VS Code, Factory Droid and any stdio MCP client.
 

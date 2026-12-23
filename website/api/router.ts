@@ -72,8 +72,11 @@ function tokenize(s: string): string[] {
     .filter((w) => w.length > 1 && !STOP.has(w));
 }
 
+const comparison = /\b(?:vs(?!\s*code\b)|versus|compare[ds]?|comparison)\b/i;
+
 function search(data: Data, query: string, limit: number) {
   const q = tokenize(query);
+  const comparing = comparison.test(query);
   const n = data.chunks.length;
   const avg = data.tokens.reduce((s, d) => s + d.length, 0) / Math.max(n, 1);
   const scored = data.chunks.map((chunk, i) => {
@@ -87,6 +90,14 @@ function search(data: Data, query: string, limit: number) {
     }
     const head = `${chunk.section} ${chunk.title}`.toLowerCase();
     if (q.some((t) => head.includes(t))) score *= 1.3;
+    if (comparing && chunk.url.startsWith(`${SITE_ORIGIN}/guides/`) && comparison.test(chunk.section)) {
+      // Prefer a direct comparison over a roundup that mentions the same pair.
+      const heading = new Set(tokenize(chunk.section.split(/:| for /i)[0]));
+      heading.delete("vs");
+      if (/\bairgap\b/i.test(chunk.section)) heading.add("airgap");
+      const matches = [...heading].filter(t => t === "airgap" ? /\bairgap\b/i.test(query) : q.includes(t));
+      if (matches.length >= 2) score *= 1 + matches.length / heading.size;
+    }
     return { chunk, score };
   });
   return scored
@@ -110,17 +121,20 @@ function answer(data: Data, query: string) {
   const q = query.toLowerCase();
   const sources = search(data, query, 4);
   const lines: string[] = [];
-  if (/\b(backends?|egress|network (none|allowlist))\b/.test(q)) {
+  if (/^(?:what is |what's |describe )?(?:the )?airgap(?:-mcp| mcp(?: server)?)?[?.!]*$/.test(q)) {
+    lines.push(k.site.summary, `${k.site.repo} · ${k.site.npmUrl}`);
+  } else if (/\b(backends?|egress|network (none|allowlist))\b/.test(q)) {
     const backends = k.backends as Obj[];
     lines.push(`Default backend: ${k.defaultBackend}. Network defaults to open.`,
       ...["none", "allow"].map(mode => `Network ${mode}: ${backends.filter(b => b.network.includes(mode)).map(b => b.id).join(", ")}.`),
       `SSH direct mode has no isolation and only supports open networking. Compare credentials and limits: ${SITE_ORIGIN}/api/v1/backends`);
   } else if (/\binstall|download|binary\b/.test(q)) {
     lines.push("Install airgap:", ...(k.install as Obj[]).map((i) => `- ${i.label}: \`${i.command}\``), "", "Then run `airgap setup --yes` and `airgap doctor --offline`.");
-  } else if (/\bset ?up|configure|register|claude|cursor|vs ?code|droid|windsurf|mcp\.json\b/.test(q)) {
+  } else if (/\b(set ?up|configure|register|mcp\.json)\b/.test(q) ||
+    /^(?:claude(?: code)?|cursor|vs ?code|(?:factory )?droid|windsurf)(?: mcp)?[?.!]*$/.test(q)) {
     lines.push("Register airgap with your MCP client:");
     for (const c of k.clientSetup as Obj[]) lines.push(c.command ? `- ${c.label}: \`${c.command}\`` : `- ${c.label}: \`${JSON.stringify(c.config)}\``);
-  } else if (/\bwhich tool|what tool|tools?\b|route|routing/.test(q)) {
+  } else if (/\b(?:which tool|what tool|routing|route)\b/.test(q) || /^(?:airgap )?(?:mcp )?tools?[?.!]*$/.test(q)) {
     lines.push("Pick the airgap tool by task:", ...(k.routing as Obj[]).map((r) => `- ${r.when}: \`${r.tool}\`. ${r.note}`));
   }
   if (sources.length) {
