@@ -331,8 +331,8 @@ export function BentoSection() {
                 </div>
               </div>
               <Copy
-                title="Nothing runs on your host"
-                body="Installs, builds and tests run in the VM. If a gate fails, the run stops before any compute starts."
+                title="Run PR tests off your laptop"
+                body="The default AgentBox backend runs builds and tests in a cloud microVM. A blocked PR stops before sandbox creation."
               />
             </Reveal>
           </div>
@@ -340,8 +340,8 @@ export function BentoSection() {
           <Reveal className="bc bc--policy" delay={0.16}>
             <PolicyVisual />
             <Copy
-              title="Safe defaults on every call"
-              body="fail_on_supply_risk is on and install scripts are off by default. Every run returns scrubbed logs and an unsigned SHA-256 receipt."
+              title="PR verification defaults"
+              body="Risky dependencies block verification by default. Install scripts are off by default. PR results include a receipt."
             />
           </Reveal>
         </div>

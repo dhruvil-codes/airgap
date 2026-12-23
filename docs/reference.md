@@ -4,7 +4,7 @@ Start with the [project README](../README.md) for installation and an overview.
 
 For automatic registration, use `airgap setup --yes`. The [setup guide](setup.md) covers CLI dispatch, editor detection, credential storage, routing rules and doctor. The manual JSON examples below remain available as an alternative.
 
-A Rust MCP server that sends supplied files or explicitly selected local snapshots and commands to disposable GMI AgentBox sandboxes. It also provides local secret redaction, manifest inspection, and model-assisted defensive review through GMI MaaS. It never executes submitted commands on your computer.
+airgap runs commands on the configured backend. The default is GMI AgentBox. Docker and Podman run locally and share a kernel by default. SSH direct mode runs as the remote user without isolation. [Compare backend requirements and network controls](https://www.useairgap.dev/api/v1/backends).
 
 The name describes the intended host boundary. GMI sandboxes have outbound internet, so this is not a physically air-gapped or offline system. Files sent to a sandbox or inference model leave your machine. Provider isolation, network policy, account permissions, and image trust remain part of the security boundary.
 
@@ -122,11 +122,23 @@ Repository audit uses six phases: recon, control inventory, candidate identifica
 
 ## Terminal: `airgap exec`
 
+Preview the input locally before choosing a backend. No credentials, upload, provider calls or command execution are required:
+
+```sh
+airgap exec --dry-run --dir .
+airgap exec --dry-run --dir . --include-binary
+airgap exec --dry-run --git-ref HEAD
+```
+
+The JSON preview lists every selected relative path, not file contents. Treat filenames as private. This is a point-in-time selection, not an authorization or a reserved snapshot. A later execution reads its inputs again. The CLI skips non-UTF-8 files unless you pass `--include-binary`. For `airgap_sandbox_run`, directory and Git inputs include them by default unless you pass `include_binary: false`.
+
+Compare `snapshot_sha256` with the digest on the actual run. It covers the selected paths and bytes, not the command, runtime, retained files, setup changes or a subsequent patch. `snapshot_source` is `files`, `dir`, `git_ref` or `none`. `snapshot_binary_count` counts included non-UTF-8 files. Git snapshots report the resolved `snapshot_tree` and, when applicable, `snapshot_commit`. They exclude uncommitted edits. Directory snapshots include saved edits and can include untracked files. The CLI reports metadata on stderr; MCP run and patch results include it in the structured manifest. For patch verification this identifies the base, not the patched result.
+
 ```sh
 airgap exec --file package.json --file src/index.js -- "npm ci && npm test"
 ```
 
-Runs one command with `sh -c` from `/workspace` in a fresh microVM and deletes it afterwards. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C deletes the VM before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
+Runs one command with `sh -c` in the workspace of the selected backend. The default is a fresh AgentBox microVM. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C requests cleanup before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
 
 ### Binary fixtures and warm commands
 

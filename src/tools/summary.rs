@@ -51,6 +51,22 @@ fn execution_details(card: &mut Card, execution: &serde_json::Value, instance_ty
     }
 }
 
+fn upload_details(card: &mut Card, value: &serde_json::Value, label: &str) {
+    let Some(digest) = value["snapshot_sha256"].as_str() else {
+        return;
+    };
+    let source = text_field(value, "snapshot_source");
+    card.text(&format!(
+        "{label} {source} · {} files · {} non-UTF-8 · {} skipped · sha256:{digest:.12}",
+        value["snapshot_file_count"], value["snapshot_binary_count"], value["skipped_binary_count"]
+    ));
+    if let Some(id) = value["snapshot_commit"].as_str() {
+        card.text(&format!("COMMIT {id} · excludes uncommitted changes"));
+    } else if let Some(id) = value["snapshot_tree"].as_str() {
+        card.text(&format!("TREE {id} · excludes uncommitted changes"));
+    }
+}
+
 fn sandbox_summary(
     environment: &str,
     instance_type: &str,
@@ -74,6 +90,7 @@ fn sandbox_summary(
         ("DURATION", &format!("{duration_ms}ms")),
     );
     execution_details(&mut card, value, instance_type);
+    upload_details(&mut card, value, "UPLOAD");
     let kept = value["sandbox_id"].as_str();
     if let Some(id) = kept {
         card.fields(
@@ -203,6 +220,7 @@ fn verify_summary(
     card.text(&format!("STATUS    {status}"));
     card.text(&format!("IMAGE     {environment}"));
     execution_details(&mut card, execution, instance_type);
+    upload_details(&mut card, value, "BASE");
     runs_lines(&mut card, value);
     proof_lines(&mut card, value);
     card.divider();
@@ -650,6 +668,24 @@ mod tests {
             value,
             5,
         )
+    }
+
+    #[test]
+    fn cards_explain_the_upload_not_the_entire_workspace() {
+        let upload = json!({"snapshot_source":"git_ref", "snapshot_file_count":2,
+            "snapshot_binary_count":1, "skipped_binary_count":0,
+            "snapshot_commit":"abcdef1234567890", "snapshot_sha256":"0123456789abcdef"});
+        let text = flat(&sandbox(&upload));
+        for part in [
+            "git_ref",
+            "abcdef123456",
+            "0123456789ab",
+            "uncommitted",
+            "1 non-UTF-8",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        assert!(flat(&verify(&upload)).contains("0123456789ab"));
     }
 
     #[test]

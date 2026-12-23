@@ -18,6 +18,7 @@ use crate::{
 
 pub const HELP: &str =
     "Usage: airgap exec [--file PATH]... | [--dir DIR] | [--git-ref REF] [--image IMAGE] [--timeout SECS] -- COMMAND...
+       airgap exec --dry-run [--file PATH ... | --dir DIR | --git-ref REF] [--include-binary]
 
 Runs COMMAND with sh -c in the workspace of the configured sandbox backend and cleans up
 afterwards. Words after -- are joined with spaces; quote the
@@ -33,7 +34,10 @@ command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
                       --file, --dir and --git-ref cannot be combined
       --session       after COMMAND read one command per line from stdin in the same sandbox;
                       stop on failure, EOF, Ctrl-C or 5 minutes idle (one hour maximum)
+      --dry-run       print the local upload manifest as JSON without uploading files,
+                      starting a sandbox or running a command; COMMAND is optional
       --include-binary include non-UTF-8 files with --dir or --git-ref (same limits)
+                      The CLI skips them by default; airgap_sandbox_run includes them.
       --image IMAGE   container image; default picks Node.js, Python or Rust from the files
       --timeout SECS  command timeout, 1..1800 (default 120)
       --no-echo-token leave the matched honeytoken out of tripwire errors
@@ -53,6 +57,7 @@ pub struct ExecArgs {
     pub timeout_secs: u64,
     pub no_echo_token: bool,
     pub include_binary: bool,
+    pub dry_run: bool,
     pub session: bool,
     pub command: String,
 }
@@ -67,6 +72,7 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
         timeout_secs: 120,
         no_echo_token: false,
         include_binary: false,
+        dry_run: false,
         session: false,
         command: String::new(),
     };
@@ -96,6 +102,7 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
             }
             "--session" => parsed.session = true,
             "--include-binary" => parsed.include_binary = true,
+            "--dry-run" => parsed.dry_run = true,
             "--no-echo-token" => parsed.no_echo_token = true,
             "--" => {
                 parsed.command = args.map(String::as_str).collect::<Vec<_>>().join(" ");
@@ -107,7 +114,7 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
         }
     }
     ensure!(
-        !parsed.command.trim().is_empty(),
+        parsed.dry_run || !parsed.command.trim().is_empty(),
         "missing command; usage: airgap exec [options] -- COMMAND"
     );
     ensure!(
@@ -120,6 +127,10 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
     ensure!(
         !parsed.include_binary || parsed.dir.is_some() || parsed.git_ref.is_some(),
         "--include-binary needs --dir or --git-ref"
+    );
+    ensure!(
+        !parsed.dry_run || !parsed.session,
+        "--dry-run cannot be combined with --session"
     );
     Ok(Some(parsed))
 }
@@ -177,6 +188,17 @@ pub fn run(args: &[String]) -> Result<i32> {
         return Ok(0);
     };
     let snapshot = load_snapshot(&parsed)?;
+    let mut manifest = snapshot.manifest();
+    if parsed.git_ref.is_some() {
+        eprintln!("airgap: --git-ref excludes uncommitted changes; use --dir for saved edits");
+    }
+    if parsed.dry_run {
+        // The MCP response caps paths, but the local preview must show every selected file.
+        manifest.snapshot_file_paths = snapshot.file_paths;
+        manifest.snapshot_paths_truncated = false;
+        println!("{}", serde_json::to_string_pretty(&manifest)?);
+        return Ok(0);
+    }
     if snapshot.skipped_binary_count > 0 {
         eprintln!(
             "airgap: warning: {} non-UTF-8 file(s) skipped: {:?}",
@@ -199,10 +221,19 @@ pub fn run(args: &[String]) -> Result<i32> {
     honeytokens.check_outgoing("the sandbox command", &parsed.command)?;
     honeytokens.check_files(files)?;
     eprintln!(
-        "airgap: running in {}; {} file(s) uploaded",
+        "airgap: running in {}; {} file(s) selected, {} non-UTF-8; source={} sha256={}",
         config.describe_sandbox(&image),
-        snapshot.file_count
+        snapshot.file_count,
+        manifest.snapshot_binary_count,
+        manifest.snapshot_source,
+        manifest.snapshot_sha256
     );
+    if let Some(tree) = manifest.snapshot_tree {
+        eprintln!(
+            "airgap: tree={tree} commit={}",
+            manifest.snapshot_commit.as_deref().unwrap_or("none")
+        );
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

@@ -6,6 +6,7 @@ import { FAQ, INSTALL, ISOLATION_POINTS, SETUP_CLIENTS, type CodeLine, type Setu
 import { Code, CopyButton, Reveal, Row, ScrollFloat, SectionHead, cx } from "../lib";
 import { BoundaryScene } from "./Scene";
 import { GatesIso } from "./GatesIso";
+import { trackSetupChoice } from "../analytics";
 
 export function BoundarySection() {
   return (
@@ -13,9 +14,9 @@ export function BoundarySection() {
       <SectionHead
         id="boundary-title"
         badge="How it works"
-        title="Every call crosses one boundary."
+        title="What happens during a PR check?"
         muted="Watch what gets through."
-        lead="Pick a scenario. The same pipeline runs each time; what changes is where it stops."
+        lead="Pick a scenario to see which checks can stop a pull request before a sandbox starts."
       />
       <Reveal>
         <ScrollFloat offset={16}>
@@ -34,7 +35,7 @@ export function GatesSection() {
         badge="Security gates"
         title="Four gates. Each does one job."
         muted="Inspect every layer."
-        lead="Every PR verification and sandbox run passes top to bottom through four controls. Click any layer in the stack to inspect it."
+        lead="PR verification checks the PR text and changed manifests before running tests. A plain sandbox run skips those two checks. Select a layer to see how it works."
       />
       <Reveal>
         <GatesIso />
@@ -134,7 +135,10 @@ function SetupSteps({ client }: { client: SetupClient }) {
                   role="radio"
                   aria-checked={os === i.value}
                   className={cx("os-opt", os === i.value && "is-on")}
-                  onClick={() => setOs(i.value)}
+                  onClick={() => {
+                    if (os !== i.value) trackSetupChoice("install_method", i.value);
+                    setOs(i.value);
+                  }}
                 >
                   {i.value === "sh" ? "macOS / Linux" : i.label}
                 </button>
@@ -176,8 +180,8 @@ function SetupSteps({ client }: { client: SetupClient }) {
           title="Check keys and connectivity"
           desc={
             <>
-              Set <code>GMI_AGENTBOX_API_KEY</code> and <code>GMI_MAAS_API_KEY</code> first. This check skips the billable execution probe and
-              prints a fix for anything that fails.
+              AgentBox uses <code>GMI_AGENTBOX_API_KEY</code>. PR verification also needs <code>GMI_MAAS_API_KEY</code>.
+              Local scanners need neither. This check skips the billable execution probe.
             </>
           }
         >
@@ -199,6 +203,7 @@ export function SetupSection() {
     const pick = (e: Event) => {
       const tab = (e as CustomEvent<string>).detail;
       if (!SETUP_CLIENTS.some((s) => s.value === tab)) return;
+      trackSetupChoice("setup_client", tab);
       setValue(tab);
       setFlash((n) => n + 1);
     };
@@ -220,7 +225,10 @@ export function SetupSection() {
           key={flash ? `flash-${flash}` : "setup"}
           className={cx("setup", flash > 0 && "term--flash")}
           value={value}
-          onValueChange={(v) => setValue(String(v))}
+          onValueChange={(v) => {
+            setValue(String(v));
+            trackSetupChoice("setup_client", String(v));
+          }}
         >
           <Tabs.List className="setup-clients" aria-label="Choose your agent">
             {SETUP_CLIENTS.map((c) => (

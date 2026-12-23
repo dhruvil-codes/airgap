@@ -8,7 +8,7 @@ use std::{
 use airgap::{
     gmi::agentbox::Files,
     tools::{
-        sandbox::{resolve, resolve_run_snapshot, RunResult, SnapshotManifest},
+        sandbox::{resolve, resolve_run_snapshot, RunResult},
         snapshot::{Source, MAX_DISCOVERED_FILE_BYTES},
     },
 };
@@ -360,6 +360,31 @@ fn git_ref_reads_committed_tree_and_skips_sensitive_and_invalid_files() {
         let report = serde_json::to_value(snapshot.manifest()).unwrap();
         assert_eq!(report["skipped_binary_count"], 1);
         assert_eq!(report["skipped_binary_files"], json!(["binary.dat"]));
+        let revision = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(
+            report["snapshot_commit"],
+            String::from_utf8(revision.stdout).unwrap().trim()
+        );
+        assert_eq!(report["snapshot_source"], "git_ref");
+        assert_eq!(report["snapshot_binary_count"], 0);
+        assert_eq!(report["snapshot_sha256"].as_str().unwrap().len(), 64);
+        let tree = resolve(None, None, Some("HEAD^{tree}")).unwrap().manifest();
+        assert_eq!(tree.snapshot_commit, None);
+        assert_eq!(report["snapshot_tree"], tree.snapshot_tree.unwrap());
+        assert_eq!(report["snapshot_sha256"], tree.snapshot_sha256);
+        let preview = Command::new(env!("CARGO_BIN_EXE_airgap"))
+            .args(["exec", "--dry-run", "--git-ref", "HEAD"])
+            .output()
+            .unwrap();
+        assert!(preview.status.success());
+        assert!(String::from_utf8_lossy(&preview.stderr).contains("excludes uncommitted"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&preview.stdout).unwrap(),
+            report
+        );
         assert!(resolve(None, None, Some("not-a-revision")).is_err());
         assert!(resolve(None, None, Some("a")).is_err());
         assert!(resolve(None, None, Some("--help")).is_err());
@@ -563,14 +588,13 @@ fn source_loader_has_no_network_or_provider_dependency() {
     let output = serde_json::to_value(RunResult {
         execution,
         sandbox: None,
-        manifest: SnapshotManifest {
-            snapshot_file_count: 1,
-            snapshot_total_bytes: 14,
-            snapshot_file_paths: vec!["file.txt".into()],
-            snapshot_paths_truncated: false,
-            skipped_binary_count: 0,
-            skipped_binary_files: vec![],
-        },
+        manifest: resolve(
+            Some([("file.txt".into(), "hello!".into())].into()),
+            None,
+            None,
+        )
+        .unwrap()
+        .manifest(),
         output_compacted: false,
         replay_token: None,
         checks: Default::default(),
@@ -578,5 +602,7 @@ fn source_loader_has_no_network_or_provider_dependency() {
     .unwrap();
     assert_eq!(output["passed"], json!(true));
     assert_eq!(output["snapshot_file_count"], json!(1));
+    assert_eq!(output["snapshot_source"], "files");
+    assert_eq!(output["snapshot_total_bytes"], 14);
     assert_eq!(output["snapshot_file_paths"], json!(["file.txt"]));
 }

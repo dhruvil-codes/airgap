@@ -23,7 +23,7 @@ const sources = new Map([
 
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-type Intent = "install_command_copied" | "github_clicked" | "quickstart_started";
+type Intent = "install_command_copied" | "github_clicked" | "quickstart_started" | "setup_option_selected";
 type EventProps = Record<string, number | string>;
 let capture: ((event: Intent | "$pageview" | "$pageleave" | "$web_vitals", extra?: EventProps) => void) | undefined;
 
@@ -31,14 +31,34 @@ export function track(event: Intent) {
   capture?.(event);
 }
 
-export function trackInstallCopy(value: string, installers: readonly { command: string }[]) {
-  const installs = value.split("\n").some((line) => {
+const choices = {
+  install_method: ["npx", "sh", "ps", "cargo"],
+  setup_client: ["claude", "cursor", "vscode", "droid", "codex", "gemini", "opencode", "mcp"],
+};
+
+export function trackSetupChoice(field: keyof typeof choices, value: string) {
+  if (choices[field].includes(value)) capture?.("setup_option_selected", { [field]: value });
+}
+
+export function trackInstallCopy(value: string, installers: readonly { command: string; value?: string }[]) {
+  let method: string | undefined;
+  const clients = new Set<string>();
+  for (const line of value.split("\n")) {
     const text = line.trim();
-    return installers.some(({ command }) => text === command) ||
-      /^npx -y airgap-mcp(?:$|\s+(?:--version$|setup(?:\s|$)))/.test(text) ||
-      /^airgap setup(?:\s|$)/.test(text);
+    const installer = installers.find(({ command }) => text === command);
+    if (installer) method = choices.install_method.includes(installer.value ?? "") ? installer.value : "unspecified";
+    const npx = /^npx -y airgap-mcp(?:$|\s+(?:--version$|setup(?:\s|$)))/.test(text);
+    if (!npx && !/^airgap setup(?:\s|$)/.test(text)) continue;
+    method ??= npx ? "npx" : "cli";
+    const args = text.split(/\s+/);
+    for (const client of choices.setup_client) {
+      if (args.includes(`--${client}`)) clients.add(client);
+    }
+  }
+  if (method) capture?.("install_command_copied", {
+    install_method: method,
+    setup_client: clients.size > 1 ? "multiple" : [...clients][0] ?? "unspecified",
   });
-  if (installs) track("install_command_copied");
 }
 
 // PostHog Web Analytics requires UUIDv7 for $session_id (RFC 9562).

@@ -42,6 +42,12 @@ async function loadData(origin: string, load: Loader): Promise<Data> {
   const [knowledge, corpus] = (await get(origin).catch(() => get(SITE_ORIGIN))) as [Obj, { chunks: Chunk[] }];
   const chunks: Chunk[] = [
     ...corpus.chunks,
+    ...(knowledge.backends as Obj[]).map((b) => ({
+      url: `${SITE_ORIGIN}/api/v1/backends`,
+      title: "Sandbox backends",
+      section: b.id,
+      text: `${b.id}: ${b.isolation}. Needs: ${b.credentials}. Network: ${b.network.join(", ")}. Lock after setup: ${b.lockAfterSetup}. ${b.note ?? ""}${b.direct ? ` SSH direct: ${b.direct.isolation} isolation, network ${b.direct.network.join(", ")}.` : ""}`,
+    })),
     ...(knowledge.tools as Obj[]).map((t) => ({
       url: `${SITE_ORIGIN}/docs#tools`,
       title: "airgap MCP tools",
@@ -96,7 +102,7 @@ const pick = <T extends Obj>(list: T[], key: string, value: unknown) => list.fin
 function installAnswer(k: Obj, platform?: string) {
   const list = platform ? (k.install as Obj[]).filter((i) => i.platform === platform) : (k.install as Obj[]);
   const npm = platform === "npm";
-  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", "Set GMI_AGENTBOX_API_KEY (sandboxes) and GMI_MAAS_API_KEY (scans and audits)."] };
+  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", `Local scanners need no keys. For ${k.defaultBackend}, set GMI_AGENTBOX_API_KEY. PR verification and repository audits need GMI_MAAS_API_KEY. See ${SITE_ORIGIN}/api/v1/backends.`] };
 }
 
 function answer(data: Data, query: string) {
@@ -104,7 +110,12 @@ function answer(data: Data, query: string) {
   const q = query.toLowerCase();
   const sources = search(data, query, 4);
   const lines: string[] = [];
-  if (/\binstall|download|binary\b/.test(q)) {
+  if (/\b(backends?|egress|network (none|allowlist))\b/.test(q)) {
+    const backends = k.backends as Obj[];
+    lines.push(`Default backend: ${k.defaultBackend}. Network defaults to open.`,
+      ...["none", "allow"].map(mode => `Network ${mode}: ${backends.filter(b => b.network.includes(mode)).map(b => b.id).join(", ")}.`),
+      `SSH direct mode has no isolation and only supports open networking. Compare credentials and limits: ${SITE_ORIGIN}/api/v1/backends`);
+  } else if (/\binstall|download|binary\b/.test(q)) {
     lines.push("Install airgap:", ...(k.install as Obj[]).map((i) => `- ${i.label}: \`${i.command}\``), "", "Then run `airgap setup --yes` and `airgap doctor --offline`.");
   } else if (/\bset ?up|configure|register|claude|cursor|vs ?code|droid|windsurf|mcp\.json\b/.test(q)) {
     lines.push("Register airgap with your MCP client:");
@@ -326,6 +337,7 @@ function rest(route: string, url: URL, data: Data) {
       openapi: `${SITE_ORIGIN}/openapi.json`,
       endpoints: [
         { method: "GET", path: "/api/v1/health" },
+        { method: "GET", path: "/api/v1/backends" },
         { method: "GET", path: "/api/v1/tools" },
         { method: "GET", path: "/api/v1/tools/{name}" },
         { method: "GET", path: "/api/v1/search?q={text}&limit={n}" },
@@ -339,6 +351,7 @@ function rest(route: string, url: URL, data: Data) {
   }
   if (path === "/api/v1/health") return json({ status: "ok", service: "airgap-website", version: k.site.version }, 200, { "cache-control": "no-store" });
   if (path === "/api/v1/tools") return json({ tools: k.tools, routing: k.routing });
+  if (path === "/api/v1/backends") return json({ defaultBackend: k.defaultBackend, backends: k.backends });
   const tool = /^\/api\/v1\/tools\/([^/]+)$/.exec(path);
   if (tool) {
     const hit = pick(k.tools, "name", decodeURIComponent(tool[1]));

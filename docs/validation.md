@@ -1,5 +1,15 @@
 # Validation record
 
+## Opt-in backend smoke check
+
+The default suite previews a disposable synthetic directory without starting a sandbox. To run the upload check against one configured backend, explicitly select it and opt in. For example, on a machine with a running Docker engine:
+
+```sh
+AIRGAP_SANDBOX_BACKEND=docker AIRGAP_LIVE_SMOKE=1 cargo test --locked --test test_live_backend live_backend_upload -- --ignored --exact
+```
+
+Use process environment variables for provider credentials. Cloud runs may cost money. The test uses the backend's default image selection and requires `sh`, `cat`, `od` and `tr`. It compares the preview digest with the CLI report and checks the text marker, binary bytes and absence of the dummy `.env` in the sandbox. It does not verify provider isolation or network controls.
+
 ## 0.4.0 candidate, 2026-12-20
 
 At `9497858`, the Linux x86-64 default suite passed 480 tests with four ignored. Formatting and strict all-target Clippy passed. Regression tests covered Vercel API URL validation, command cancellation under a proxy path and repeated setup when the workspace is the home directory. The merged website built 43 pages plus the 404 page and passed all 38 agent checks. Chromium displayed the updated Docker and Kata FAQ at 390 and 1280 pixels.

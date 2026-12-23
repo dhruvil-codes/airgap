@@ -5,12 +5,16 @@ import { ArrowRight, ArrowUpRight, Check, Star } from "lucide-react";
 import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
 import { CLIENTS, INSTALL, LINKS, VERSION, at } from "../content";
 import { Badge, CopyButton, EASE, Ticks } from "../lib";
+import { trackSetupChoice } from "../analytics";
 
 export function InstallTabs() {
   const [value, setValue] = useState<string>(INSTALL[0].value);
   const current = INSTALL.find((i) => i.value === value) ?? INSTALL[0];
   return (
-    <Tabs.Root className="install" value={value} onValueChange={(v) => setValue(String(v))}>
+    <Tabs.Root className="install" value={value} onValueChange={(v) => {
+      setValue(String(v));
+      trackSetupChoice("install_method", String(v));
+    }}>
       <div className="install-bar">
         <Tabs.List className="seg" aria-label="Install method">
           {INSTALL.map((i) => (
@@ -180,8 +184,8 @@ export function Hero() {
             </span>
           </h1>
           <p className="hero-lead">
-            airgap moves your coding agent's installs, builds and tests into a disposable Linux microVM on GMI Cloud.
-            It scans untrusted text first, audits manifests before install, and scrubs secrets from the logs.
+            Run installs, builds and tests in a disposable GMI AgentBox microVM by default.
+            Use PR verification to check the PR description and changed dependencies before running tests.
           </p>
           <div id="install" className="hero-install">
             <InstallTabs />

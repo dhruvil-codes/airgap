@@ -1,4 +1,4 @@
-import { AGENT_ENDPOINTS, CLIENT_SETUP, FAQ, INSTALL_COMMANDS, LIMITS, PAGES, ROUTING, SITE, TOOLS } from "./knowledge";
+import { AGENT_ENDPOINTS, BACKENDS, CLIENT_SETUP, DEFAULT_BACKEND, FAQ, INSTALL_COMMANDS, LIMITS, PAGES, ROUTING, SITE, TOOLS } from "./knowledge";
 
 const O = SITE.origin;
 const MCP_URL = `${O}/mcp`;
@@ -6,7 +6,7 @@ const A2A_URL = `${O}/a2a`;
 export const MCP_PROTOCOL_VERSION = "2025-11-25";
 
 const DOCS_MCP_DESCRIPTION =
-  "Read-only documentation server for airgap, the Rust MCP server that runs AI coding agent commands in disposable GMI Cloud microVMs. Search the docs, look up the 12 airgap tools, and get install and client setup instructions. It does not run code; install the airgap binary for sandboxes.";
+  "Read-only documentation server for airgap, the Rust MCP server that runs AI coding agent commands on a selected backend, defaulting to GMI AgentBox. Search the docs, look up the 12 airgap tools, and get install and client setup instructions. It does not run code; install the airgap binary for sandboxes.";
 
 export const DOCS_MCP_TOOLS = [
   {
@@ -49,6 +49,8 @@ export function knowledgeJson() {
   return {
     site: SITE,
     tools: TOOLS,
+    backends: BACKENDS,
+    defaultBackend: DEFAULT_BACKEND,
     routing: ROUTING,
     install: INSTALL_COMMANDS,
     clientSetup: CLIENT_SETUP,
@@ -65,6 +67,12 @@ const json = (schema: unknown, description = "OK") => ({ description, content: {
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
 export function openApi() {
+  const policy = {
+    isolation: { type: "string" },
+    network: { type: "array", items: { type: "string", enum: ["open", "none", "allow"] } },
+    lockAfterSetup: { type: "boolean" },
+    note: { type: "string" },
+  };
   return {
     openapi: "3.1.0",
     info: {
@@ -87,6 +95,21 @@ export function openApi() {
     paths: {
       "/api/v1": { get: { operationId: "getApiIndex", tags: ["meta"], summary: "List API endpoints", responses: { "200": json(ref("ApiIndex")) } } },
       "/api/v1/health": { get: { operationId: "getHealth", tags: ["meta"], summary: "Service health", responses: { "200": json(ref("Health")) } } },
+      "/api/v1/backends": {
+        get: {
+          operationId: "listBackends", tags: ["meta"], summary: "Compare sandbox backends",
+          responses: { "200": json({
+            type: "object", required: ["defaultBackend", "backends"],
+            properties: {
+              defaultBackend: { type: "string" },
+              backends: { type: "array", items: {
+                type: "object", required: ["id", "credentials", "isolation", "network", "lockAfterSetup"],
+                properties: { id: { type: "string" }, credentials: { type: "string" }, ...policy, direct: { type: "object", properties: policy } },
+              } },
+            },
+          }) },
+        },
+      },
       "/api/v1/tools": {
         get: {
           operationId: "listAirgapTools",
@@ -275,7 +298,7 @@ export function agentCard() {
   return {
     name: "airgap docs agent",
     description:
-      "Answers questions about airgap, the open-source Rust MCP server that runs AI coding agent commands in disposable Linux microVMs on GMI Cloud: which tool to use, install, client setup, credentials and limits. It only answers from airgap's docs; it does not run code.",
+      "Answers questions about airgap, the open-source Rust MCP server that runs AI coding agent commands on a selected backend: which tool to use, install, client setup, credentials and limits. It only answers from airgap's docs; it does not run code.",
     version: SITE.version,
     provider: { organization: "airgap (Dhruvil Mistry)", url: O },
     documentationUrl: `${O}/llms.txt`,
@@ -351,7 +374,7 @@ export function ardCatalog() {
         "application/openapi+json",
         `${O}/openapi.json`,
         "Read-only REST API: airgap tools, docs search, install and setup, plus NLWeb /ask.",
-        ["listAirgapTools", "getAirgapTool", "searchDocs", "getInstallCommands", "getClientSetup", "askGet"],
+        ["listBackends", "listAirgapTools", "getAirgapTool", "searchDocs", "getInstallCommands", "getClientSetup", "askGet"],
         ["list airgap tools", "search airgap docs"],
       ),
       entry(
@@ -374,7 +397,7 @@ export function sandboxServerCard() {
     $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
     name: SITE.registryName,
     title: "airgap",
-    description: "Free MCP server: your coding agent's installs, builds and tests run in disposable cloud microVMs.",
+    description: "Free MCP server: your coding agent's installs, builds and tests run on a selected backend, including GMI AgentBox microVMs.",
     websiteUrl: O,
     icons: [
       { src: `${O}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },

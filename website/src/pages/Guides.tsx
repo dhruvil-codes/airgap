@@ -169,8 +169,8 @@ export function GuideDetailPage({ slug }: { slug: string }) {
             <div>
               <h3>Run untrusted code off your laptop in 60 seconds</h3>
               <p>
-                MIT/Apache-2.0 open source, $0 per seat, $0 idle cost. Local injection scanning, manifest auditing and
-                secret redaction work immediately with zero API keys.
+                <a href={at("/#setup")}>Choose your client and follow the setup steps</a>.
+                Local checks need no keys. Cloud providers may charge for compute and inference.
               </p>
             </div>
             <div className="gd-cta-actions">

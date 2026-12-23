@@ -20,8 +20,8 @@ export function OgCard() {
           <span>Just not on your machine.</span>
         </h2>
         <p className="og-sub">
-          Open-source MCP server that runs installs, builds and tests in disposable Linux microVMs. Injection scan,
-          supply audit and secret scrub on every call.
+          Run builds and tests on the backend you choose. Verify a pull request to check its description
+          and changed dependencies before running code.
         </p>
         <div className="og-cmd">
           <span aria-hidden="true">$</span>

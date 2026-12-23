@@ -68,7 +68,7 @@ export const CLIENTS = [
 ] as const;
 
 export const ISOLATION_POINTS = [
-  { text: "A fresh Linux microVM for every run, deleted afterwards", on: true },
+  { text: "A fresh microVM by default on GMI AgentBox", on: true },
   { text: "Only the files you pass in the call leave your machine", on: true },
   { text: "Same Linux environment from Windows, macOS or Linux", on: true },
   { text: "Templates cache after the first run", on: false },
@@ -109,11 +109,11 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "What leaves my machine?",
-    a: "Only what you or your agent pass explicitly: the files in a tool call, the command, and the text sent for injection scans or audits. Explicit file maps are the default; local stdio callers can choose to upload a directory or a committed git ref, after ignore rules and sensitive-file exclusions. Nothing is uploaded implicitly.",
+    a: "Remote backends receive your selected files and commands. Model calls send text. PR checks send pinned dependency metadata to OSV by default. Pass osv: false to skip that lookup.",
   },
   {
     q: "Is airgap an offline or self-hosted air-gap tool?",
-    a: "No. airgap sends the files and command your agent passes to a fresh cloud microVM on GMI Cloud AgentBox v2 (or E2B), runs it there and deletes the VM. The VM has outbound internet. The name refers to the gap between untrusted code and your own machine.",
+    a: "GMI AgentBox allows outbound traffic. Local Docker and Podman can disable networking for a command. Model calls and dependency lookups are separate. Hosting the MCP server yourself does not make a cloud backend local.",
   },
   {
     q: "Is airgap related to Airgap Networks or Zscaler?",
@@ -125,7 +125,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "What do I need to run it?",
-    a: "The airgap binary and a GMI Cloud account. Sandboxes need a compute-scoped AgentBox key; injection scans and repo audits need an inference key. Local scanners and tool discovery work with no credentials at all.",
+    a: "Local scans and tool discovery need no credentials. AgentBox needs a compute key. PR verification and repository audits also need a GMI MaaS key. Local Docker and Podman need a running engine.",
   },
   {
     q: "Which agents does it work with?",
@@ -137,11 +137,11 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "How is airgap different from running Docker on my laptop?",
-    a: "Local Docker shares your host kernel, mounts local sockets or volumes, requires a heavy background daemon (Docker Desktop), and still risks host contamination if a container escapes. airgap executes commands in single-use disposable Linux microVMs on GMI Cloud—zero local Docker required, zero host resource overhead, and the sandbox is destroyed immediately when done.",
+    a: "The default GMI AgentBox backend runs commands in remote microVMs. You can choose Docker instead. Its containers share a kernel by default. airgap sends a snapshot rather than mounting your working directory.",
   },
   {
     q: "Does airgap require Docker or local virtual machines installed?",
-    a: "No. airgap requires zero local Docker daemons, zero local VMs, and zero local container runtimes. It is a single, zero-dependency native Rust binary (or runnable directly via 'npx -y airgap-mcp').",
+    a: "Cloud backends need no local runtime. Local execution requires the selected runtime, such as Docker, Podman or Apple's container CLI.",
   },
   {
     q: "Can I use airgap without installing Rust or Cargo?",

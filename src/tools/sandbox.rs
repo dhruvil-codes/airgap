@@ -16,8 +16,17 @@ use crate::{
     },
 };
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct SnapshotManifest {
+    /// Source of this upload, not a description of files retained from previous runs.
+    pub snapshot_source: &'static str,
+    /// Digest of the selected paths and bytes, before setup or patch application.
+    pub snapshot_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_tree: Option<String>,
+    pub snapshot_binary_count: usize,
     pub snapshot_file_count: usize,
     pub snapshot_total_bytes: usize,
     pub snapshot_file_paths: Vec<String>,
@@ -333,7 +342,7 @@ async fn run_with(
     let manifest = snapshot.manifest();
     if let Some(expected) = expected_snapshot {
         ensure!(
-            crate::replay::snapshot_sha256(&snapshot) == expected,
+            manifest.snapshot_sha256 == expected,
             "the current snapshot no longer matches the replay token's SHA-256 digest; nothing was run"
         );
     }

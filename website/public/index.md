@@ -1,6 +1,6 @@
 ---
 title: airgap
-description: Run your coding agent's installs, builds and tests in disposable Linux microVMs, not on your machine.
+description: Run coding agent commands on a selected backend. Verify PRs, check dependencies and redact logs with dedicated MCP tools.
 version: 0.4.0
 license: MIT OR Apache-2.0
 repository: https://github.com/dhruvil-codes/airgap
@@ -11,7 +11,7 @@ url: https://www.useairgap.dev/
 
 **Let your agent run anything. Just not on your machine.**
 
-airgap is a Rust MCP server that moves your agent's installs, builds and tests into a fresh Linux microVM on GMI Cloud. It scans untrusted text first, audits manifests before install, and scrubs secrets from the logs your agent reads back.
+airgap is a Rust MCP server for coding agents. The default backend runs commands in GMI Cloud AgentBox microVMs. [Compare backends](https://www.useairgap.dev/api/v1/backends) for local options, networking and credentials. PR verification checks PR text and changed manifests. An ordinary sandbox run does not perform these checks.
 
 Works with Claude Code, Cursor, VS Code, Factory Droid and any stdio MCP client.
 
@@ -35,7 +35,7 @@ airgap doctor --offline
 
 `airgap setup` writes routing blocks into AGENTS.md, CLAUDE.md and .cursorrules (and .github/copilot-instructions.md for VS Code). It also installs hooks for Claude Code and Factory Droid that block host installs, builds and tests (`--no-hook` skips them) and writes a honeytoken to `~/.airgap/honeytokens` (`--no-honeypot` skips it).
 
-To run one command in a fresh microVM straight from the terminal:
+To run one command on the configured backend straight from the terminal:
 
 ```sh
 airgap exec --dir . -- npm test
@@ -59,7 +59,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 1. **Scan**: PR title and body checked for prompt injection. Malicious stops here, before any VM exists.
 2. **Audit**: changed manifests checked for lifecycle hooks. Risky ones block by default (`fail_on_supply_risk = true`).
-3. **Clone**: a fresh microVM clones the repo pinned to the PR's head SHA.
+3. **Clone**: the sandbox clones the repo pinned to the PR's head SHA.
 4. **Build**: Node, Python or Rust image picked from the files.
 5. **Test**: changed files paired with sibling tests.
 6. **Scrub**: tokens and keys replaced with `[REDACTED]`.
@@ -70,8 +70,8 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 | Gate | Tool | Runs on | What it does |
 | --- | --- | --- | --- |
 | Injection | `airgap_scan_injection` | local, GMI MaaS | Classifies text as clean, suspicious or malicious |
-| Supply chain | `airgap_audit_supply` | local | Flags lifecycle scripts; `allow_install_scripts` defaults to false |
-| Isolation | `airgap_sandbox_run` and others | microVM | Fresh gmi.sandbox.medium (2 vCPU, 4 GiB) per run, deleted afterwards |
+| Supply chain | `airgap_audit_supply` | local | Flags lifecycle scripts. Optional OSV or npm lookups |
+| Execution | `airgap_sandbox_run` | selected backend | GMI AgentBox microVM by default. Docker and Podman use a shared kernel by default. SSH direct mode does not isolate commands. |
 | Secrets | `airgap_redact_secrets` | local | Replaces credentials with `[REDACTED]` |
 
 ## Tools
@@ -111,28 +111,28 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 - **Kept sandboxes.** `airgap_sandbox_run` takes `keep_alive_secs` and returns a `sandbox_id`; later calls reuse the same VM in about 1 s. `airgap_sandbox_close` deletes it, and kept VMs are deleted when idle or one hour after start anyway.
 - **Upload a directory or git ref.** `dir` honors .gitignore and skips secrets and build folders; `git_ref` uploads only committed files.
 - **Output budgets.** `max_output_chars` keeps the head, tail and error lines of long output.
-- **`airgap exec`** runs one command in a fresh microVM from the terminal.
+- **`airgap exec`** runs one command on the configured backend from the terminal.
 - **More backends.** `AIRGAP_SANDBOX_BACKEND=e2b` or `docker` (local containers that share the host kernel; `airgap serve` refuses it).
 - **Honeytokens and hooks**, on by default, stop calls that would leak a planted token.
 - **`pr_comment_markdown`** from `airgap_verify_pr`, ready to post on the PR.
 
 ## Compared with your shell and local Docker
 
-| | Agent's shell | Local Docker | airgap |
+| | Agent's shell | Local Docker | airgap with AgentBox (default) |
 | --- | --- | --- | --- |
 | Where commands run | Your machine | A container on your machine | A remote, single-use microVM |
 | Your files in reach | All of them | Whatever you mount | Only what you send |
 | Same Linux from any OS | No | Needs Docker Desktop | Yes |
-| Prompt-injection check | No | No | Before any compute |
-| Manifest audit before install | No | No | Lifecycle hooks flagged |
+| Prompt-injection check | No | No | PR verification or explicit scan |
+| Manifest audit before install | No | No | PR verification or explicit audit |
 | Secrets in logs | Printed as is | Printed as is | Scrubbed before the agent reads |
 | Cleanup after a run | Manual | Manual or --rm | Automatic, even on timeout |
 | Needs installed locally | Nothing | Docker engine | One binary and a GMI key |
 
 ## Limits and FAQ
 
-- **Not physically air-gapped.** Sandboxes have outbound internet; files you send leave your machine.
-- **What leaves your machine:** only the files, command and text passed in a tool call.
+- **Not physically air-gapped.** Network access defaults to open. Remote backends receive your uploads.
+- **Other data transfers:** model calls send text. PR checks send pinned dependency metadata to OSV by default. Set `osv: false` to skip the lookup.
 - **It does not disable your agent's own terminal.** Routing rules make the agent prefer airgap; restrict client tool permissions if all execution must go through it.
 - **Requirements:** local scanners need no credentials. AgentBox needs a compute key. PR verification and repository audits also require GMI MaaS.
 - **Speed:** templates are cached per image and instance type; commands default to 120 s, up to 1800 s; up to 4 sandbox jobs in parallel; a kept sandbox lives at most one hour.

@@ -45,6 +45,38 @@ const isJsonError = async (res, status) => {
 };
 
 // ---------- REST ----------
+await test("every guide links to the setup steps", async () => {
+  const k = JSON.parse(await readDist("/agent/knowledge.json"));
+  const guides = k.pages.filter(p => p.path.startsWith("/guides/"));
+  assert.ok(guides.length > 0);
+  for (const guide of guides) {
+    const html = await readDist(`${guide.path}/index.html`);
+    assert.match(html, /<aside class="gd-cta"[^>]*>[^]*?href="\/#setup"[^]*?<\/aside>/, guide.path);
+  }
+});
+await test("backend comparison covers local, hosted and SSH modes", async () => {
+  const path = "/api/v1/backends";
+  const index = await (await call("/api/v1")).json();
+  assert.ok(index.endpoints.some(e => e.path === path && e.method === "GET"));
+  assert.ok(JSON.parse(await readDist("/openapi.json")).paths[path].get);
+  const { backends, defaultBackend } = await (await call(`/api/router?route=${path}`)).json();
+  assert.equal(defaultBackend, "agentbox");
+  const byId = Object.fromEntries(backends.map(b => [b.id, b]));
+  assert.deepEqual(Object.keys(byId).sort(), ["agentbox", "apple", "blaxel", "daytona", "docker", "e2b", "podman", "runloop", "ssh", "vercel"]);
+  assert.deepEqual(byId.agentbox.network, ["open"]);
+  assert.deepEqual(byId.docker.network, ["open", "none"]);
+  assert.match(byId.docker.isolation, /shared kernel/i);
+  assert.deepEqual(byId.e2b.network, ["open", "none", "allow"]);
+  assert.equal(byId.ssh.direct.isolation, "none");
+  assert.deepEqual(byId.ssh.direct.network, ["open"]);
+  assert.equal(byId.runloop.lockAfterSetup, false);
+  assert.equal(byId.vercel.lockAfterSetup, true);
+  assert.ok(backends.every(b => b.credentials && b.isolation));
+  const { summary } = await (await call("/ask?query=which+backends+support+network+none")).json();
+  assert.match(summary.text, /SSH direct/);
+  assert.match(summary.text, /\/api\/v1\/backends/);
+  await isJsonError(await call(path, { method: "POST" }), 405);
+});
 await test("GET /api/v1 lists endpoints", async () => {
   const res = await call("/api/router?route=/api/v1");
   assert.equal(res.status, 200);
@@ -321,7 +353,7 @@ await test("llms.txt is well-formed and every link resolves", async () => {
   assert.ok(llms.split(/[\s()`]+/).some((word) => word === "https://mcpservers.org/servers/dhruvil-codes/airgap"));
   for (const [, href] of llms.matchAll(/\]\((https:\/\/www\.useairgap\.dev[^)]*)\)/g)) {
     const p = new URL(href).pathname;
-    const dynamic = /^\/(api\/v1|ask|mcp)$/.test(p);
+    const dynamic = /^\/(api\/v1(?:\/.*)?|ask|mcp)$/.test(p);
     if (dynamic) {
       const res = await call(`/api/router?route=${p}${p === "/ask" ? "&query=airgap&streaming=false" : ""}`, p === "/mcp" ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) } : {});
       assert.equal(res.status, 200, href);

@@ -43,6 +43,19 @@ jobs:
         run: ./scripts/test-package-release.ps1
       - name: Inspect source package
         run: cargo package --list --allow-dirty --locked
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check website, analytics and MCP schema parity
+        run: |
+          cargo build --locked --bin airgap
+          cd website
+          npm ci
+          node --test scripts/test-analytics.mjs
+          npm run build
+          npm run test:agent
+          node scripts/test-schema.mjs ../target/debug/airgap
   test:
     name: Test (${{ matrix.os }})
     strategy:

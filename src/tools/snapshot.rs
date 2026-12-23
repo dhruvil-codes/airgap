@@ -22,6 +22,12 @@ pub struct Snapshot {
     pub files: Files,
     #[serde(skip)]
     pub(crate) binary: std::collections::BTreeMap<String, Vec<u8>>,
+    #[serde(skip)]
+    source: &'static str,
+    #[serde(skip)]
+    commit: Option<String>,
+    #[serde(skip)]
+    tree: Option<String>,
     pub file_count: usize,
     pub file_paths: Vec<String>,
     pub skipped_binary_count: usize,
@@ -33,6 +39,9 @@ impl Snapshot {
         validate_files(&files)?;
         let file_paths = files.keys().cloned().collect();
         Ok(Self {
+            source: if files.is_empty() { "none" } else { "files" },
+            commit: None,
+            tree: None,
             file_count: files.len(),
             files,
             binary: Default::default(),
@@ -86,6 +95,11 @@ impl Snapshot {
 
     pub fn manifest(&self) -> SnapshotManifest {
         SnapshotManifest {
+            snapshot_source: self.source,
+            snapshot_sha256: crate::replay::snapshot_sha256(self),
+            snapshot_commit: self.commit.clone(),
+            snapshot_tree: self.tree.clone(),
+            snapshot_binary_count: self.binary.len(),
             snapshot_file_count: self.file_count,
             snapshot_total_bytes: self
                 .files
@@ -112,7 +126,11 @@ pub fn load(source: Source<'_>) -> Result<Snapshot> {
 
 pub(crate) fn discover(source: Source<'_>, include_binary: bool) -> Result<Snapshot> {
     match source {
-        Source::Directory(dir) => load_directory(dir, include_binary),
+        Source::Directory(dir) => {
+            let mut snapshot = load_directory(dir, include_binary)?;
+            snapshot.source = "dir";
+            Ok(snapshot)
+        }
         Source::GitRef(git_ref) => load_git_ref(git_ref, include_binary),
     }
 }
@@ -251,11 +269,20 @@ fn load_git_ref(git_ref: &str, include_binary: bool) -> Result<Snapshot> {
             "git_ref is an ambiguous object prefix"
         );
     }
+    // Resolve a moving ref once. A peeled tag may point to a tree rather than a commit.
+    let object = git(&[
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        &format!("{git_ref}^{{}}"),
+    ])?;
+    let object = String::from_utf8(object).context("git returned a non-UTF-8 object id")?;
+    let object = object.trim();
     let tree = git(&[
         "rev-parse",
         "--verify",
         "--end-of-options",
-        &format!("{git_ref}^{{tree}}"),
+        &format!("{object}^{{tree}}"),
     ])?;
     let tree = String::from_utf8(tree).context("git returned a non-UTF-8 tree id")?;
     let tree = tree.trim();
@@ -297,7 +324,11 @@ fn load_git_ref(git_ref: &str, include_binary: bool) -> Result<Snapshot> {
         ensure!(blobs.len() < MAX_FILES, "maximum 2000 files per snapshot");
         blobs.push((fields[2].to_vec(), path));
     }
-    read_git_blobs(&blobs, include_binary)
+    let mut snapshot = read_git_blobs(&blobs, include_binary)?;
+    snapshot.source = "git_ref";
+    snapshot.commit = (object != tree).then(|| object.to_owned());
+    snapshot.tree = Some(tree.to_owned());
+    Ok(snapshot)
 }
 
 fn git(args: &[&str]) -> Result<Vec<u8>> {

@@ -2,6 +2,26 @@
 // which the Vercel functions read, so this file is the single source for the API, MCP, A2A and WebMCP.
 import { GUIDE_META, guidePath } from "../guides/meta";
 
+const open = ["open"];
+const offline = ["open", "none"];
+const filtered = ["open", "none", "allow"];
+
+export const BACKENDS = [
+  { id: "agentbox", isolation: "GMI Cloud microVM", credentials: "GMI_AGENTBOX_API_KEY or GMI_API_KEY", network: open, lockAfterSetup: false },
+  { id: "e2b", isolation: "E2B cloud sandbox", credentials: "E2B_API_KEY", network: filtered, lockAfterSetup: true },
+  { id: "daytona", isolation: "Daytona cloud sandbox", credentials: "DAYTONA_API_KEY", network: filtered, lockAfterSetup: true, note: "Domains or IPv4 CIDRs, not both." },
+  { id: "runloop", isolation: "Runloop cloud Devbox", credentials: "RUNLOOP_API_KEY", network: filtered, lockAfterSetup: false },
+  { id: "blaxel", isolation: "Blaxel cloud sandbox", credentials: "BL_API_KEY or BLAXEL_API_KEY", network: filtered, lockAfterSetup: false, note: "Hostnames only, no CIDRs." },
+  { id: "vercel", isolation: "Vercel cloud microVM", credentials: "VERCEL_OIDC_TOKEN or VERCEL_TOKEN with VERCEL_PROJECT_ID and VERCEL_TEAM_ID or VERCEL_ORG_ID", network: filtered, lockAfterSetup: true },
+  { id: "docker", isolation: "Local container, shared kernel by default", credentials: "Local Docker engine, no API key", network: offline, lockAfterSetup: true },
+  { id: "podman", isolation: "Local container, shared kernel by default", credentials: "Local Podman engine, no API key", network: offline, lockAfterSetup: true, note: "Locking after setup requires netavark." },
+  { id: "apple", isolation: "Local lightweight VM", credentials: "Apple container CLI on macOS, no API key", network: open, lockAfterSetup: false },
+  { id: "ssh", isolation: "Remote Docker container by default", credentials: "AIRGAP_SSH_HOST and SSH access", network: offline, lockAfterSetup: true,
+    direct: { isolation: "none", network: open, lockAfterSetup: false, note: "AIRGAP_SSH_MODE=direct runs as the remote user." } },
+] as const;
+
+export const DEFAULT_BACKEND = "agentbox";
+
 export const SITE = {
   name: "airgap",
   origin: "https://www.useairgap.dev",
@@ -17,9 +37,9 @@ export const SITE = {
   mcpserversUrl: "https://mcpservers.org/servers/dhruvil-codes/airgap",
   tagline: "Let your agent run anything. Just not on your machine.",
   summary:
-    "airgap is an open-source Rust MCP server that runs an AI coding agent's installs, builds and tests in single-use Linux microVMs on GMI Cloud AgentBox v2. It scans untrusted text for prompt injection, audits dependency manifests before install, and redacts secrets from output.",
+    "airgap is an open-source Rust MCP server for running coding agent commands on a selected backend. GMI AgentBox microVMs are the default. PR verification checks the PR text and changed manifests before execution. A plain sandbox run does not perform those checks.",
   caveats: [
-    "Not physically air-gapped: sandboxes have outbound internet, and files you send leave your machine.",
+    "Network access is open by default. Remote backends receive the files and commands you send. Local containers share a kernel by default. SSH direct mode has no isolation.",
     "An independent open-source project, not an official GMI Cloud product.",
     "Registering airgap does not disable an agent's own terminal; restrict client tool permissions if all execution must go through it.",
     "A VERIFIED verdict is strong evidence, not proof. Receipts are optionally signed SHA-256 integrity records.",
@@ -114,7 +134,7 @@ export const TOOLS: AirgapTool[] = [
     name: "airgap_sandbox_run",
     title: "Run a command in a sandbox",
     summary:
-      "Uploads files (from at most one of files, dir or git_ref) to a fresh sandbox, runs the command, scrubs secrets from the output and deletes the sandbox. Returns exit code, stdout, stderr, duration and a passed flag. With keep_alive_secs the VM stays open and the result includes a sandbox_id; later calls with that sandbox_id run in the same VM, so installed packages and files carry over (about 1 s per call instead of about 7 s for a fresh VM).",
+      "Runs a command on the configured backend with files, dir, git_ref or no upload. Returns redacted output, duration, exit status and an upload manifest. No automatic PR scan or manifest audit. Use keep_alive_secs to retain a sandbox, then sandbox_id to reuse it.",
     useWhen: "Any ad-hoc run, build, test, reproduction or scrape that should not execute on the user's machine.",
     runsOn: ["sandbox"],
     needsCredentials: "Depends on the sandbox backend",
@@ -135,8 +155,8 @@ export const TOOLS: AirgapTool[] = [
         git_ref: gitRef,
         image,
         timeout_secs: timeout,
-        keep_alive_secs: int("Keep the microVM open for follow-up calls and return a sandbox_id. Kept VMs are deleted when idle, one hour after start, on airgap_sandbox_close, or on server shutdown; two per owner.", 60, 1800),
-        sandbox_id: str("Run in a kept sandbox returned by an earlier call with keep_alive_secs, instead of a fresh VM."),
+        keep_alive_secs: int("Keep the sandbox open for follow-up calls and return a sandbox_id. One hour maximum from creation.", 60, 1800),
+        sandbox_id: str("Overlay this upload on the retained workspace and run there."),
         max_output_chars: maxOutput,
       },
     },
@@ -169,7 +189,7 @@ export const TOOLS: AirgapTool[] = [
     summary: "Deletes a sandbox that airgap_sandbox_run kept open with keep_alive_secs.",
     useWhen: "You are done with a kept sandbox and want it deleted now instead of waiting for the idle or one-hour cleanup.",
     runsOn: ["sandbox"],
-    needsCredentials: "Sandbox backend key (GMI AgentBox key by default)",
+    needsCredentials: "Same backend and owner as the kept sandbox",
     inputSchema: { type: "object", required: ["sandbox_id"], properties: { sandbox_id: str("The sandbox_id returned by airgap_sandbox_run.") } },
     example: { sandbox_id: "sbx_123" },
   },
@@ -268,7 +288,7 @@ export const TOOLS: AirgapTool[] = [
 export const ROUTING = [
   { when: "A GitHub pull request (URL, or repo + number)", tool: "airgap_verify_pr", note: "Call it first. No local file reads, no local builds." },
   { when: "A local patch or diff that is not on GitHub", tool: "airgap_verify_patch", note: "Pass the clean base files and the unified diff." },
-  { when: "An ad-hoc run, test, build, reproduction or scrape", tool: "airgap_sandbox_run", note: "Upload only the files the command needs. Pass keep_alive_secs to reuse the VM, then close it with airgap_sandbox_close." },
+  { when: "An ad-hoc run, test, build, reproduction or scrape", tool: "airgap_sandbox_run", note: "Upload only the files the command needs. Pass keep_alive_secs to reuse the sandbox, then close it with airgap_sandbox_close." },
   { when: "External issue or PR text you are about to act on", tool: "airgap_scan_injection", note: "Scan before acting." },
   { when: "A dependency manifest you did not write", tool: "airgap_audit_supply", note: "Audit before installing." },
   { when: "Logs, diffs, env vars or commit messages you are about to show", tool: "airgap_redact_secrets", note: "Redact before showing." },
@@ -309,13 +329,13 @@ export const FAQ = [
   { q: "Is airgap really air-gapped?", a: "No. The name describes the boundary around your machine. GMI sandboxes have outbound internet, and files you send leave your computer." },
   { q: "Is airgap an offline or self-hosted air-gap tool?", a: "AgentBox is the default and allows outbound traffic. You can also run locally with Docker or Podman. Use a backend that supports network: none if you need to disable outbound traffic." },
   { q: "Is airgap related to Airgap Networks or Zscaler?", a: "No. airgap (airgap-mcp, useairgap.dev) is an independent, free open-source MCP server for AI coding agents with no seat fee or annual license. Airgap Networks (airgap.io) is a separate network-segmentation company acquired by Zscaler." },
-  { q: "How is airgap different from E2B?", a: "E2B is a sandbox platform with SDKs for building agent products. airgap is a free MCP server that sends an existing coding agent's installs, builds and tests to a disposable microVM, and it can use E2B as its backend (AIRGAP_SANDBOX_BACKEND=e2b). See https://www.useairgap.dev/guides/airgap-vs-e2b." },
+  { q: "How is airgap different from E2B?", a: "E2B is a sandbox platform with SDKs for building agent products. airgap is a free MCP server that sends an existing coding agent's installs, builds and tests to a selected backend, and it can use E2B as its backend (AIRGAP_SANDBOX_BACKEND=e2b). See https://www.useairgap.dev/guides/airgap-vs-e2b." },
   { q: "What leaves my machine?", a: "Cloud backends receive your selected files and commands. Model scans send redacted text. PR checks send pinned package names, ecosystems and versions to OSV by default. Pass osv: false to skip that lookup." },
   { q: "Which agents does airgap work with?", a: "airgap setup configures Claude Code, Cursor, VS Code and Factory Droid. Any other stdio MCP client, Windsurf included, can use the JSON config. airgap serve exposes the same tools over Streamable HTTP." },
   { q: "What do I need to run it?", a: "Local scanners need only the binary. Docker and Podman need a running engine. Cloud sandboxes need provider credentials. PR verification and repository audits also need a GMI MaaS key." },
   { q: "How much does it cost?", a: "airgap is free and open source. GMI Cloud bills sandbox time and inference to your own account." },
   { q: "Can a sandbox stay open between calls?", a: "Yes. Pass keep_alive_secs to airgap_sandbox_run and reuse the returned sandbox_id, so installed packages and files carry over. Close it with airgap_sandbox_close; otherwise it is deleted when idle, one hour after start, or on server shutdown." },
-  { q: "Which sandbox backends are supported?", a: "GMI AgentBox is the default. AIRGAP_SANDBOX_BACKEND also accepts e2b, docker, podman, apple, ssh, daytona, runloop, blaxel and vercel. Docker and Podman share the host kernel. SSH direct mode does not isolate commands." },
+  { q: "Which sandbox backends are supported?", a: `Set AIRGAP_SANDBOX_BACKEND to ${BACKENDS.map(b => b.id).join(", ")}. The default is ${DEFAULT_BACKEND}. Docker and Podman share a kernel by default. SSH direct mode does not isolate commands.` },
   { q: "What are honeytokens?", a: "airgap setup writes a random token to ~/.airgap/honeytokens and a decoy ~/.airgap/canary.env (skip with --no-honeypot). If the token shows up in an upload or command, the call stops before anything is sent; if it shows up in sandbox output, the output is suppressed, the sandbox is deleted and the call returns a tripwire error. Manage them with airgap honeypot status, rotate, add or init." },
   { q: "What do the setup hooks do?", a: "airgap setup installs client hooks by default (skip with --no-hook; AIRGAP_HOOK_ALLOW=1 disables them for a session). In Claude Code they block host installs, builds and tests and canary reads, and replace tool results that carry a honeytoken. In Factory Droid they guard Execute and Read and block results that carry a honeytoken." },
   { q: "Is airgap an official GMI Cloud product?", a: "No. airgap is an independent open-source project by Dhruvil Mistry that uses GMI Cloud AgentBox v2 for sandboxes and GMI MaaS for inference." },
@@ -358,7 +378,8 @@ export const AGENT_ENDPOINTS = [
   { path: "/index.md", kind: "text/markdown", purpose: "Homepage as Markdown (every page has a .md twin)" },
   { path: "/sitemap.xml", kind: "application/xml", purpose: "All pages and Markdown docs" },
   { path: "/openapi.json", kind: "application/json", purpose: "OpenAPI 3.1 description of the read-only API" },
-  { path: "/api/v1", kind: "application/json", purpose: "Read-only REST API: tools, search, install, setup, health" },
+  { path: "/api/v1", kind: "application/json", purpose: "Read-only REST API: tools, backends, search, install, setup, health" },
+  { path: "/api/v1/backends", kind: "application/json", purpose: "Compare isolation, credentials and network modes for each backend" },
   { path: "/ask", kind: "application/json, text/event-stream", purpose: "NLWeb ask endpoint (GET or POST; SSE with streaming=true)" },
   { path: "/mcp", kind: "application/json", purpose: "Read-only docs MCP server (Streamable HTTP, no auth)" },
   { path: "/a2a", kind: "application/json", purpose: "A2A JSON-RPC endpoint that answers questions about airgap" },

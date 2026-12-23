@@ -372,6 +372,16 @@ async fn run_uploads_directory_snapshots_with_binary_files_to_new_kept_and_reuse
         20 + "fixture.bin".len() + 4
     );
     assert_eq!(kept.manifest.skipped_binary_count, 0);
+    assert_eq!(kept.manifest.snapshot_source, "dir");
+    assert_eq!(kept.manifest.snapshot_binary_count, 1);
+    assert_eq!(
+        kept.manifest.snapshot_sha256,
+        reused.manifest.snapshot_sha256
+    );
+    assert_ne!(
+        kept.manifest.snapshot_sha256,
+        skipped.manifest.snapshot_sha256
+    );
     assert_eq!(reused.manifest.snapshot_file_count, 2);
     assert_eq!(skipped.manifest.snapshot_file_paths, ["main.rs"]);
     assert_eq!(skipped.manifest.snapshot_total_bytes, 20);

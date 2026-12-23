@@ -73,12 +73,12 @@ const SCENARIOS: Scenario[] = [
   {
     id: "leak",
     label: "Leaky logs",
-    prompt: "use airgap and run the tests",
+    prompt: "use airgap to verify PR #73",
     stop: 5,
     outcome: { redact: "warn" },
     log: {
-      host: "airgap_sandbox_run  npm test",
-      scan: "no untrusted text in this call",
+      host: "airgap_verify_pr  acme/app#73",
+      scan: "PR title and body classified clean",
       audit: "allow_install_scripts = false",
       vm: "tests print GITHUB_TOKEN=ghp_\u2022\u2022\u2022\u2022 to stdout",
       redact: "token replaced with [REDACTED]",

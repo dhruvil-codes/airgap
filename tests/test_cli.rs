@@ -19,6 +19,45 @@ fn command(cwd: &std::path::Path, home: &std::path::Path) -> Command {
 }
 
 #[test]
+fn exec_dry_run_lists_only_selected_paths_without_credentials_or_execution() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::write(cwd.path().join("saved.txt"), "private-content").unwrap();
+    fs::write(cwd.path().join(".env"), "dummy").unwrap();
+    fs::write(cwd.path().join("fixture.bin"), [0xff]).unwrap();
+    let preview = |args: &[&str]| {
+        let output = command(cwd.path(), home.path())
+            .args(["exec", "--dry-run", "--dir", "."])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(!text.contains("private-content") && !text.contains(".env"));
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()
+    };
+    let text = preview(&[]);
+    assert_eq!(text["snapshot_source"], "dir");
+    assert_eq!(
+        text["snapshot_file_paths"],
+        serde_json::json!(["saved.txt"])
+    );
+    assert_eq!(text["skipped_binary_count"], 1);
+    assert_eq!(text["snapshot_binary_count"], 0);
+    assert_eq!(text["snapshot_sha256"].as_str().unwrap().len(), 64);
+    let binary = preview(&["--include-binary", "--", "exit 9"]);
+    assert_eq!(binary["snapshot_file_count"], 2);
+    assert_eq!(binary["snapshot_binary_count"], 1);
+    assert_ne!(binary["snapshot_sha256"], text["snapshot_sha256"]);
+    fs::write(cwd.path().join("saved.txt"), "edit").unwrap();
+    assert_ne!(preview(&[])["snapshot_sha256"], text["snapshot_sha256"]);
+}
+
+#[test]
 fn help_version_and_invalid_args_do_not_start_mcp() {
     let cwd = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();

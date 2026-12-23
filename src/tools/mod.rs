@@ -1087,27 +1087,16 @@ mod output_schema_tests {
             sandbox_note: None,
             est_cost_usd: None,
         };
-        let manifest = sandbox::SnapshotManifest {
-            snapshot_file_count: 1,
-            snapshot_total_bytes: 10,
-            snapshot_file_paths: vec!["a.txt".into()],
-            snapshot_paths_truncated: false,
-            skipped_binary_count: 0,
-            skipped_binary_files: vec![],
-        };
+        let manifest =
+            sandbox::resolve(Some([("a.txt".into(), "hello".into())].into()), None, None)
+                .unwrap()
+                .manifest();
         let receipt = Receipt::new(&"in", &"out", 12, None).expect("receipt");
 
         let run_plain = sandbox::RunResult {
             execution: exec.clone(),
             sandbox: None,
-            manifest: sandbox::SnapshotManifest {
-                snapshot_file_count: manifest.snapshot_file_count,
-                snapshot_total_bytes: manifest.snapshot_total_bytes,
-                snapshot_file_paths: manifest.snapshot_file_paths.clone(),
-                snapshot_paths_truncated: manifest.snapshot_paths_truncated,
-                skipped_binary_count: manifest.skipped_binary_count,
-                skipped_binary_files: manifest.skipped_binary_files.clone(),
-            },
+            manifest: manifest.clone(),
             output_compacted: false,
             replay_token: None,
             checks: sandbox::RunChecks::default(),
@@ -1120,7 +1109,7 @@ mod output_schema_tests {
                 keep_alive_secs: 600,
                 lifetime_remaining_secs: 3500,
             }),
-            manifest,
+            manifest: manifest.clone(),
             output_compacted: true,
             replay_token: Some("agv1_abc".into()),
             checks: sandbox::RunChecks::default(),
@@ -1219,14 +1208,7 @@ mod output_schema_tests {
             fallback: None,
             evidence_receipt: receipt.clone(),
             execution: exec.clone(),
-            manifest: sandbox::SnapshotManifest {
-                snapshot_file_count: 1,
-                snapshot_total_bytes: 10,
-                snapshot_file_paths: vec!["a.txt".into()],
-                snapshot_paths_truncated: false,
-                skipped_binary_count: 0,
-                skipped_binary_files: vec![],
-            },
+            manifest,
             output_compacted: false,
             static_findings: vec![],
             checks: sandbox::RunChecks::default(),

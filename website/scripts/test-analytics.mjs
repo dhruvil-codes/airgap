@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { startAnalytics, track, trackInstallCopy } from "../src/analytics.ts";
+import { startAnalytics, track, trackInstallCopy, trackSetupChoice } from "../src/analytics.ts";
 
 const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -130,6 +130,44 @@ test("anonymous referral, UUIDv7 session, scroll depth, proxy host and intent", 
   startAnalytics("phc_test", "https://us.i.posthog.com", "/pricing");
   assert.equal(requests.at(-1).data.properties.ai_source, "ChatGPT");
   assert.equal(requests.at(-1).data.properties.page_type, "pricing");
+
+  startAnalytics("phc_test", "https://us.i.posthog.com", "/guides/verify-pr");
+  for (const [command, method, client] of [
+    ["npx -y airgap-mcp --version\nnpx -y airgap-mcp setup --cursor --yes", "npx", "cursor"],
+    ["airgap setup --claude --yes", "cli", "claude"],
+    ["airgap setup --never", "cli", "unspecified"],
+    ["airgap setup --droid --vscode", "cli", "multiple"],
+    ["airgap setup --droid --yes", "cli", "droid"],
+    ["airgap setup --vscode --yes", "cli", "vscode"],
+    ["cargo install --git https://github.com/dhruvil-codes/airgap --locked", "cargo", "unspecified"],
+  ]) {
+    const before = requests.length;
+    trackInstallCopy(command, [{ ...installers[0], value: "cargo" }]);
+    assert.equal(requests.length, before + 1);
+    const props = requests.at(-1).data.properties;
+    assert.equal(props.install_method, method);
+    assert.equal(props.setup_client, client);
+    assert.equal(props.$pathname, "/guides/verify-pr");
+  }
+  link("https://www.useairgap.dev/#setup");
+  assert.equal(requests.at(-1).data.event, "quickstart_started");
+  assert.equal(requests.at(-1).data.properties.page_type, "guide");
+  assert.equal(requests.at(-1).data.properties.$pathname, "/guides/verify-pr");
+  trackSetupChoice("setup_client", "cursor");
+  assert.equal(requests.at(-1).data.event, "setup_option_selected");
+  assert.equal(requests.at(-1).data.properties.setup_client, "cursor");
+  trackSetupChoice("install_method", "ps");
+  assert.equal(requests.at(-1).data.properties.install_method, "ps");
+  const count = requests.length;
+  trackSetupChoice("setup_client", "never");
+  trackSetupChoice("install_method", "never");
+  assert.equal(requests.length, count);
+  for (const method of ["ps", "sh"]) {
+    trackInstallCopy("installer-never\nairgap setup --cursor --yes", [{ command: "installer-never", value: method }]);
+    const props = requests.at(-1).data.properties;
+    assert.equal(props.install_method, method);
+    assert.equal(props.setup_client, "cursor");
+  }
 
   window.location = new URL("https://www.useairgap.dev/docs?private=never#never");
   for (const req of requests) {
