@@ -373,6 +373,8 @@ await test("reproducible guides expose the experiment and observations to people
   for (const [slug, fixture] of [
     ["npm-test-ignore-scripts", "npm-scripts"],
     ["git-worktrees-share-ports", "worktree-ports"],
+    ["claude-code-sandbox", "claude-sandbox"],
+    ["stop-npm-postinstall-supply-chain-attacks-coding-agents", "npm-12-scripts"],
   ]) {
     const path = `/guides/${slug}`;
     const page = knowledge.pages.find(p => p.path === path);

@@ -198,7 +198,7 @@ export const FOOTER_GUIDES: { label: string; href: string }[] = [
   { label: "Alternatives to E2B & Daytona", href: at("/guides/alternatives-to-e2b-daytona-claude-code-sandbox") },
   { label: "airgap vs E2B", href: at("/guides/airgap-vs-e2b") },
   { label: "Docker vs Firecracker for AI agents", href: at("/guides/docker-vs-firecracker-ai-agent-prompt-injection") },
-  { label: "Run Claude Code skip-permissions safely", href: at("/guides/run-claude-code-dangerously-skip-permissions-safely") },
+  { label: "Claude Code dangerously skip permissions", href: at("/guides/run-claude-code-dangerously-skip-permissions-safely") },
   { label: "Test untrusted GitHub PRs safely", href: at("/guides/verify-pr") },
   { label: "Audit AI agent code before running", href: at("/guides/audit-ai-agent-code-before-running") },
   { label: "Zero-trust AI agents for small teams", href: at("/guides/zero-trust-ai-agent-security-small-team") },

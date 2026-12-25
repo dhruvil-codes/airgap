@@ -1,0 +1,173 @@
+{
+  "measured": "2026-12-25",
+  "os": "linux",
+  "node": "v22.23.5",
+  "trials": [
+    {
+      "npm": "11.19.1",
+      "commands": "install",
+      "exits": [
+        0
+      ],
+      "ran": [
+        "dependency postinstall"
+      ],
+      "warnings": [
+        "npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:",
+        "npm warn install-scripts   marker-dep@1.0.0 (postinstall: node postinstall.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow."
+      ]
+    },
+    {
+      "npm": "11.19.1",
+      "commands": "clone a repo, then plain install",
+      "exits": [
+        0
+      ],
+      "ran": [
+        "dependency postinstall",
+        "project postinstall"
+      ],
+      "warnings": [
+        "npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:",
+        "npm warn install-scripts   marker-dep@1.0.0 (postinstall: node postinstall.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow."
+      ]
+    },
+    {
+      "npm": "11.19.1",
+      "commands": "install --ignore-scripts",
+      "exits": [
+        0
+      ],
+      "ran": [],
+      "warnings": []
+    },
+    {
+      "npm": "11.19.1",
+      "commands": "install, then npm test",
+      "exits": [
+        0,
+        0
+      ],
+      "ran": [
+        "dependency postinstall",
+        "project pretest",
+        "project test",
+        "dependency code, loaded by the test"
+      ],
+      "warnings": [
+        "npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:",
+        "npm warn install-scripts   marker-dep@1.0.0 (postinstall: node postinstall.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow."
+      ]
+    },
+    {
+      "npm": "11.19.1",
+      "commands": "install, approve-scripts, then rebuild",
+      "exits": [
+        0,
+        0,
+        0
+      ],
+      "ran": [
+        "dependency postinstall",
+        "project postinstall",
+        "dependency postinstall"
+      ],
+      "allowScripts": {
+        "marker-dep": true
+      },
+      "warnings": [
+        "npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:",
+        "npm warn install-scripts   marker-dep@1.0.0 (postinstall: node postinstall.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.",
+        "npm warn approve-scripts marker-dep: approved by name (all versions) because its package-lock.json entry has no \"resolved\" URL, so npm can't pin a specific version. Run `npm install` to refresh the lockfile and enable pinning."
+      ]
+    },
+    {
+      "npm": "12.2.3",
+      "commands": "install",
+      "exits": [
+        0
+      ],
+      "ran": [],
+      "warnings": [
+        "npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:",
+        "npm warn install-scripts   marker-dep@1.0.0 (postinstall: node postinstall.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow."
+      ]
+    },
+    {
+      "npm": "12.2.3",
+      "commands": "clone a repo, then plain install",
+      "exits": [
+        0
+      ],
+      "ran": [
+        "project postinstall"
+      ],
+      "warnings": [
+        "npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:",
+        "npm warn install-scripts   marker-dep@1.0.0 (postinstall: node postinstall.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow."
+      ]
+    },
+    {
+      "npm": "12.2.3",
+      "commands": "install --ignore-scripts",
+      "exits": [
+        0
+      ],
+      "ran": [],
+      "warnings": []
+    },
+    {
+      "npm": "12.2.3",
+      "commands": "install, then npm test",
+      "exits": [
+        0,
+        0
+      ],
+      "ran": [
+        "project pretest",
+        "project test",
+        "dependency code, loaded by the test"
+      ],
+      "warnings": [
+        "npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:",
+        "npm warn install-scripts   marker-dep@1.0.0 (postinstall: node postinstall.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow."
+      ]
+    },
+    {
+      "npm": "12.2.3",
+      "commands": "install, approve-scripts, then rebuild",
+      "exits": [
+        0,
+        0,
+        0
+      ],
+      "ran": [
+        "dependency postinstall"
+      ],
+      "allowScripts": {
+        "marker-dep": true
+      },
+      "warnings": [
+        "npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:",
+        "npm warn install-scripts   marker-dep@1.0.0 (postinstall: node postinstall.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.",
+        "npm warn approve-scripts marker-dep: approved by name (all versions) because its package-lock.json entry has no \"resolved\" URL, so npm can't pin a specific version. Run `npm install` to refresh the lockfile and enable pinning."
+      ]
+    }
+  ]
+}

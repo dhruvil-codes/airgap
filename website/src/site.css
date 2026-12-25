@@ -4831,6 +4831,15 @@ a:hover > .star-ic {
   padding-bottom: 0;
   border-bottom: 0;
 }
+.gd-prose #faq {
+  margin-top: 48px;
+}
+.gd-prose #faq div + div {
+  margin-top: 24px;
+}
+.gd-prose .doc-code + ul {
+  margin-top: 16px;
+}
 .gd-more {
   margin-top: 88px;
 }

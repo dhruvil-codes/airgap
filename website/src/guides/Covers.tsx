@@ -497,6 +497,19 @@ function PortStudy() {
   );
 }
 
+function SandboxStudy() {
+  return (
+    <>
+      <Flow d="M108 56 H200" on={false} />
+      <Flow d="M108 112 H200" />
+      <Pill x={24} y={56} label="shell write" anchor="start" />
+      <Pill x={24} y={112} label="Read tool" anchor="start" />
+      <Pill x={200} y={56} label="blocked" tone="ok" dot anchor="start" />
+      <Pill x={200} y={112} label="allowed" tone="bad" dot anchor="start" />
+    </>
+  );
+}
+
 const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "verify-pr": VerifyPr,
   "verify-patch": VerifyPatch,
@@ -529,13 +542,14 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "audit-ai-agent-code-before-running": Audit,
   "docker-vs-firecracker-ai-agent-prompt-injection": DockerVsVm,
   "alternatives-to-e2b-daytona-claude-code-sandbox": DockerVsVm,
-  "run-claude-code-dangerously-skip-permissions-safely": Entropy,
+  "run-claude-code-dangerously-skip-permissions-safely": DockerVsVm,
   "test-ai-generated-pull-requests-safely-open-source": VerifyPr,
   "stop-npm-postinstall-supply-chain-attacks-coding-agents": SupplyChain,
   "isolate-client-secrets-freelance-agencies-coding-agents": Playbook,
   "can-coding-agents-read-env-files": WorkspaceStudy,
   "npm-test-ignore-scripts": ScriptStudy,
   "git-worktrees-share-ports": PortStudy,
+  "claude-code-sandbox": SandboxStudy,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

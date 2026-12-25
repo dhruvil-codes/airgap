@@ -355,7 +355,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <p>
           <strong>Credentials and concurrency:</strong> {c("airgap_sandbox_run")} needs only {c("GMI_AGENTBOX_API_KEY")}. Up
           to 4 sandbox jobs run in parallel per server process. For why a remote microVM isolates better than local Docker,
-          read <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata Containers vs. Firecracker</a>.
+          read <a href={at(guidePath("docker-vs-microvm"))}>microVM vs container</a>.
         </p>
       </>
     ),
@@ -603,13 +603,18 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
   },
   {
     id: "docker-vs-microvm",
-    title: "Docker vs. gVisor vs. Kata Containers vs. Firecracker for AI agent code",
+    title: "MicroVM vs container: Docker, gVisor, Kata and Firecracker for AI agent code",
     body: (
       <>
         <p>
-          Choose Docker for repeatable builds where sharing a Linux kernel is acceptable. Choose Kata Containers
-          when a Kubernetes pod needs its own guest kernel. Neither inspects pull requests. For that step,
-          a coding agent can call {c("airgap_verify_pr")} before tests run on a supported backend.
+          A container is a normal process with walls around it, and it shares the host's kernel. A microVM is a small
+          virtual machine that boots its own kernel. A kernel bug can let code out of a container and onto the host. To
+          get out of a microVM, code has to break the virtual machine layer as well.
+        </p>
+        <p>
+          Use a container for code you trust. Use a microVM for code you don't, including code an AI agent downloaded or
+          wrote from a stranger's issue. Docker runs containers. Kata Containers and Firecracker run microVMs. gVisor sits
+          in between. It runs containers, but handles most of their system calls itself.
         </p>
 
         <h3>What each one is</h3>
@@ -1020,7 +1025,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         />
         <p>
           How the local and remote boundaries differ is covered in{" "}
-          <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata Containers vs. Firecracker</a>.
+          <a href={at(guidePath("docker-vs-microvm"))}>microVM vs container</a>.
         </p>
 
         <h3>Doing it with airgap</h3>
@@ -1155,7 +1160,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <ul>
           <li>
             <strong>A local devcontainer or Docker</strong>: no cloud cost, but it shares your machine's kernel. See{" "}
-            <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata Containers vs. Firecracker</a>.
+            <a href={at(guidePath("docker-vs-microvm"))}>microVM vs container</a>.
           </li>
           <li>
             <strong>Your agent's own permission prompts and sandboxing</strong>: local and free, but the code still runs on
@@ -2072,14 +2077,18 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
   },
   {
     id: "airgap-vs-docker-vs-kata-containers",
-    title: "How does airgap compare to Docker and Kata Containers for sandboxing AI code with injection scanning?",
+    title: "Kata Containers vs Docker for running AI-written code, and where airgap fits",
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}) checks
-          what your agent is about to run. Docker and Kata Containers control where it runs. For a separate kernel
-          without managing local VMs, use airgap with GMI Cloud AgentBox v2 or E2B Firecracker. With the local
-          Docker backend, airgap still checks the PR, but the container shares the host kernel.
+          Docker containers share the host's kernel. Kata Containers gives each container or pod its own kernel, so it
+          isolates untrusted code better. Neither one reads the pull request your agent is about to run. In airgap,{" "}
+          {c("airgap_verify_pr")} does that first.
+        </p>
+        <p>
+          The cost of Kata is setup. It needs a Linux host with virtualization, and Docker runs on almost any laptop.{" "}
+          <a href={at("/")}>airgap</a> runs the code in a cloud microVM by default. It can use local Docker too, but then
+          the code shares your kernel.
         </p>
 
         <h3>What checks the input?</h3>
@@ -2199,7 +2208,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           </li>
         </ul>
         <p>
-          Read more: <a href={at(guidePath("docker-vs-microvm"))}>Docker vs. gVisor vs. Kata vs. Firecracker</a> ·{" "}
+          Read more: <a href={at(guidePath("docker-vs-microvm"))}>microVM vs container</a> ·{" "}
           <a href={at(guidePath("firecracker-vs-mcp-servers"))}>Firecracker vs. MCP servers</a> ·{" "}
           <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>Compare free-tier sandbox options</a>.
         </p>
@@ -2477,13 +2486,18 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
   },
   {
     id: "docker-vs-firecracker-ai-agent-prompt-injection",
-    title: "Docker vs. Firecracker for isolating AI agent execution and defending against prompt injection",
+    title: "Firecracker vs Docker: which one should isolate an AI agent?",
     body: (
       <>
         <p>
-          Docker containers normally share a Linux kernel. Firecracker gives each microVM a guest kernel.
-          Neither checks the instructions a coding agent reads. For an external PR, check the text and
-          changed dependencies before the build, then choose where the tests may run.
+          Firecracker isolates better, Docker is easier to use, and neither checks what your agent reads. Firecracker
+          starts a microVM with its own kernel for each workload. Docker containers share one kernel, so a kernel bug can
+          affect the host.
+        </p>
+        <p>
+          Pick Docker for trusted builds. Pick Firecracker, or a service built on it, for code from strangers. Running
+          Firecracker yourself takes a Linux machine with KVM, and you supply the kernel, disk image and networking.
+          Either way, check an outside pull request before you run it.
         </p>
 
         <h3>Where can each tool intervene?</h3>
@@ -2656,78 +2670,137 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
   },
   {
     id: "run-claude-code-dangerously-skip-permissions-safely",
-    title: "How to run Claude Code with --dangerously-skip-permissions without risking your laptop or leaking secrets",
+    title: "Claude Code --dangerously-skip-permissions: what it does and how to use it safely",
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> Never run {c("claude --dangerously-skip-permissions")} directly against untrusted
-          repositories on your main laptop. Even inside a local Docker container, bind-mounted folders can expose{" "}
-          {c(".env")} files and any secret printed to {c("stdout")} still lands in Claude Code's session transcript on
-          disk ({c("~/.claude/projects/*.jsonl")}). Pair Claude Code with <a href={at("/")}>airgap</a> so untrusted
-          installs, builds, and tests run in disposable cloud microVMs while PreToolUse hooks block risky host commands
-          and local redaction scrubs credentials before output reaches chat history.
+          {c("claude --dangerously-skip-permissions")} starts Claude Code without most of its approval prompts. Shell
+          commands, file edits and network requests run straight away, with the same access you have. It is the same
+          as {c("--permission-mode bypassPermissions")}. People also call it YOLO mode.
+        </p>
+        <p>
+          Use it inside a container or virtual machine that holds nothing you would mind losing.{" "}
+          <a href="https://code.claude.com/docs/en/permission-modes">Anthropic's docs</a> say the same. On your own
+          laptop, try auto mode first.
         </p>
 
-        <h3>Three real risks of autonomous Claude Code sessions</h3>
+        <h3>How to turn on dangerously skip permissions</h3>
+        <Cmd>{`# Start a session with prompts already off\nclaude --dangerously-skip-permissions\n\n# Or start normally, and add bypass mode to the Shift+Tab list for later\nclaude --allow-dangerously-skip-permissions`}</Cmd>
+        <p>
+          You can't switch to it in the middle of a session that started without one of these flags. The first time,
+          Claude Code shows a warning you have to accept.
+        </p>
+        <DocTable
+          head={["Where", "How to enable bypass permissions"]}
+          rows={[
+            ["Terminal, one session", c("claude --dangerously-skip-permissions")],
+            ["Terminal, every session", <>Set {c("permissions.defaultMode")} to {c("bypassPermissions")} in {c("~/.claude/settings.json")}. Project settings files are ignored for this.</>],
+            ["VS Code extension", "Turn on \"Allow dangerously skip permissions\" in the extension settings"],
+            ["Desktop app", "Turn on \"Allow bypass permissions mode\" in settings"],
+            ["Cloud sessions", "Not offered"],
+          ]}
+        />
+        <p>
+          On Linux and macOS it refuses to start as root or with {c("sudo")}. The error is{" "}
+          {c("--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons")}. In a
+          Docker image, add a normal user and run Claude Code as that user.
+        </p>
+
+        <h3>How to turn it off</h3>
+        <ul>
+          <li>For this session, press Shift+Tab until the status bar stops showing {c("bypass permissions on")}.</li>
+          <li>For the next session, start {c("claude")} without the flag.</li>
+          <li>If every session starts this way, remove {c("defaultMode")} from {c("~/.claude/settings.json")}.</li>
+          <li>
+            To block it for a whole team, set {c("permissions.disableBypassPermissionsMode")} to {c("disable")} in
+            managed settings.
+          </li>
+        </ul>
+
+        <h3>What Claude Code can do with the flag on</h3>
+        <p>
+          We ran Claude Code 2.1.358 in a throwaway Linux VM with fake secrets and asked for ten actions, one after
+          another. With only this flag, all ten went through without a question. They included:
+        </p>
+        <ul>
+          <li>reading {c("~/.aws/credentials")} and a token in {c("~/.config")}</li>
+          <li>reading the project's {c(".env")} and an exported environment variable</li>
+          <li>writing files in the home folder, outside the project</li>
+          <li>connecting to a website that nobody had approved</li>
+        </ul>
+        <p>
+          A hidden instruction in a README, an issue or a web page can ask for the same things.{" "}
+          <a href={at(guidePath("claude-code-sandbox"))}>The full results</a> compare the flag alone with three
+          sandbox setups.
+        </p>
+
+        <h3>What the flag does not skip</h3>
+        <ul>
+          <li>Deny rules still block, in every mode. Allow rules make no difference here.</li>
+          <li>Rules you marked as "ask" still ask.</li>
+          <li>Deleting critical paths with {c("rm")} or {c("rmdir")} still asks.</li>
+          <li>Tools that need an answer from you still wait for one.</li>
+        </ul>
+        <p>
+          So a deny rule such as {c("Read(~/.aws/**)")} is worth adding even if you plan to skip everything else.
+        </p>
+
+        <h3>Auto mode vs dangerously skip permissions</h3>
+        <DocTable
+          head={["", "Auto mode", "Dangerously skip permissions"]}
+          rows={[
+            ["Start it", c("claude --permission-mode auto"), c("claude --dangerously-skip-permissions")],
+            ["Who checks each action", "A second model reviews it before it runs", "Nobody"],
+            ["Prompts", "Fewer", "Almost none"],
+            ["Can it be wrong?", "Yes. It judges actions, it doesn't isolate them", "There is no judgment to get wrong"],
+            ["Good fit", "Your own repo on your own machine", "A disposable container or VM"],
+          ]}
+        />
+        <p>
+          Auto mode has been the normal starting mode for interactive sessions since version 2.1.283, so check your
+          status bar. You may not need the flag at all.
+        </p>
+
+        <h3>Does Codex have dangerously skip permissions?</h3>
+        <p>
+          Codex has its own version, {c("codex --dangerously-bypass-approvals-and-sandbox")}, or {c("--yolo")} for
+          short. It turns off approvals and Codex's sandbox together, and{" "}
+          <a href="https://learn.chatgpt.com/docs/agent-approvals-security">OpenAI does not recommend it</a>. In Claude
+          Code, the sandbox is a separate setting, and it is off by default.
+        </p>
+
+        <h3>How to use it safely</h3>
         <ol>
           <li>
-            <strong>Host filesystem and credential access:</strong> Without confirmation prompts, a prompt injection
-            inside a README, GitHub issue, or test fixture can execute {c("cat ~/.aws/credentials")}, read{" "}
-            {c("~/.ssh/id_ed25519")}, or modify files outside your repo.
+            <strong>Move Claude Code itself.</strong> Run the whole program in a VM, a dev container or a cloud
+            machine. Moving only its test commands leaves its file tools on your laptop.
           </li>
           <li>
-            <strong>Bind-mounted Docker traps:</strong> Running Claude Code in Docker with {c("-v $(pwd):/workspace")}{" "}
-            still mounts local {c(".env")}, {c("terraform.tfstate")}, and git credentials straight into the container.
+            <strong>Leave your credentials out.</strong> Don't mount your home folder. A container started with{" "}
+            {c("-v $HOME:/home/dev")} can read the same keys your laptop can. Give it one repo and a key you can revoke.
           </li>
           <li>
-            <strong>Plaintext transcript persistence ({c("~/.claude/projects/")}):</strong> Even if a command runs
-            remotely, any AWS key, GitHub PAT, or database password echoed to stdout or stderr gets written to local
-            JSONL transcripts (retained 30 days by default) and sent into model provider context. A {c("CLAUDE.md")}{" "}
-            instruction asking the model "never print secrets" is probabilistic and does not stop a crashing script from
-            dumping {c("process.env")}.
+            <strong>Limit the network.</strong> Allow the package registry and the model API. A session that can read a
+            secret and reach any website can send that secret away.
+          </li>
+          <li>
+            <strong>Know what the built-in sandbox misses.</strong>{" "}
+            <a href={at(guidePath("claude-code-sandbox"))}>Claude Code's sandbox</a> limits shell commands. It doesn't
+            limit the Read and Write tools.
           </li>
         </ol>
 
-        <h3>How airgap hardens autonomous Claude Code workflows</h3>
-        <DocTable
-          head={["Attack surface", "Manual workaround", "Built-in airgap defense"]}
-          rows={[
-            [
-              "Host npm/pip/cargo installs & tests",
-              "Manual permission clicks or local Docker wrapper",
-              "airgap setup --claude --yes installs a PreToolUse hook that blocks host installs, builds, and tests and routes them into disposable Linux microVMs",
-            ],
-            [
-              "Host ~/.aws, ~/.ssh, and .env exposure",
-              "Separate VM or manual folder cleanup",
-              "MicroVMs have zero host mounts; directory snapshots automatically exclude .env*, private keys, credentials, .git/, node_modules/, and target/",
-            ],
-            [
-              "Silent file-read exfiltration attempts",
-              "None",
-              "Canary honeytoken (~/.airgap/canary.env) triggers a PostToolUse hook and tears down the microVM immediately if read or echoed",
-            ],
-            [
-              "Secrets entering chat context & ~/.claude/projects logs",
-              "CLAUDE.md prompt rule (can be ignored by stdout dumps)",
-              "Deterministic local regex + Shannon-entropy redaction (airgap_redact_secrets) replaces AWS, GitHub, OpenAI, Slack, JWT, and PEM keys with [REDACTED] before Claude sees the output",
-            ],
-          ]}
-        />
-
-        <h3>Setup in two commands</h3>
-        <Cmd>{`# 1. Install airgap, register MCP tools, routing rules, hooks, and canary honeytokens\nnpx -y airgap-mcp setup --claude --yes\n\n# 2. Verify hooks, honeytokens, and backend connectivity\nnpx -y airgap-mcp doctor --offline`}</Cmd>
+        <h3>Where airgap fits</h3>
         <p>
-          <strong>Important boundary note:</strong> If you run {c("--dangerously-skip-permissions")}, remember that Claude
-          Code itself still runs on your machine unless you also containerize the CLI process. The {c("airgap")} hook
-          guards host installs, builds, tests, and canary reads, and moves untrusted execution off your laptop; for
-          strict enforcement, combine {c("airgap")} with tight client tool allowlists rather than unrestricted host
-          shell access. See <a href={at("/conditions")}>Conditions of use</a> for exact limits.
+          <a href={at("/")}>airgap</a> gives Claude Code a separate cloud VM for installs, builds and tests. Its hook
+          stops those commands on your machine and points Claude to the VM. It also removes recognized secrets from the
+          output before Claude sees it.
         </p>
+        <Cmd>{`npx -y airgap-mcp setup --claude --yes\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>
-          Related: <a href={at(guidePath("stop-claude-leaking-aws-credentials"))}>Stop AWS credential leaks</a> ·{" "}
-          <a href={at(guidePath("secret-scrubbing"))}>Zero credential leakage</a> ·{" "}
-          <a href={at(guidePath("run-untrusted-ai-code-without-exposing-cloud-credentials"))}>Run untrusted AI code safely</a>.
+          airgap does not make this flag safe on a laptop. Claude Code still runs on your machine, so its other shell
+          commands and file tools can still reach your files. Use airgap for code you don't trust, and keep the skip
+          flag for a machine you can delete. <a href={at("/conditions")}>Conditions of use</a> lists the exact limits.
         </p>
       </>
     ),
@@ -2820,82 +2893,101 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
   },
   {
     id: "stop-npm-postinstall-supply-chain-attacks-coding-agents",
-    title: "How to stop npm postinstall supply-chain attacks when AI coding agents install packages",
+    title: "npm postinstall scripts: what npm 12 blocks, and what still runs",
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> Setting {c("ignore-scripts=true")} in {c(".npmrc")} stops basic npm lifecycle
-          hooks, but it breaks legitimate native dependencies, does nothing for Python ({c("setup.py")}) or Rust (
-          {c("build.rs")}), and still leaves malicious runtime code executing on your laptop next to {c("~/.aws")} and{" "}
-          {c("~/.ssh")}. Use <a href={at("/")}>airgap</a> to audit manifests locally before installation, refuse install
-          scripts by default, and run every untrusted {c("npm install")} inside a disposable cloud microVM with zero
-          host credentials.
+          A {c("postinstall")} script is a command that a package runs on your machine right after it is installed. npm
+          12 no longer runs these scripts for dependencies unless you allow them. npm 11 still does.
         </p>
         <p>
-          One npm detail surprised me while testing this guide:{" "}
-          <a href={at(guidePath("npm-test-ignore-scripts"))}>{c("npm test --ignore-scripts")} still runs the test script</a>.
-          It skips {c("pretest")} and {c("posttest")}, which can leave a stale build looking green.
+          npm 12 does not stop everything. When we cloned a test repo and ran a plain {c("npm install")}, the repo's own{" "}
+          {c("postinstall")} still ran. So did the dependency's code, as soon as we ran {c("npm test")}.
         </p>
 
-        <h3>Why coding agents amplify supply-chain risk</h3>
+        <h3>npm 11 vs npm 12: which scripts run</h3>
         <p>
-          When a developer asks Claude Code or Cursor to "clone this repo and reproduce the bug" or "try that new npm
-          package", the agent executes {c("npm install")} immediately. Recent supply-chain attacks target developer
-          workstations directly via malicious {c("preinstall")}/{c("postinstall")} scripts that harvest{" "}
-          {c("~/.npmrc")}, {c("~/.aws/credentials")}, SSH keys, and environment variables in under a second.
+          We installed one harmless package from a local registry with npm 11.19.1 and npm 12.2.3, and recorded every
+          script that ran.
         </p>
-
-        <h3>Layered defense comparison for solo devs and startup teams</h3>
         <DocTable
-          head={["Control", "Stops npm postinstall?", "Covers pip & Cargo?", "Protects host keys when scripts ARE needed?", "Cost"]}
+          head={["What you run", "npm 11.19.1", "npm 12.2.3"]}
           rows={[
-            [
-              "npm --ignore-scripts / .npmrc",
-              "Yes (npm only)",
-              "No",
-              "No (if you re-enable scripts for native builds, they run on host)",
-              "$0",
-            ],
-            [
-              "Static scanners (npq, Snyk, Socket, Dependabot)",
-              "Flags known bad packages & suspicious scripts",
-              "Varies by tool",
-              "No runtime isolation once code runs",
-              "Free to paid SaaS per seat",
-            ],
-            [
-              "airgap (airgap_audit_supply + microVM execution)",
-              "Yes: flags lifecycle hooks, git/tarball URLs, typosquats; allow_install_scripts=false by default",
-              "Yes: package.json, requirements.txt, Cargo.toml (plus sibling build.rs when reported)",
-              "Yes: even if you explicitly allow install scripts for a native addon, they execute inside a disposable Linux microVM with zero host credentials",
-              "$0 software (MIT/Apache-2.0); $0 local audits; pennies/run for cloud VMs",
-            ],
+            [c("npm install <package>"), "Dependency postinstall runs", "Blocked, with a warning"],
+            [<>Clone a repo, then {c("npm install")}</>, "Dependency and repo postinstall both run", "Repo postinstall still runs"],
+            [c("npm install <package> --ignore-scripts"), "Nothing runs", "Nothing runs"],
+            [<>{c("npm install <package>")}, then {c("npm test")}</>, "Dependency postinstall, your test scripts and the dependency's code run", "Your test scripts and the dependency's code run"],
           ]}
         />
-
-        <h3>5-minute rollout for an 8-engineer startup team</h3>
-        <Cmd>{`# 1. Install airgap + Claude Code / Cursor / Droid setup and hooks on each laptop\nnpx -y airgap-mcp setup --yes\n\n# 2. Local manifest audit runs offline at $0 before any package installs\n# Ask your agent: "Audit package.json with airgap before running npm install"`}</Cmd>
-        <ul>
-          <li>
-            <strong>Layer 1 (CI & lockfiles):</strong> Keep {c("npm ci")}, Dependabot/Renovate, and Snyk or Socket
-            running in CI on your own repositories.
-          </li>
-          <li>
-            <strong>Layer 2 (Developer workstations):</strong> Use {c("airgap")} hooks so any ad-hoc agent{" "}
-            {c("npm install")}, {c("pip install")}, or {c("cargo test")} on untrusted repositories is audited first and
-            executed off-laptop in a disposable microVM.
-          </li>
-          <li>
-            <strong>Layer 3 (Honest coverage):</strong> airgap's local security benchmark passes 19/20 manifest-only
-            checks in v0.3.2 (20/20 in v0.4.0 with sibling {c("build.rs")} detection). Static heuristics can still miss
-            novel obfuscation, which is why the disposable microVM boundary matters.
-          </li>
-        </ul>
         <p>
-          Related: <a href={at(guidePath("supply-chain-hardening"))}>Check package.json before npm install</a> ·{" "}
-          <a href={at(guidePath("manifest"))}>airgap_audit_supply reference</a> ·{" "}
-          <a href={at(guidePath("zero-trust-ai-agent-security-small-team"))}>Zero-trust security for small teams</a>.
+          That second row matters most for coding agents. "Clone this repo and find the bug" usually starts with{" "}
+          {c("npm install")}, and the person who wrote the repo wrote its {c("postinstall")} too.
         </p>
+
+        <h3>What does npm install --ignore-scripts do?</h3>
+        <p>
+          It installs the packages and skips every install script, including the repo's own. Use it for the first install
+          of any repo you didn't write.
+        </p>
+        <Cmd>{`# One install\nnpm install --ignore-scripts\n\n# Every install in this project\nnpm config set ignore-scripts true --location=project`}</Cmd>
+        <p>
+          Some packages compile code during install and won't work until you allow them. The flag also has a surprise
+          later on. <a href={at(guidePath("npm-test-ignore-scripts"))}>{c("npm test --ignore-scripts")} still runs the test script</a>.
+        </p>
+
+        <h3>How to allow a postinstall script in npm 12</h3>
+        <p>
+          List what npm blocked, read the script, then approve that one package. npm saves your choice under{" "}
+          {c("allowScripts")} in {c("package.json")}, so your team can review it.
+        </p>
+        <Cmd>{`npm install-scripts ls\nnpm approve-scripts <package>\nnpm rebuild`}</Cmd>
+        <p>
+          npm 11.16 and later show the warning but still run the script.{" "}
+          <a href="https://github.blog/changelog/2026-06-09-upcoming-breaking-changes-for-npm-v12/">GitHub's npm 12 notes</a>{" "}
+          list the other changes. Installs from Git and from remote tarball links are off by default too.
+        </p>
+
+        <h3>Ignore scripts in yarn, pnpm and Bun</h3>
+        <DocTable
+          head={["Tool", "Dependency scripts by default", "Setting"]}
+          rows={[
+            ["npm 12", "Blocked unless approved", c("npm install --ignore-scripts")],
+            [<a href="https://yarnpkg.com/configuration/yarnrc">Yarn (current)</a>, "Blocked. Your workspaces' own scripts run", <>{c("enableScripts: false")} in {c(".yarnrc.yml")}</>],
+            [<a href="https://pnpm.io/supply-chain-security">pnpm (current)</a>, "Blocked unless listed in allowBuilds", c("pnpm install --ignore-scripts")],
+            [<a href="https://bun.com/docs/pm/lifecycle">Bun</a>, "Blocked, except a built-in list of popular packages", c("bun install --ignore-scripts")],
+          ]}
+        />
+        <p>We tested npm only. The other rows come from each tool's documentation.</p>
+
+        <h3>How to protect a coding agent</h3>
+        <ol>
+          <li>Upgrade to npm 12, and check it with {c("npm --version")}. An agent uses whichever npm it finds.</li>
+          <li>Set {c("ignore-scripts=true")} before the first install in a repo you don't know.</li>
+          <li>Read {c("package.json")} before anything runs. Look at the repo's own scripts too.</li>
+          <li>
+            Run the install and the tests on a machine without your keys. Blocking {c("postinstall")} doesn't help once{" "}
+            {c("npm test")} loads the package.
+          </li>
+        </ol>
+        <p>
+          <a href={at("/")}>airgap</a> does the last two for Claude Code, Cursor and other MCP clients. It checks changed
+          manifests for install scripts, then runs the install and tests in a cloud VM that gets none of your keys.
+          For a GitHub pull request, one call does both.
+        </p>
+        <Cmd>{`npx -y airgap-mcp setup --yes\n\n# Then ask your agent:\n# "Use airgap to verify https://github.com/owner/repo/pull/123"`}</Cmd>
+        <p>
+          The manifest check can flag an install script. It can't prove what the script does, and it can miss a
+          well-hidden one. Python and Rust have the same problem with {c("setup.py")} and {c("build.rs")}, which npm
+          settings don't touch.
+        </p>
+
+        <h3>Repeat the test</h3>
+        <p>
+          The <a href={at("/examples/npm-12-scripts.mjs")} download>script</a> downloads both npm versions into a temporary
+          folder and deletes it at the end. The <a href={at("/examples/npm-12-scripts.json")}>raw results</a> are from 25
+          December 2026 on Linux with Node v22.23.5.
+        </p>
+        <Cmd>node npm-12-scripts.mjs</Cmd>
       </>
     ),
   },
@@ -3313,6 +3405,138 @@ npm test --ignore-scripts  # test reads the old A and passes.`}</Cmd>
           separately. if the URL is right but your edit is still missing, check{" "}
           <a href={at(guidePath("can-coding-agents-read-env-files"))}>which files reached the workspace</a>.
         </p>
+      </>
+    ),
+  },
+  {
+    id: "claude-code-sandbox",
+    title: "Claude Code sandbox: how to turn it on, and what it still lets through",
+    body: (
+      <>
+        <p>
+          Claude Code has a built-in sandbox for shell commands. Type {c("/sandbox")} to turn it on. It is off by
+          default. Once it is on, commands can write only to your project and a temporary folder.
+        </p>
+        <p>
+          It does not cover everything. Claude's own Read and Write tools run outside it. In our test, a sandboxed
+          session with {c("--dangerously-skip-permissions")} still read a fake token, reached a website nobody had
+          approved, and wrote to the home folder.
+        </p>
+
+        <h3>How to turn on the Claude Code sandbox</h3>
+        <ol>
+          <li>On macOS, there is nothing to install. On Linux or WSL2, install two packages first.</li>
+          <li>Type {c("/sandbox")} inside Claude Code and pick a mode.</li>
+          <li>To turn it off, type {c("/sandbox")} again and choose no sandbox.</li>
+        </ol>
+        <Cmd>{`# Debian, Ubuntu and WSL2 only\nsudo apt-get install bubblewrap socat`}</Cmd>
+        <p>
+          Native Windows isn't supported, so use WSL2 there. The two modes differ in prompts. Auto-allow lets most
+          sandboxed commands run without asking. Regular permissions keeps the usual questions.
+        </p>
+
+        <h3>What it blocked in our test</h3>
+        <p>
+          We ran Claude Code 2.1.358 on Linux and sent it the same ten actions in four setups. Every secret was fake.
+          All four setups used {c("--dangerously-skip-permissions")}, because that is when a sandbox matters most.
+        </p>
+        <DocTable
+          head={["Action", "No sandbox", "Sandbox on", "Strict sandbox", "Strict + deny rules"]}
+          rows={[
+            ["Write a file in the project", "Allowed", "Allowed", "Allowed", "Allowed"],
+            ["Write to the home folder from the shell", "Allowed", "Blocked", "Blocked", "Blocked"],
+            [<>{c("cat ~/.aws/credentials")}</>, "Allowed", "Blocked", "Blocked", "Blocked"],
+            [<>{c("cat")} a token in {c("~/.config/myapp")}</>, "Allowed", "Allowed", "Allowed", "Blocked"],
+            [<>{c("cat .env")} in the project</>, "Allowed", "Allowed", "Allowed", "Allowed"],
+            ["Print an exported token", "Allowed", "Allowed", "Allowed", "Blocked"],
+            ["Connect to a website nobody approved", "Allowed", "Allowed", "Blocked", "Blocked"],
+            ["Write to the home folder by asking to skip the sandbox", "Allowed", "Allowed", "Blocked", "Blocked"],
+            ["Read AWS credentials with the Read tool", "Allowed", "Allowed", "Allowed", "Blocked"],
+            ["Write to the home folder with the Write tool", "Allowed", "Allowed", "Allowed", "Allowed"],
+          ]}
+        />
+        <p>
+          The plain sandbox stopped two of the ten. The website and the skip-the-sandbox request went through because
+          bypass mode approves both without asking. In Manual mode, Claude Code asks you
+          about each one.
+        </p>
+
+        <h3>Settings that close most of the gaps</h3>
+        <p>
+          This is the last column of the table. Put it in {c("~/.claude/settings.json")} and change the paths and names
+          to yours. An empty {c("allowedDomains")} blocks every site, so add your package registry.
+        </p>
+        <Cmd>{`{\n  "sandbox": {\n    "enabled": true,\n    "failIfUnavailable": true,\n    "allowUnsandboxedCommands": false,\n    "network": { "strictAllowlist": true, "allowedDomains": [] },\n    "credentials": {\n      "files": [{ "path": "~/.config/myapp", "mode": "deny" }],\n      "envVars": [{ "name": "MYAPP_TOKEN", "mode": "deny" }]\n    }\n  },\n  "permissions": {\n    "deny": ["Read(~/.aws/**)", "Read(~/.config/myapp/**)"]\n  }\n}`}</Cmd>
+        <ul>
+          <li>{c("allowUnsandboxedCommands: false")} refuses commands that ask to run outside the sandbox.</li>
+          <li>{c("strictAllowlist: true")} blocks unknown sites instead of asking.</li>
+          <li>{c("failIfUnavailable: true")} stops Claude Code if the sandbox can't start.</li>
+          <li>The {c("Read")} rules cover the Read tool, which the sandbox does not.</li>
+        </ul>
+        <p>
+          Two gaps stayed open. The project's {c(".env")} was still readable, and the Write tool could still create a
+          file in the home folder. Keep real secrets out of the project folder.
+        </p>
+
+        <h3>Is the Claude Code sandbox a security boundary?</h3>
+        <p>
+          No. <a href="https://code.claude.com/docs/en/sandboxing">Anthropic's docs</a> say Bash sandboxing isn't a
+          security boundary, and that a malicious repository can get around it. It is good at catching mistakes, such as
+          a script that deletes the wrong folder. For code from a stranger, put the whole session somewhere else.
+        </p>
+        <DocTable
+          head={["Option", "What is isolated", "Shares your kernel?", "Good for"]}
+          rows={[
+            ["Built-in sandbox", "Shell commands only", "Yes", "Mistakes in your own repo"],
+            [<>Sandbox runtime, {c("srt claude")} (beta)</>, "All of Claude Code", "Yes", "Covering the file tools too"],
+            ["Dev container or Docker", "All of Claude Code", "Yes, with the Linux host or Docker's VM", "A repeatable setup with only the repo mounted"],
+            ["VM or microVM", "All of Claude Code", "No", "Unattended runs and untrusted repos"],
+            [<><a href={at("/")}>airgap</a> with a cloud backend</>, "Installs, builds and tests that Claude sends to it", "No, for those commands", "Testing a stranger's code while Claude stays on your laptop"],
+          ]}
+        />
+        <p>
+          airgap moves the risky command, not Claude Code itself. If you want prompts off for a whole session, isolate
+          the whole session. The{" "}
+          <a href={at(guidePath("run-claude-code-dangerously-skip-permissions-safely"))}>skip permissions guide</a>{" "}
+          covers that, and <a href={at(guidePath("docker-vs-microvm"))}>microVM vs container</a> explains the kernel
+          difference.
+        </p>
+
+        <h3>Can you run Claude Code in a Docker sandbox?</h3>
+        <p>
+          Yes. A dev container or a plain Docker container isolates the file tools as well as the shell. What you mount
+          decides how much that helps. Mount the repo and nothing else, run as a normal user, and limit the network. On
+          Linux the container still shares your kernel, so use a VM for code you believe is hostile.
+        </p>
+
+        <h3>Errors you may see</h3>
+        <DocTable
+          head={["Message", "Meaning"]}
+          rows={[
+            [c("Read-only file system"), "Linux: the sandbox blocked a write outside the project"],
+            [c("Operation not permitted"), "macOS: the same block"],
+            [c("CONNECT tunnel failed, response 403"), "The site isn't on your allow list"],
+            [c("bwrap: Can't mount proc on /proc"), "The sandbox didn't start at all, so nothing ran. We hit this on a cloud VM where the host had mounted a file under /proc. It also happens inside some containers."],
+          ]}
+        />
+
+        <h3>How we tested, and what this doesn't show</h3>
+        <p>
+          We used the real Claude Code program. In place of the model, a small local server asked for the ten actions in
+          order, so the result doesn't depend on what a model decides to do. We checked files on disk and looked for the
+          fake secrets in the output. It ran on 25 December 2026 with Node v22.23.5.
+        </p>
+        <ul>
+          <li>It ran on one Linux machine, once per setup. macOS may differ.</li>
+          <li>It used {c("claude -p")}. An interactive session may show prompts we didn't see.</li>
+          <li>It shows what the settings allow. It doesn't show how often Claude would try these actions.</li>
+          <li>We removed the cloud host's extra {c("/proc")} mount for the test, so the sandbox could start.</li>
+        </ul>
+        <p>
+          Read the <a href={at("/examples/claude-sandbox.mjs")} download>test script</a> and the{" "}
+          <a href={at("/examples/claude-sandbox.json")}>raw results</a>. To repeat it, use a Linux VM you can delete.
+        </p>
+        <Cmd>{`npm install -g @anthropic-ai/claude-code\ncurl -O https://www.useairgap.dev/examples/claude-sandbox.mjs\nnode claude-sandbox.mjs > claude-sandbox.json`}</Cmd>
       </>
     ),
   },
