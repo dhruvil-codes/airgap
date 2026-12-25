@@ -2901,7 +2901,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           12 no longer runs these scripts for dependencies unless you allow them. npm 11 still does.
         </p>
         <p>
-          npm 12 does not stop everything. When we cloned a test repo and ran a plain {c("npm install")}, the repo's own{" "}
+          npm 12 does not stop everything. When we ran a plain {c("npm install")} inside a test repo, the repo's own{" "}
           {c("postinstall")} still ran. So did the dependency's code, as soon as we ran {c("npm test")}.
         </p>
 

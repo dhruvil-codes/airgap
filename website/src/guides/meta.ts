@@ -560,7 +560,7 @@ export const GUIDE_META: GuideMeta[] = [
       },
       {
         q: "Does npm 12 block postinstall scripts?",
-        a: "Yes, for dependencies you haven't approved. In our test with npm 12.2.3, the dependency's postinstall was blocked and the cloned repo's own postinstall still ran.",
+        a: "Yes, for dependencies you haven't approved. In our test with npm 12.2.3, the dependency's postinstall was blocked and the test repo's own postinstall still ran.",
       },
       {
         q: "How do I allow one postinstall script in npm 12?",
