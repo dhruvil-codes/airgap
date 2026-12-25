@@ -431,6 +431,11 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
             &config.maas_base_url,
             crate::config::DEFAULT_MAAS_BASE_URL,
         ),
+        (
+            "INSTABOX_API_URL",
+            &config.instabox_api_url,
+            crate::config::DEFAULT_INSTABOX_API_URL,
+        ),
     ] {
         if value != default {
             discovered.insert(name.into(), value.clone().into());

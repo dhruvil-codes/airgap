@@ -2103,6 +2103,41 @@ async fn instabox_cancel_while_booting_deletes_the_box() {
 }
 
 #[tokio::test]
+async fn instabox_cancel_during_the_create_request_deletes_the_box() {
+    let server = MockServer::start().await;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let trigger = cancel.clone();
+    Mock::given(method("POST"))
+        .and(path("/v1/machines"))
+        .respond_with(move |_: &Request| {
+            trigger.cancel();
+            ResponseTemplate::new(202)
+                .set_delay(std::time::Duration::from_secs(1))
+                .set_body_json(json!({"id": "op_create", "machineId": BOX, "state": "queued"}))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let agent = agentbox(instabox_config(&server)).with_cancel(cancel);
+    let error = agent
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cancelled"), "{error}");
+    for _ in 0..100 {
+        if !instabox_deletes(&server).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
+    assert!(instabox_commands(&server).await.is_empty());
+    agent.shutdown().await;
+}
+
+#[tokio::test]
 async fn instabox_delete_retries_conflicts_and_warns_when_refused() {
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))

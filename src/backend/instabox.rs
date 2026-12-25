@@ -6,7 +6,7 @@ use std::{net::IpAddr, time::Duration};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
 use serde_json::{json, Value};
-use tokio::time::Instant;
+use tokio::{sync::oneshot, time::Instant};
 use uuid::Uuid;
 
 use super::{RawOutput, SandboxHandle, MAX_STREAM_BYTES};
@@ -254,7 +254,6 @@ pub async fn create(
     lifetime_secs: u64,
     network: &NetworkPolicy,
 ) -> Result<SandboxHandle> {
-    const OPERATION: &str = "POST /v1/machines";
     // No vault or secrets: untrusted code must not receive credentials stored in the account.
     let mut body = json!({
         "deleteAfterSeconds": lifetime_secs.clamp(60, 86_400),
@@ -274,12 +273,32 @@ pub async fn create(
     if let Some(policy) = network_policy(network)? {
         body["networkPolicy"] = policy;
     }
+    // A run cancelled during this request never learns the box's ID, so the request finishes in
+    // its own task, which deletes the box unless this function confirms it took the handle.
+    let (sender, receiver) = oneshot::channel();
+    let (taken, confirmed) = oneshot::channel::<()>();
+    let (client, config) = (client.clone(), config.clone());
+    tokio::spawn(async move {
+        let result = request_box(&client, &config, &body).await;
+        let created = result.as_ref().ok().cloned();
+        let _ = sender.send(result);
+        if let (Some(sandbox), Err(_)) = (created, confirmed.await) {
+            let _ = delete(&client, &config, &sandbox).await;
+        }
+    });
+    let result = receiver.await.context("InstaBox create task stopped")?;
+    let _ = taken.send(());
+    result
+}
+
+async fn request_box(client: &Client, config: &Config, body: &Value) -> Result<SandboxHandle> {
+    const OPERATION: &str = "POST /v1/machines";
     let key = Uuid::new_v4().to_string();
     let response = send_idempotent(
         || {
             Ok(request(client, config, Method::POST, "/v1/machines")?
                 .header("Idempotency-Key", &key)
-                .json(&body)
+                .json(body)
                 .timeout(Duration::from_secs(60)))
         },
         OPERATION,
@@ -571,7 +590,13 @@ async fn follow_job(
     let code: i32 = loop {
         let left = limit.saturating_sub(started.elapsed()).as_secs() + 1;
         let poll = poll_script(job, left.min(POLL_EXEC_SECS));
-        match exec(client, config, sandbox, &poll, CONTROL_EXEC_SECS).await {
+        let polled = tokio::time::timeout(
+            Duration::from_secs(left + 10),
+            exec(client, config, sandbox, &poll, CONTROL_EXEC_SECS),
+        )
+        .await
+        .unwrap_or_else(|_| Err(deadline_error(seconds)));
+        match polled {
             Ok(output) => {
                 failures = 0;
                 let text = String::from_utf8_lossy(&output.stdout);
