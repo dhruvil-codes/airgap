@@ -121,13 +121,27 @@ export const GUIDE_META: GuideMeta[] = [
   {
     slug: "docker-vs-microvm",
     group: "compare",
-    title: "Docker vs. gVisor vs. Kata Containers vs. Firecracker for AI agent code",
-    seoTitle: "Docker vs Kata Containers, gVisor and Firecracker",
+    title: "MicroVM vs container: Docker, gVisor, Kata and Firecracker for AI agent code",
+    seoTitle: "MicroVM vs Container for AI Agent Code",
     card: "Which isolation boundary fits code an agent wrote, and what each one costs you.",
-    summary: "Docker shares a Linux kernel by default. Kata Containers runs a pod in a lightweight VM. Compare those boundaries with gVisor, Firecracker and airgap using GMI AgentBox.",
-    metaDescription: "Docker shares a Linux kernel. Kata Containers adds a guest kernel per pod. Compare isolation, setup and PR checks for AI coding agents.",
-    related: ["airgap-vs-docker-vs-kata-containers", "docker-vs-firecracker-ai-agent-prompt-injection", "firecracker-vs-mcp-servers", "alternatives-to-e2b-daytona-claude-code-sandbox"],
-    updated: "2026-12-23",
+    summary: "A container shares the kernel of the machine it runs on. A microVM boots its own. Docker is the first kind, Kata Containers and Firecracker are the second, and gVisor sits in between.",
+    metaDescription: "A container shares the host kernel. A microVM boots its own. Compare Docker, gVisor, Kata Containers and Firecracker for running AI agent code.",
+    related: ["airgap-vs-docker-vs-kata-containers", "docker-vs-firecracker-ai-agent-prompt-injection", "firecracker-vs-mcp-servers", "claude-code-sandbox"],
+    faq: [
+      {
+        q: "What is a microVM sandbox for AI agents?",
+        a: "It is a small virtual machine that runs an agent's commands away from your computer. It has its own kernel and its own files, and you can delete it after each task.",
+      },
+      {
+        q: "Can sandboxes run untrusted code safely?",
+        a: "They limit the damage. They don't make the code safe. Anything you put in the sandbox, such as a key or private source code, can still be read, and it can be sent out if the network is open.",
+      },
+      {
+        q: "Is a microVM slower than a container?",
+        a: "It adds a kernel boot and some memory for each VM. How much you notice depends on the tool and the workload, so measure your own build.",
+      },
+    ],
+    updated: "2026-12-25",
   },
   {
     slug: "prompt-injection-rce",
@@ -181,7 +195,7 @@ export const GUIDE_META: GuideMeta[] = [
     card: "Four ways to run untrusted installs and tests, and what each one protects.",
     summary: "Four ways to let a coding agent install, build and test code you don't trust, from a local container to a disposable cloud microVM, with what each one protects and what it doesn't.",
     metaDescription: "Four ways to let Claude Code install and test untrusted repos or PRs without risking your laptop, from containers to disposable cloud microVMs.",
-    related: ["test-ai-generated-pull-requests-safely-open-source", "verify-pr", "run", "run-claude-code-dangerously-skip-permissions-safely"],
+    related: ["test-ai-generated-pull-requests-safely-open-source", "verify-pr", "claude-code-sandbox", "run-claude-code-dangerously-skip-permissions-safely"],
     updated: "2026-12-20",
   },
   {
@@ -321,11 +335,11 @@ export const GUIDE_META: GuideMeta[] = [
   {
     slug: "airgap-vs-docker-vs-kata-containers",
     group: "compare",
-    title: "How does airgap compare to Docker and Kata Containers for sandboxing AI code with injection scanning?",
-    seoTitle: "Docker vs Kata Containers vs airgap (AI)",
+    title: "Kata Containers vs Docker for running AI-written code, and where airgap fits",
+    seoTitle: "Kata Containers vs Docker for AI Code",
     card: "Compare airgap's pre-run checks with the isolation you get from Docker and Kata Containers.",
-    summary: "Use airgap (airgap-mcp) to scan pull requests for prompt injection before running tests in a disposable cloud microVM. Standard Docker containers share the host kernel. Kata Containers gives each sandbox a separate guest kernel. Neither runtime scans pull request text on its own.",
-    metaDescription: "Use airgap (airgap-mcp) to scan pull requests before tests run in a cloud microVM. Compare that workflow with Docker and Kata Containers.",
+    summary: "Docker containers share the host kernel. Kata Containers runs each one in a small virtual machine with its own kernel. Neither reads the pull request your agent is about to run, which is the part airgap checks.",
+    metaDescription: "Kata Containers gives each container its own kernel. Docker shares the host's. See which fits AI-written code, what each needs, and what neither checks.",
     related: ["docker-vs-microvm", "docker-vs-firecracker-ai-agent-prompt-injection", "firecracker-vs-mcp-servers", "alternatives-to-e2b-daytona-claude-code-sandbox"],
     faq: [
       {
@@ -341,7 +355,7 @@ export const GUIDE_META: GuideMeta[] = [
         a: "When you call airgap_verify_pr, airgap checks the PR text for prompt injection and changed dependency manifests for risky install hooks, requiring a GMI MaaS key and a sandbox backend. Standalone airgap_sandbox_run runs a command without those PR checks. Both redact secrets from returned logs locally.",
       },
     ],
-    updated: "2026-12-23",
+    updated: "2026-12-25",
   },
   {
     slug: "zero-trust-ai-agent-security-small-team",
@@ -421,11 +435,11 @@ export const GUIDE_META: GuideMeta[] = [
   {
     slug: "docker-vs-firecracker-ai-agent-prompt-injection",
     group: "compare",
-    title: "Docker vs. Firecracker for isolating AI agent execution and defending against prompt injection",
-    seoTitle: "Docker vs Firecracker for AI Agent Sandboxes",
+    title: "Firecracker vs Docker: which one should isolate an AI agent?",
+    seoTitle: "Firecracker vs Docker for AI Agent Sandboxes",
     card: "Compare kernel isolation and the separate decision to run an agent's command.",
-    summary: "Docker and Firecracker isolate running processes in different ways. Neither decides whether a coding agent should follow instructions in a pull request.",
-    metaDescription: "Docker shares a kernel. Firecracker uses a guest kernel. Neither checks prompts. See where airgap can review PR text and npm scripts before tests.",
+    summary: "Firecracker gives each workload its own kernel in a microVM. Docker containers share one. Firecracker isolates more, and Docker is far easier to run. Neither decides whether an agent should follow instructions in a pull request.",
+    metaDescription: "Firecracker runs each workload in a microVM with its own kernel. Docker containers share one. Which to pick for AI agents, and what neither one checks.",
     related: ["firecracker-vs-mcp-servers", "airgap-vs-docker-vs-kata-containers", "docker-vs-microvm", "prompt-injection-rce"],
     faq: [
       {
@@ -441,7 +455,7 @@ export const GUIDE_META: GuideMeta[] = [
         a: "Yes. Set AIRGAP_SANDBOX_BACKEND=docker with a running Docker engine. This changes where commands run. It does not turn a standard Docker container into a microVM.",
       },
     ],
-    updated: "2026-12-23",
+    updated: "2026-12-25",
   },
   {
     slug: "alternatives-to-e2b-daytona-claude-code-sandbox",
@@ -471,27 +485,35 @@ export const GUIDE_META: GuideMeta[] = [
   {
     slug: "run-claude-code-dangerously-skip-permissions-safely",
     group: "security",
-    title: "How to run Claude Code with --dangerously-skip-permissions without risking your laptop or leaking secrets",
-    seoTitle: "Run Claude Code dangerously-skip-permissions",
-    card: "Keep host files untouchable, block canary reads, and stop AWS or .env keys from landing in ~/.claude/projects transcripts.",
-    summary: "How to safely use Claude Code's autonomous mode and --dangerously-skip-permissions without risking your laptop or leaking .env, SSH or AWS keys into chat history and ~/.claude/projects session logs, using airgap microVMs, hooks and local secret scrubbing.",
-    metaDescription: "Run Claude Code --dangerously-skip-permissions safely without exposing ~/.aws, ~/.ssh, or .env keys in host execution or ~/.claude transcripts.",
-    related: ["stop-claude-leaking-aws-credentials", "test-untrusted-repo-safely", "scrub", "zero-trust-ai-agent-security-small-team"],
+    title: "Claude Code --dangerously-skip-permissions: what it does and how to use it safely",
+    seoTitle: "Claude Code --dangerously-skip-permissions",
+    card: "What the flag turns off, how to turn it on and off, and when auto mode is enough.",
+    summary: "What the flag turns off, how to turn it on and off, how it differs from auto mode, and where to run it so a bad command can't reach your files.",
+    metaDescription: "What claude --dangerously-skip-permissions does, how to turn it on and off, how it differs from auto mode, and how to run it without risking your files.",
+    related: ["claude-code-sandbox", "stop-claude-leaking-aws-credentials", "test-untrusted-repo-safely", "scrub"],
     faq: [
       {
-        q: "Is it safe to run Claude Code with --dangerously-skip-permissions directly on a developer laptop?",
-        a: "No. Skipping permission prompts on your host lets a prompt-injected instruction or malicious package script read ~/.aws, ~/.ssh, and .env files or run destructive shell commands unchecked.",
+        q: "What is Claude Code YOLO mode?",
+        a: "It is a nickname for bypass permissions mode, which you start with claude --dangerously-skip-permissions. Claude Code then runs most commands and edits without asking you first.",
       },
       {
-        q: "How do you make autonomous Claude Code sessions safe?",
-        a: "Move installs, builds, and tests off your laptop into disposable cloud microVMs via airgap, install client PreToolUse hooks (including --yolo-safe mode) to block host execution and canary reads, and scrub secrets locally before output reaches ~/.claude/projects logs.",
+        q: "Is it safe to use --dangerously-skip-permissions on my laptop?",
+        a: "Not with code or text you don't trust. Claude Code can then read your keys, change files outside the project and connect to any website without asking. Use a container or virtual machine that holds none of your credentials.",
       },
       {
-        q: "Does airgap work with Claude Code hooks automatically?",
-        a: "Yes. Running `airgap setup --claude --yes` registers the MCP server, writes routing rules, sets up canary honeytokens, and installs Claude Code hooks automatically.",
+        q: "Can I turn on bypass permissions during a session?",
+        a: "Only if you started the session with --dangerously-skip-permissions or --allow-dangerously-skip-permissions. The second flag adds bypass mode to the Shift+Tab list without turning it on.",
+      },
+      {
+        q: "Do deny rules still work with --dangerously-skip-permissions?",
+        a: "Yes. Deny rules block in every permission mode. Allow rules make no difference in bypass mode.",
+      },
+      {
+        q: "Does airgap make --dangerously-skip-permissions safe?",
+        a: "No, not by itself. airgap moves installs, builds and tests to a separate VM, but Claude Code and its file tools still run on your machine.",
       },
     ],
-    updated: "2026-12-20",
+    updated: "2026-12-25",
   },
   {
     slug: "test-ai-generated-pull-requests-safely-open-source",
@@ -521,27 +543,31 @@ export const GUIDE_META: GuideMeta[] = [
   {
     slug: "stop-npm-postinstall-supply-chain-attacks-coding-agents",
     group: "security",
-    title: "How to stop npm postinstall supply-chain attacks when AI coding agents install packages",
-    seoTitle: "Stop npm postinstall Attacks in Coding Agents",
-    card: "Why --ignore-scripts alone is not enough, and how solo devs and startup teams block malicious install hooks across npm, pip and Cargo.",
-    summary: "How solo developers and startup engineering teams stop malicious npm postinstall, Python setup.py and Rust build.rs supply-chain attacks when Claude Code or Cursor installs packages from untrusted repos: comparing --ignore-scripts, Snyk/Socket and airgap.",
-    metaDescription: "Stop malicious npm postinstall, setup.py, and Rust build.rs supply-chain attacks when Claude Code or Cursor installs packages from untrusted repos.",
-    related: ["npm-test-ignore-scripts", "supply-chain-hardening", "stop-claude-leaking-aws-credentials", "test-ai-generated-pull-requests-safely-open-source"],
+    title: "npm postinstall scripts: what npm 12 blocks, and what still runs",
+    seoTitle: "npm postinstall Scripts: What npm 12 Blocks",
+    card: "We installed the same package with npm 11 and npm 12 and recorded every script that ran.",
+    summary: "npm 12 stops dependency install scripts by default. A cloned repo's own postinstall still runs. See what we measured, and how to ignore scripts in npm, Yarn, pnpm and Bun.",
+    metaDescription: "npm 12 blocks dependency postinstall scripts, but a cloned repo's own postinstall still runs. See the test, plus settings for npm, Yarn, pnpm and Bun.",
+    related: ["npm-test-ignore-scripts", "supply-chain-hardening", "claude-code-sandbox", "test-ai-generated-pull-requests-safely-open-source"],
     faq: [
       {
-        q: "Is npm install --ignore-scripts enough to stop coding-agent supply-chain attacks?",
-        a: "No. Agents frequently forget the flag or run build/test scripts afterwards, and --ignore-scripts does not cover Python setup.py, Rust build.rs scripts, or malicious code executed during npm test.",
+        q: "When does npm postinstall run?",
+        a: "A postinstall script runs after the package that declares it is installed. In npm 12, a dependency's script runs only if you approved it. The project's own postinstall still runs on a plain npm install.",
       },
       {
-        q: "How does airgap catch malicious postinstall and build.rs hooks?",
-        a: "airgap_audit_supply checks manifests without installing packages. airgap_verify_pr checks changed manifests and disables install scripts by default for supported installs. A standalone sandbox command runs what you ask it to run.",
+        q: "Is npm install --ignore-scripts enough to stop malware?",
+        a: "No. It stops install scripts, but a bad package can still run its code when your app or your tests load it. Run tests for code you don't trust on a machine without your keys.",
       },
       {
-        q: "Does airgap catch obfuscated install scripts in contributor pull requests?",
-        a: "Not reliably. Manifest checks can flag lifecycle hooks and suspicious command patterns, but they cannot prove what a script does at runtime. Review the script before allowing it to run.",
+        q: "Does npm 12 block postinstall scripts?",
+        a: "Yes, for dependencies you haven't approved. In our test with npm 12.2.3, the dependency's postinstall was blocked and the test repo's own postinstall still ran.",
+      },
+      {
+        q: "How do I allow one postinstall script in npm 12?",
+        a: "Run npm install-scripts ls to see what was blocked, npm approve-scripts with the package name to allow it, then npm rebuild. npm records the choice in package.json.",
       },
     ],
-    updated: "2026-12-23",
+    updated: "2026-12-25",
   },
   {
     slug: "isolate-client-secrets-freelance-agencies-coding-agents",
@@ -586,6 +612,39 @@ export const GUIDE_META: GuideMeta[] = [
     metaDescription: "Reproduce EADDRINUSE and a false pass across two Git worktrees. Give each Node server its own port and check which build answered.",
     related: ["can-coding-agents-read-env-files", "npm-test-ignore-scripts", "run", "verify-patch"],
     updated: "2026-12-23",
+  },
+  {
+    slug: "claude-code-sandbox",
+    group: "security",
+    title: "Claude Code sandbox: how to turn it on, and what it still lets through",
+    seoTitle: "Claude Code Sandbox: Setup and What It Blocks",
+    card: "We sent the same ten actions through four sandbox setups. The plain sandbox stopped two.",
+    summary: "How to turn on Claude Code's built-in sandbox, what it blocked when we tested it, the settings that close most of the gaps, and when to use a container or VM instead.",
+    metaDescription: "Turn on the Claude Code sandbox with /sandbox. See what it blocked in a ten-action test, the settings that close gaps, and when to use Docker or a VM.",
+    related: ["run-claude-code-dangerously-skip-permissions-safely", "docker-vs-microvm", "can-coding-agents-read-env-files", "alternatives-to-e2b-daytona-claude-code-sandbox"],
+    faq: [
+      {
+        q: "How do I run Claude Code in a sandbox?",
+        a: "Type /sandbox inside Claude Code and pick a mode. That covers shell commands only. To isolate all of Claude Code, run it in a dev container, a Docker container or a virtual machine.",
+      },
+      {
+        q: "Is the Claude Code sandbox on by default?",
+        a: "No. Turn it on with /sandbox, or set sandbox.enabled to true in your settings.",
+      },
+      {
+        q: "Does the Claude Code sandbox protect .env files?",
+        a: "Not in the project folder. In our test, a sandboxed command could read the project's .env in all four setups. Keep real secrets out of the project folder, or add a rule that denies reading them.",
+      },
+      {
+        q: "Does the Claude Code sandbox work on Windows?",
+        a: "Not on native Windows. Run Claude Code inside WSL2 and install bubblewrap and socat there.",
+      },
+      {
+        q: "Is a dev container enough for Claude Code?",
+        a: "It isolates the file tools as well as shell commands, so it covers more than the built-in sandbox. It still shares a kernel with its Linux host. For code you think is hostile, use a virtual machine.",
+      },
+    ],
+    updated: "2026-12-25",
   },
 ];
 

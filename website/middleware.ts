@@ -44,6 +44,7 @@ export const config = {
     "/guides/can-coding-agents-read-env-files",
     "/guides/npm-test-ignore-scripts",
     "/guides/git-worktrees-share-ports",
+    "/guides/claude-code-sandbox",
     "/about",
     "/contact",
     "/privacy",
