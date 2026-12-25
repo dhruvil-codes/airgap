@@ -6,7 +6,7 @@ Changes are recorded here before each release.
 
 ### Added
 
-- Optional InstaBox backend: `AIRGAP_SANDBOX_BACKEND=instabox` with `INSTABOX_API_KEY` (optional `AIRGAP_INSTABOX_TEMPLATE`, `INSTABOX_API_URL`). It runs commands in InstaBox Firecracker microVMs and supports kept sandboxes, `"none"`, domain and CIDR allowlists, the two-phase network lock, cost estimates, `airgap doctor` and `X-InstaBox-API-Key` in `airgap serve`. AgentBox stays the default.
+- Optional InstaBox backend: `AIRGAP_SANDBOX_BACKEND=instabox` with `INSTABOX_API_KEY` (optional `AIRGAP_INSTABOX_TEMPLATE`, `INSTABOX_API_URL`). It runs commands in InstaBox Firecracker microVMs and supports kept sandboxes, `"none"`, domain and CIDR allowlists, the two-phase network lock, cost estimates, `airgap doctor` and `X-InstaBox-API-Key` in `airgap serve`. Tested against a mocked InstaBox API, not yet against the live service. AgentBox stays the default.
 
 ## [0.4.0] - 2026-12-20
 

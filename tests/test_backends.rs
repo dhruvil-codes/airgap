@@ -2046,7 +2046,6 @@ async fn instabox_long_command_runs_detached_and_reports_its_own_exit_code() {
     for (command, expected) in commands.iter().zip(expected) {
         assert!(command.contains(expected), "{expected}: {command}");
     }
-    assert!(commands[1].contains("timeout -s KILL 700"));
     for request in requests(&server, "POST", &box_path("/exec")).await {
         let body: Value = request.body_json().unwrap();
         assert!(body["timeoutSeconds"].as_u64().unwrap() <= 600);

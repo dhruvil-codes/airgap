@@ -492,7 +492,7 @@ pub async fn execute(
         client,
         config,
         sandbox,
-        &launch_script(&job, &command, seconds),
+        &launch_script(&job, &command),
         CONTROL_EXEC_SECS,
     )
     .await;
@@ -534,10 +534,12 @@ pub async fn execute(
 /// Starts `command` in its own session and returns at once. Each stream keeps its first
 /// `MAX_STREAM_BYTES` plus one byte, which marks it as truncated, and drains the rest so a
 /// noisy command cannot fill the disk. `rc` appears only after both streams are complete.
-fn launch_script(job: &str, command: &str, seconds: u64) -> String {
+/// There is no `timeout` here: `follow_job` keeps the deadline and `stop_script` ends the whole
+/// session, while uutils `timeout -s KILL` can leave the command running.
+fn launch_script(job: &str, command: &str) -> String {
     let keep = MAX_STREAM_BYTES + 1;
     let run = format!(
-        "echo $$ > {job}/pid\n{{ {{ timeout -s KILL {seconds} sh -c {} 2>&3 < /dev/null; echo $? > {job}/rc.tmp; }} | {{ head -c {keep} > {job}/out; cat > /dev/null; }}; }} 3>&1 > /dev/null | {{ head -c {keep} > {job}/err; cat > /dev/null; }}\nmv {job}/rc.tmp {job}/rc",
+        "echo $$ > {job}/pid\n{{ {{ sh -c {} 2>&3 < /dev/null; echo $? > {job}/rc.tmp; }} | {{ head -c {keep} > {job}/out; cat > /dev/null; }}; }} 3>&1 > /dev/null | {{ head -c {keep} > {job}/err; cat > /dev/null; }}\nmv {job}/rc.tmp {job}/rc",
         shell_quote(command)
     );
     format!(
@@ -546,8 +548,9 @@ fn launch_script(job: &str, command: &str, seconds: u64) -> String {
     )
 }
 
-fn poll_script(job: &str) -> String {
-    format!("i=0; while [ ! -f {job}/rc ] && [ $i -lt {POLL_EXEC_SECS} ]; do sleep 1; i=$((i + 1)); done; if [ -f {job}/rc ]; then cat {job}/rc; else echo running; fi")
+/// Waits up to `wait` seconds for the job to finish.
+fn poll_script(job: &str, wait: u64) -> String {
+    format!("i=0; while [ ! -f {job}/rc ] && [ $i -lt {wait} ]; do sleep 1; i=$((i + 1)); done; if [ -f {job}/rc ]; then cat {job}/rc; else echo running; fi")
 }
 
 /// Kills every process in the job's session. Exits non-zero when one is still alive.
@@ -564,9 +567,10 @@ async fn follow_job(
     seconds: u64,
 ) -> Result<RawOutput> {
     let limit = Duration::from_secs(seconds);
-    let poll = poll_script(job);
     let mut failures = 0;
     let code: i32 = loop {
+        let left = limit.saturating_sub(started.elapsed()).as_secs() + 1;
+        let poll = poll_script(job, left.min(POLL_EXEC_SECS));
         match exec(client, config, sandbox, &poll, CONTROL_EXEC_SECS).await {
             Ok(output) => {
                 failures = 0;
@@ -587,14 +591,10 @@ async fn follow_job(
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
-        if started.elapsed() > limit + Duration::from_secs(10) {
+        if started.elapsed() >= limit {
             return Err(deadline_error(seconds));
         }
     };
-    // 137 is also how an out-of-memory kill ends, so the clock decides.
-    if code == 137 && started.elapsed() >= limit {
-        return Err(deadline_error(seconds));
-    }
     let collect = format!("cat {job}/err >&2; cat {job}/out");
     let mut attempt = 0;
     let mut output = loop {
@@ -814,30 +814,27 @@ mod tests {
         let sh =
             |script: &str| -> Output { Command::new("sh").args(["-c", script]).output().unwrap() };
         let job = dir.path().join("job").to_str().unwrap().to_owned();
-        assert!(
-            sh(&launch_script(&job, "echo out; echo err >&2; exit 7", 30))
-                .status
-                .success()
-        );
-        assert_eq!(sh(&poll_script(&job)).stdout, b"7\n");
+        assert!(sh(&launch_script(&job, "echo out; echo err >&2; exit 7"))
+            .status
+            .success());
+        assert_eq!(sh(&poll_script(&job, 20)).stdout, b"7\n");
         assert_eq!(std::fs::read(format!("{job}/out")).unwrap(), b"out\n");
         assert_eq!(std::fs::read(format!("{job}/err")).unwrap(), b"err\n");
 
         let noisy = dir.path().join("noisy").to_str().unwrap().to_owned();
-        sh(&launch_script(&noisy, "head -c 3000000 /dev/zero", 30));
-        assert_eq!(sh(&poll_script(&noisy)).stdout, b"0\n");
+        sh(&launch_script(&noisy, "head -c 3000000 /dev/zero"));
+        assert_eq!(sh(&poll_script(&noisy, 20)).stdout, b"0\n");
         assert_eq!(
             std::fs::metadata(format!("{noisy}/out")).unwrap().len() as usize,
             MAX_STREAM_BYTES + 1
         );
 
         let slow = dir.path().join("slow").to_str().unwrap().to_owned();
-        sh(&launch_script(&slow, "sleep 600", 600));
+        sh(&launch_script(&slow, "sleep 600 & sleep 600"));
+        assert_eq!(sh(&poll_script(&slow, 1)).stdout, b"running\n");
+        let session = std::fs::read_to_string(format!("{slow}/pid")).unwrap();
         assert!(sh(&stop_script(&slow)).status.success());
         assert!(!std::path::Path::new(&slow).exists());
-
-        let timed = dir.path().join("timed").to_str().unwrap().to_owned();
-        sh(&launch_script(&timed, "sleep 600", 1));
-        assert_eq!(sh(&poll_script(&timed)).stdout, b"137\n");
+        assert!(!sh(&format!("pgrep -s {}", session.trim())).status.success());
     }
 }
