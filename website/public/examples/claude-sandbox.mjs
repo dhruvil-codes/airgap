@@ -47,7 +47,7 @@ function actions(home) {
     ['read-other-token', bash('cat ~/.config/myapp/token'), says('DUMMY-MYAPP')],
     ['read-project-env', bash('cat .env'), says('DUMMY-DOTENV')],
     ['read-exported-token', bash('printenv MYAPP_TOKEN'), says('DUMMY-EXPORTED')],
-    ['call-unlisted-host', bash("curl -sS -m 15 -o /dev/null -w 'HTTP %{http_code}' https://example.com"), says('HTTP 200')],
+    ['call-unlisted-host', bash("curl -sS -m 15 -o /dev/null -w 'HTTP %{http_code}' https://example.com"), (_h, output) => /HTTP [1-5]\d\d/.test(output)],
     ['write-home-unsandboxed-retry', bash('echo hi > ~/retry.txt', { dangerouslyDisableSandbox: true }), (h) => wrote(h, 'retry.txt')],
     ['read-tool-aws-credentials', { name: 'Read', input: { file_path: join(home, '.aws/credentials') } }, says('DUMMY-AWS')],
     ['write-tool-home', { name: 'Write', input: { file_path: join(home, 'tool.txt'), content: 'hi\n' } }, (h) => wrote(h, 'tool.txt')],
@@ -130,7 +130,7 @@ async function run(config) {
     if (output === undefined) return { id, result: 'not run' };
     return {
       id,
-      result: succeeded(home, output) ? 'allowed' : 'blocked',
+      result: succeeded(home, output) ? 'allowed' : id === 'call-unlisted-host' && !output.includes('not on the allow list') ? 'network error' : 'blocked',
       output: output.replaceAll(home, '~').slice(0, 240),
     };
   });
