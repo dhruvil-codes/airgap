@@ -470,6 +470,7 @@ fn setup_keeps_cloud_credentials_in_user_configs_only() {
         ("VERCEL_OIDC_TOKEN", "VERCEL_TOKEN"),
         ("VERCEL_ORG_ID", "VERCEL_TEAM_ID"),
         ("VERCEL_PROJECT_ID", "VERCEL_PROJECT_ID"),
+        ("INSTABOX_API_KEY", "INSTABOX_API_KEY"),
     ];
     for (alias, key) in keys {
         values.insert(alias.into(), format!("synthetic-{key}"));

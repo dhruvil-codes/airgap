@@ -172,7 +172,7 @@ const SECTIONS: DocSection[] = [
             [c("GMI_DEFAULT_IDC"), c("us-central-iowa16")],
             [c("GMI_AGENTBOX_INSTANCE_TYPE"), <>{c("gmi.sandbox.medium")} (2 vCPU, 4 GiB)</>],
             [c("GMI_MODEL"), c("deepseek-ai/DeepSeek-V4.1-Flash")],
-            [c("AIRGAP_SANDBOX_BACKEND"), "agentbox (default), e2b, docker, podman, apple, ssh, daytona, runloop, blaxel or vercel"],
+            [c("AIRGAP_SANDBOX_BACKEND"), "agentbox (default), e2b, docker, podman, apple, ssh, daytona, runloop, blaxel, vercel or instabox"],
             [c("E2B_API_KEY"), <>Required for the {c("e2b")} backend</>],
             [c("AIRGAP_E2B_TEMPLATE"), <>E2B template, default {c("base")}</>],
           ]}

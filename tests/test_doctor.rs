@@ -84,6 +84,30 @@ async fn missing_keys_and_rejected_or_missing_model_access_are_not_ready() {
 }
 
 #[tokio::test]
+async fn doctor_checks_the_instabox_key_without_starting_a_box() {
+    for (status, ready) in [(200, true), (401, false)] {
+        let server = MockServer::start().await;
+        let mut config = Config::from_values(BTreeMap::from([(
+            "AIRGAP_SANDBOX_BACKEND".into(),
+            "instabox".into(),
+        )]))
+        .unwrap();
+        config.instabox_api_url = server.uri();
+        config.instabox_key = Some("synthetic-instabox".into());
+        Mock::given(method("GET"))
+            .and(path("/v1/machines"))
+            .and(header("x-api-key", "synthetic-instabox"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({"machines": []})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let report = doctor::check(&config, &http_client().unwrap()).await;
+        assert_eq!(report.compute_ok, ready);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn diagnostic_timeouts_run_concurrently_instead_of_waiting_twice() {
     let server = Arc::new(MockServer::start().await);
     Mock::given(method("GET"))

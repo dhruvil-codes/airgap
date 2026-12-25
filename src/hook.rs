@@ -880,6 +880,7 @@ mod tests {
             "BLAXEL_API_KEY",
             "VERCEL_TOKEN",
             "VERCEL_OIDC_TOKEN",
+            "INSTABOX_API_KEY",
         ] {
             let var = |name: &str| (name == key).then(|| "synthetic".to_string());
             assert!(respond(&event("npm install"), true, var).is_some(), "{key}");

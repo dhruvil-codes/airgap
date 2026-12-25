@@ -28,6 +28,7 @@ pub struct TenantContext {
     pub vercel_token: Option<String>,
     pub vercel_team_id: Option<String>,
     pub vercel_project_id: Option<String>,
+    pub instabox_key: Option<String>,
     pub maas_key: Option<String>,
     pub github_token: Option<String>,
     pub require_byok: bool,

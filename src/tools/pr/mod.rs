@@ -82,7 +82,7 @@ pub struct PrVerifyRequest {
     /// {"allow": ["preset:github", "preset:npm"]}. The clone and package installs need network,
     /// so "none" usually fails. GMI AgentBox, Apple and SSH direct mode support only "open";
     /// Docker, Podman and SSH docker mode support "open" and "none"; E2B, Daytona, Runloop, Blaxel
-    /// and Vercel support all three.
+    /// Vercel and InstaBox support all three.
     /// A backend that cannot enforce it fails the call.
     pub network: Option<NetworkPolicy>,
     /// Query OSV.dev for published advisories on exact pinned versions in changed manifests
@@ -92,7 +92,7 @@ pub struct PrVerifyRequest {
     pub osv: bool,
     /// Two-phase network lock: run git clone, dependency install and build with `network`, then
     /// block all outbound internet (`network: "none"`) at the hypervisor/container layer before
-    /// executing the test suite (default: false). Supported on E2B, Daytona, Vercel, Docker,
+    /// executing the test suite (default: false). Supported on E2B, Daytona, Vercel, InstaBox, Docker,
     /// Podman (netavark) and SSH docker mode; unsupported backends fail closed before starting a VM.
     #[serde(default)]
     pub lock_network_for_tests: bool,
