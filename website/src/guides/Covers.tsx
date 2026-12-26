@@ -550,6 +550,7 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "npm-test-ignore-scripts": ScriptStudy,
   "git-worktrees-share-ports": PortStudy,
   "claude-code-sandbox": SandboxStudy,
+  "free-cloud-sandboxes-ai-agents": Run,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

@@ -3540,6 +3540,84 @@ npm test --ignore-scripts  # test reads the old A and passes.`}</Cmd>
       </>
     ),
   },
+  {
+    id: "free-cloud-sandboxes-ai-agents",
+    title: "Free cloud sandboxes for AI coding agents: which limits reset?",
+    body: (
+      <>
+        <p>
+          If your agent runs tests every morning, start with a monthly allowance like Vercel Sandbox Hobby.
+          For a weekend spent testing a backlog of pull requests, Daytona's $200 trial may be a better fit.
+          The difference shows up next month, when Vercel resets your quota and the trial credits you spent are gone.
+        </p>
+        <p>
+          I used <a href="https://sandboxfree.pages.dev/#browse">sandbox/free</a> to narrow the list.
+          Its filters cover browser access, GPUs and card requirements. The directory draws on{" "}
+          <a href="https://freesandboxes.com/">Free Sandboxes</a>. I checked the linked provider pages on
+          26 December 2026. These are published terms, not results from signing up for each plan.
+        </p>
+
+        <h3>What you get each month</h3>
+        <DocTable
+          head={["Plan", "Included usage", "What to watch"]}
+          rows={[
+            [<a href="https://vercel.com/docs/sandbox/pricing">Vercel Sandbox Hobby</a>, "5 active CPU hours, 420 GB-hours of memory, 5,000 creations and 20 GB of transfer", "Exceed a monthly limit and new sandboxes pause until the next cycle."],
+            [<a href="https://www.freestyle.sh/pricing">Freestyle Free</a>, "200 vCPU-hours, 400 GiB-hours of memory and 50 GB of transfer", "Free limits are hard stops. Each VM tops out at 4 vCPUs and 8 GiB."],
+            [<a href="https://upstash.com/pricing/box">Upstash Box</a>, "5 CPU hours across up to 10 concurrent boxes", "Ten boxes share the allowance. Model calls use your own provider key."],
+            [<a href="https://modal.com/pricing">Modal Starter</a>, "$30 of CPU, memory or GPU compute", "Modal bills extra compute and charges for Model API tokens from the first request."],
+            [<a href="https://docs.fly.io/about/pricing">Fly.io Sprites</a>, "$5 of shared Fly.io usage with a card", "Without a card you get $1 in credit, not $5 a month."],
+            [<a href="https://instabox.sh/pricing">InstaBox Free</a>, "One running machine with 4 vCPUs, 8 GiB of RAM and 20 GiB of disk", "The 100 GiB outbound transfer allowance resets monthly. The machine limit is one at a time."],
+          ]}
+        />
+
+        <h3>How many test runs fit in five CPU hours?</h3>
+        <p>
+          Suppose a test takes three minutes on the clock but uses just 30 seconds of CPU across all cores.
+          The rest goes to waiting for downloads. Vercel counts the CPU work, not the wait. Five hours gives you
+          18,000 CPU seconds, enough for 600 such runs before you hit the CPU limit.
+        </p>
+        <p>
+          Now check memory. At 4 GB for three minutes each, those 600 runs use 120 GB-hours.
+          Leave each sandbox open for another ten minutes and the total jumps to 520 GB-hours.
+          That's over the 420 GB-hour limit even if the extra time uses no CPU. Close a kept sandbox with{" "}
+          {c("airgap_sandbox_close")} when you're done.
+        </p>
+
+        <h3>Trial credits and card checks</h3>
+        <ul>
+          <li><a href="https://www.daytona.io/pricing">Daytona</a> advertises $200 in free compute and says you can start the trial without a card.</li>
+          <li><a href="https://e2b.dev/pricing">E2B Hobby</a> includes $100 once, with sessions up to an hour. Some accounts must make a non-refundable $5 card payment. E2B adds it to the project as usage credit.</li>
+          <li><a href="https://blaxel.ai/pricing">Blaxel</a> offers up to $200. Check the amount your workspace received before planning a batch of builds.</li>
+        </ul>
+        <p>
+          A request quota buys something different.{" "}
+          <a href="https://developers.cloudflare.com/workers/platform/pricing/">Cloudflare Workers Free</a>{" "}
+          allows 100,000 requests per day with 10 milliseconds of CPU per invocation. That's useful for a webhook.
+          It doesn't give you a Linux shell for {c("npm test")}.
+        </p>
+
+        <h3>Which ones can I use with airgap?</h3>
+        <p>
+          airgap 0.4.0 supports Vercel, E2B, Daytona and Blaxel directly. The default is{" "}
+          <a href="https://www.gmicloud.ai/en/blog/agentbox-v2-one-agent-ran-47-trending-github-repos-in-47-sandboxes">GMI AgentBox</a>,
+          which lists Medium at $0.17 per hour. Check your account balance before running a job.{" "}
+          <a href="https://github.com/dhruvil-codes/airgap/pull/60">InstaBox support</a> is still in review.
+        </p>
+        <p>
+          For example, set {c("DAYTONA_API_KEY")} privately in the environment that starts your MCP server.
+          In a terminal with the same key and the airgap CLI installed, check the backend before running tests:
+        </p>
+        <Cmd>{`export AIRGAP_SANDBOX_BACKEND=daytona
+airgap doctor`}</Cmd>
+        <p>
+          Set the same backend in your editor and restart the MCP server. For a first run, ask your agent to
+          run {c("node --version")} with {c("airgap_sandbox_run")} and no project files. Check usage in the
+          provider dashboard before sending a full build. If you want to avoid cloud charges entirely, start with{" "}
+          <a href={at(guidePath("free-mcp-sandbox-claude-cursor"))}>local checks</a>.
+        </p>
+      </>
+    ),
+  },
 ];
 
 export const GUIDE_BODY: Record<string, ReactNode> = Object.fromEntries(SECTIONS.map((s) => [s.id, s.body]));

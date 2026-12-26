@@ -242,7 +242,7 @@ export const GUIDE_META: GuideMeta[] = [
     card: "Start with local checks and Docker trials. See which steps need a provider key.",
     summary: "airgap is free, open-source software for Claude Code and Cursor. local manifest checks, secret redaction and Docker trials need no cloud key. your provider bills cloud compute and model calls separately.",
     metaDescription: "Try airgap locally in Claude Code or Cursor. See which tools need no keys and when you need a cloud provider for compute or inference.",
-    related: ["sandbox-cost", "agent-install", "best-mcp-servers-code-sandbox-2026", "airgap-vs-e2b"],
+    related: ["sandbox-cost", "agent-install", "free-cloud-sandboxes-ai-agents", "airgap-vs-e2b"],
     updated: "2026-12-23",
   },
   {
@@ -253,7 +253,7 @@ export const GUIDE_META: GuideMeta[] = [
     card: "Estimate compute from billed minutes, then add provider fees and model calls.",
     summary: "airgap has no subscription or seat fee. your provider bills compute. at an example rate of $0.17/hour, 800 billed minutes cost about $2.27 before plan fees, inference and credits. a kept VM can add idle minutes.",
     metaDescription: "Estimate coding-agent sandbox costs from billed minutes. Compare GMI AgentBox and E2B examples, idle time, provider fees and PR scan charges.",
-    related: ["free-mcp-sandbox-claude-cursor", "airgap-vs-daytona-vs-modal-vs-e2b", "run", "alternatives-to-e2b-daytona-claude-code-sandbox"],
+    related: ["free-mcp-sandbox-claude-cursor", "airgap-vs-daytona-vs-modal-vs-e2b", "free-cloud-sandboxes-ai-agents", "alternatives-to-e2b-daytona-claude-code-sandbox"],
     updated: "2026-12-23",
   },
   {
@@ -645,6 +645,31 @@ export const GUIDE_META: GuideMeta[] = [
       },
     ],
     updated: "2026-12-25",
+  },
+  {
+    slug: "free-cloud-sandboxes-ai-agents",
+    group: "compare",
+    title: "Free cloud sandboxes for AI coding agents: which limits reset?",
+    seoTitle: "Free Cloud Sandboxes for AI Coding Agents",
+    card: "Five CPU hours can cover 600 test runs. Leave the boxes open and memory runs out first.",
+    summary: "Compare monthly quotas with trial credits, check who asks for a card and estimate how many builds fit before the next reset.",
+    metaDescription: "Compare free cloud sandboxes for AI agents, including Vercel, E2B, Daytona and Freestyle. See how CPU time, memory and card checks affect your choice.",
+    related: ["sandbox-cost", "free-mcp-sandbox-claude-cursor", "alternatives-to-e2b-daytona-claude-code-sandbox", "airgap-vs-e2b"],
+    faq: [
+      {
+        q: "Which cloud sandbox can I try without a credit card?",
+        a: "Daytona says its trial needs no card. Fly.io offers $1 without a card. E2B may require a $5 verification payment on some accounts.",
+      },
+      {
+        q: "Does E2B give me $100 every month?",
+        a: "No. The Hobby credit is a one-time grant. For a recurring allowance, compare Vercel Sandbox Hobby with Freestyle Free.",
+      },
+      {
+        q: "Can a sandbox cost money while it waits?",
+        a: "Yes. Vercel excludes time waiting for I/O from active CPU, but provisioned memory still counts. Check both limits before keeping a sandbox open between runs.",
+      },
+    ],
+    updated: "2026-12-26",
   },
 ];
 
