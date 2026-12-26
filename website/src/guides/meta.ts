@@ -242,7 +242,7 @@ export const GUIDE_META: GuideMeta[] = [
     card: "Start with local checks and Docker trials. See which steps need a provider key.",
     summary: "airgap is free, open-source software for Claude Code and Cursor. local manifest checks, secret redaction and Docker trials need no cloud key. your provider bills cloud compute and model calls separately.",
     metaDescription: "Try airgap locally in Claude Code or Cursor. See which tools need no keys and when you need a cloud provider for compute or inference.",
-    related: ["sandbox-cost", "agent-install", "best-mcp-servers-code-sandbox-2026", "airgap-vs-e2b"],
+    related: ["sandbox-cost", "agent-install", "free-cloud-sandboxes-ai-agents", "airgap-vs-e2b"],
     updated: "2026-12-23",
   },
   {
@@ -253,7 +253,7 @@ export const GUIDE_META: GuideMeta[] = [
     card: "Estimate compute from billed minutes, then add provider fees and model calls.",
     summary: "airgap has no subscription or seat fee. your provider bills compute. at an example rate of $0.17/hour, 800 billed minutes cost about $2.27 before plan fees, inference and credits. a kept VM can add idle minutes.",
     metaDescription: "Estimate coding-agent sandbox costs from billed minutes. Compare GMI AgentBox and E2B examples, idle time, provider fees and PR scan charges.",
-    related: ["free-mcp-sandbox-claude-cursor", "airgap-vs-daytona-vs-modal-vs-e2b", "run", "alternatives-to-e2b-daytona-claude-code-sandbox"],
+    related: ["free-mcp-sandbox-claude-cursor", "airgap-vs-daytona-vs-modal-vs-e2b", "free-cloud-sandboxes-ai-agents", "alternatives-to-e2b-daytona-claude-code-sandbox"],
     updated: "2026-12-23",
   },
   {
@@ -645,6 +645,34 @@ export const GUIDE_META: GuideMeta[] = [
       },
     ],
     updated: "2026-12-25",
+  {
+    slug: "free-cloud-sandboxes-ai-agents",
+    group: "compare",
+    title: "Free cloud sandboxes for AI coding agents (2026): verified free tiers and credits",
+    seoTitle: "Free Cloud Sandboxes for AI Coding Agents",
+    card: "E2B, Daytona, Blaxel, Vercel, InstaBox, Freestyle and more, checked on 26 December 2026.",
+    summary: "Which sandbox providers let you run an agent's code for $0: recurring monthly allowances and one-time credits across E2B, Daytona, Blaxel, Vercel, InstaBox, Freestyle, Modal, Upstash Box, Fly.io and Cloudflare, with card requirements and the catches.",
+    metaDescription: "Verified free sandbox tiers for AI agents: E2B, Daytona, Vercel, InstaBox, Blaxel, Freestyle, Modal, Upstash Box, Fly.io and Cloudflare (Dec 2026).",
+    related: ["sandbox-cost", "free-mcp-sandbox-claude-cursor", "alternatives-to-e2b-daytona-claude-code-sandbox", "airgap-vs-e2b"],
+    faq: [
+      {
+        q: "Is there a free cloud sandbox for running AI agent code?",
+        a: "Yes. E2B gives a $100 one-time credit, Daytona $200 and Blaxel up to $200. Recurring free allowances include Freestyle (200 vCPU-hours a month), Vercel Sandbox (5 hours of Active CPU a month), InstaBox (one free machine with 4 vCPU / 8 GiB) and Upstash Box (5 CPU hours a month). Checked 26 December 2026.",
+      },
+      {
+        q: "Which free sandboxes need no credit card?",
+        a: "E2B (some accounts are asked for a $5 verification payment added back as credits), Daytona, Blaxel, Freestyle, Vercel Hobby, Upstash Box and Cloudflare Workers need no card. InstaBox may ask for a card, Fly.io's $5 monthly allowance requires one, and Modal bills beyond its included $30 a month.",
+      },
+      {
+        q: "Do free sandbox tiers expire?",
+        a: "One-time credits do not renew: once E2B's $100 or Daytona's $200 is spent, paid billing starts. Recurring allowances reset every month or day (Freestyle, Vercel, InstaBox, Upstash Box, Modal, Cloudflare), so they stay free inside the limit. Any provider can change its free tier; Runloop ended its standalone API in November 2026.",
+      },
+      {
+        q: "Can airgap use these free tiers?",
+        a: "Yes for the cloud backends airgap supports today: set AIRGAP_SANDBOX_BACKEND to e2b, daytona, blaxel or vercel with your own key, and the provider bills your account inside its free allowance first. airgap itself is free and open source, and its local manifest audit, injection heuristics, secret redaction and Docker trial backend need no key at all.",
+      },
+    ],
+    updated: "2026-12-26",
   },
 ];
 
