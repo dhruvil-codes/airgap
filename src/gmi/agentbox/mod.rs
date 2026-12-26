@@ -34,6 +34,7 @@ use kept::KeptRegistry;
 use templates::{identifier, TemplateCache};
 use upload::{validate_command, validate_image, workspace_script, WORKSPACE_SETUP};
 
+pub(crate) use detached::Unstopped;
 pub use kept::{
     KeptSandbox, KeptSandboxSummary, KEPT_LIFETIME_SECS, MAX_KEEP_ALIVE_SECS, MAX_KEPT_PER_OWNER,
     MIN_KEEP_ALIVE_SECS,
@@ -1130,6 +1131,7 @@ impl AgentBox {
             &self.config.runloop_key,
             &self.config.blaxel_key,
             &self.config.vercel_token,
+            &self.config.instabox_key,
             &self.config.maas_key,
             &self.config.github_token,
         ]

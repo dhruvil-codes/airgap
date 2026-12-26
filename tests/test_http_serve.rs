@@ -851,6 +851,7 @@ async fn http_cloud_byok_headers_switch_backends_and_configure_all_providers() {
     cfg.vercel_token = Some("server-vercel-token".into());
     cfg.vercel_team_id = Some("server-team".into());
     cfg.vercel_project_id = Some("server-project".into());
+    cfg.instabox_key = Some("server-instabox-key".into());
 
     let options = ServeOptions {
         auth_keys: vec!["shared-token".into()],
@@ -906,6 +907,13 @@ async fn http_cloud_byok_headers_switch_backends_and_configure_all_providers() {
             "vercel",
         ),
         (
+            &[("X-InstaBox-API-Key", "byok-instabox")],
+            "instabox",
+            true,
+            "instabox",
+        ),
+        (&[("X-Airgap-Backend", "instabox")], "instabox", false, ""),
+        (
             // Switching backend without supplying that backend's BYOK key must NOT fall back
             // to the server's managed E2B key.
             &[("X-Airgap-Backend", "e2b")],
@@ -938,7 +946,7 @@ async fn http_cloud_byok_headers_switch_backends_and_configure_all_providers() {
         assert_eq!(check["sandbox_ready"], *expected_ready, "{check}");
         // Server's managed AgentBox key must always be cleared when switching backends.
         assert_eq!(check["keys_present"]["agentbox"], false, "{check}");
-        for key in ["e2b", "daytona", "runloop", "blaxel", "vercel"] {
+        for key in ["e2b", "daytona", "runloop", "blaxel", "vercel", "instabox"] {
             assert_eq!(
                 check["keys_present"][key],
                 key == *expected_key,
@@ -1072,6 +1080,7 @@ async fn http_cloud_byok_header_validation_and_policy_enforcement() {
         "X-Vercel-Token",
         "X-Vercel-Team-Id",
         "X-Vercel-Project-Id",
+        "X-InstaBox-API-Key",
     ] {
         assert!(
             allow_headers.contains(expected),
@@ -1381,6 +1390,7 @@ async fn http_require_byok_clears_all_managed_cloud_keys() {
     cfg.runloop_key = Some("managed-runloop".into());
     cfg.blaxel_key = Some("managed-blaxel".into());
     cfg.vercel_token = Some("managed-vercel".into());
+    cfg.instabox_key = Some("managed-instabox".into());
     cfg.maas_key = Some("managed-maas".into());
     cfg.github_token = Some("managed-gh".into());
 
@@ -1409,7 +1419,7 @@ async fn http_require_byok_clears_all_managed_cloud_keys() {
     assert_eq!(check["active_backend"], "e2b");
     assert_eq!(check["sandbox_ready"], false);
     for key in [
-        "agentbox", "maas", "e2b", "daytona", "runloop", "blaxel", "vercel", "github",
+        "agentbox", "maas", "e2b", "daytona", "runloop", "blaxel", "vercel", "instabox", "github",
     ] {
         assert_eq!(check["keys_present"][key], false, "leaked {key}: {check}");
     }

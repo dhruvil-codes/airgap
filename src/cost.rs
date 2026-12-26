@@ -25,6 +25,10 @@ const BLAXEL_HOURLY_USD: f64 = 0.1656;
 // Vercel Sandbox upper-bound rate for the default 2 vCPU / 4 GiB sandbox in iad1
 // ($0.128/active vCPU-hr * 2 + $0.0212/GiB-hr * 4 = $0.3408/hr, checked 2026-12).
 const VERCEL_HOURLY_USD: f64 = 0.3408;
+// InstaBox per-second compute for the default 4 vCPU / 8 GiB box ($0.004/vCPU-hr * 4 +
+// $0.00225/GiB-hr * 8 = $0.034/hr, checked 2026-12). Storage and egress past the plan
+// allowance are extra.
+const INSTABOX_HOURLY_USD: f64 = 0.034;
 
 /// True for backends that bill per run; local and self-hosted backends cost nothing here.
 pub fn is_paid(backend: Backend) -> bool {
@@ -36,6 +40,7 @@ pub fn is_paid(backend: Backend) -> bool {
             | Backend::Runloop
             | Backend::Blaxel
             | Backend::Vercel
+            | Backend::InstaBox
     )
 }
 
@@ -56,6 +61,7 @@ pub fn hourly_rate(backend: Backend, instance_type: &str) -> f64 {
         Backend::Runloop => RUNLOOP_HOURLY_USD,
         Backend::Blaxel => BLAXEL_HOURLY_USD,
         Backend::Vercel => VERCEL_HOURLY_USD,
+        Backend::InstaBox => INSTABOX_HOURLY_USD,
         Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0.0,
     }
 }
@@ -65,9 +71,12 @@ pub fn estimate(backend: Backend, instance_type: &str, duration_ms: u64) -> f64 
     let rate = hourly_rate(backend, instance_type);
     let billed_seconds = match backend {
         Backend::AgentBox => duration_ms.div_ceil(60_000) * 60,
-        Backend::E2b | Backend::Daytona | Backend::Runloop | Backend::Blaxel | Backend::Vercel => {
-            duration_ms.div_ceil(1000)
-        }
+        Backend::E2b
+        | Backend::Daytona
+        | Backend::Runloop
+        | Backend::Blaxel
+        | Backend::Vercel
+        | Backend::InstaBox => duration_ms.div_ceil(1000),
         Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0,
     };
     round_usd(rate * billed_seconds as f64 / 3600.0)
@@ -112,5 +121,16 @@ mod tests {
         assert_eq!(estimate(Backend::Docker, "any", 3_600_000), 0.0);
         assert!(is_paid(Backend::AgentBox) && is_paid(Backend::E2b));
         assert!(!is_paid(Backend::Docker));
+    }
+
+    #[test]
+    fn instabox_bills_seconds_at_the_default_size() {
+        assert!(is_paid(Backend::InstaBox));
+        assert_eq!(hourly_rate(Backend::InstaBox, "ignored"), 0.034);
+        assert_eq!(estimate(Backend::InstaBox, "ignored", 3_600_000), 0.034);
+        assert_eq!(
+            estimate(Backend::InstaBox, "ignored", 59_001),
+            round_usd(0.034 / 60.0)
+        );
     }
 }

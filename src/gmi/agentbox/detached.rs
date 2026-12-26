@@ -24,7 +24,7 @@ const UNSTOPPED_EXIT: i32 = 125;
 /// A detached command that airgap could not confirm has stopped. Its sandbox is deleted
 /// rather than reused, so a later command never runs beside it.
 #[derive(Debug)]
-pub struct Unstopped(String);
+pub struct Unstopped(pub(crate) String);
 
 impl std::fmt::Display for Unstopped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -62,7 +62,7 @@ await test("backend comparison covers local, hosted and SSH modes", async () => 
   const { backends, defaultBackend } = await (await call(`/api/router?route=${path}`)).json();
   assert.equal(defaultBackend, "agentbox");
   const byId = Object.fromEntries(backends.map(b => [b.id, b]));
-  assert.deepEqual(Object.keys(byId).sort(), ["agentbox", "apple", "blaxel", "daytona", "docker", "e2b", "podman", "runloop", "ssh", "vercel"]);
+  assert.deepEqual(Object.keys(byId).sort(), ["agentbox", "apple", "blaxel", "daytona", "docker", "e2b", "instabox", "podman", "runloop", "ssh", "vercel"]);
   assert.deepEqual(byId.agentbox.network, ["open"]);
   assert.deepEqual(byId.docker.network, ["open", "none"]);
   assert.match(byId.docker.isolation, /shared kernel/i);

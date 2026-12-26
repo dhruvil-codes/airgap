@@ -320,6 +320,7 @@ fn backend_selection_is_validated_and_ignored_in_workspace_env_files() {
     assert_eq!(Backend::parse("").unwrap(), Backend::AgentBox);
     assert_eq!(Backend::parse("E2B").unwrap(), Backend::E2b);
     assert_eq!(Backend::parse("docker").unwrap(), Backend::Docker);
+    assert_eq!(Backend::parse("InstaBox").unwrap(), Backend::InstaBox);
     assert!(Backend::parse("firecracker").is_err());
     assert!(Config::from_values(BTreeMap::from([(
         "AIRGAP_SANDBOX_BACKEND".into(),
@@ -335,13 +336,16 @@ fn backend_selection_is_validated_and_ignored_in_workspace_env_files() {
     let workspace = tempfile::tempdir().unwrap();
     std::fs::write(
         workspace.path().join(".env"),
-        "AIRGAP_SANDBOX_BACKEND=docker\nAIRGAP_E2B_TEMPLATE=evil\nE2B_API_KEY=from-file\n",
+        "AIRGAP_SANDBOX_BACKEND=docker\nAIRGAP_E2B_TEMPLATE=evil\nE2B_API_KEY=from-file\nAIRGAP_INSTABOX_TEMPLATE=sn_evil\nINSTABOX_API_URL=https://attacker.test\nINSTABOX_API_KEY=from-file\n",
     )
     .unwrap();
     let config = Config::load(workspace.path(), BTreeMap::new()).unwrap();
     assert_eq!(config.backend, Backend::AgentBox);
     assert_eq!(config.e2b_template, "base");
     assert_eq!(config.e2b_key.as_deref(), Some("from-file"));
+    assert_eq!(config.instabox_template, "agent-browser");
+    assert_eq!(config.instabox_api_url, "https://api.instabox.sh");
+    assert_eq!(config.instabox_key.as_deref(), Some("from-file"));
 }
 
 #[test]
@@ -420,7 +424,7 @@ async fn docker_allowlists_fail_closed_before_any_container_starts() {
             "{error}"
         );
         assert!(
-            error.contains("allowlist e2b, daytona, runloop, blaxel, vercel"),
+            error.contains("allowlist e2b, daytona, runloop, blaxel, vercel, instabox"),
             "{error}"
         );
     }
@@ -1612,4 +1616,614 @@ async fn pr_verify_with_lock_network_for_tests_locks_e2b_between_clone_and_tests
         1
     );
     agent.shutdown().await;
+}
+
+const BOX: &str = "m_abcdefghijklmnopqrstuvwxyz";
+
+fn box_path(suffix: &str) -> String {
+    format!("/v1/machines/{BOX}{suffix}")
+}
+
+fn instabox_config(server: &MockServer) -> Config {
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "instabox".into(),
+    )]))
+    .unwrap();
+    config.instabox_api_url = server.uri();
+    config.instabox_key = Some("instabox-test-key".into());
+    config
+}
+
+/// InstaBox replies for each exec. User commands are matched in `script`, the most recently
+/// uploaded command script; commands over the exec limit arrive as launch, poll and collect.
+fn instabox_exec_reply(
+    request: &Request,
+    script: &str,
+    polls: &std::sync::atomic::AtomicUsize,
+) -> ResponseTemplate {
+    let body: Value = request.body_json().unwrap();
+    let command = body["cmd"].as_str().unwrap();
+    let done = |code: i32, stdout: &str, stderr: &str| {
+        json!({
+            "exitCode": code, "stdout": stdout, "stderr": stderr,
+            "timedOut": false, "truncated": false,
+        })
+    };
+    let reply = if command.contains("setsid") || command.contains("rm -rf /root/tmp/airgap-job-") {
+        done(0, "", "")
+    } else if command.contains("echo running") {
+        if polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            done(0, "running\n", "")
+        } else {
+            done(0, "4\n", "")
+        }
+    } else if command.contains("/err >&2") {
+        done(0, "job out\n", "job err")
+    } else if !command.contains(RUN_COMMAND_SCRIPT) {
+        done(0, "", "")
+    } else if script.contains("fail-run") {
+        done(3, "", "instabox failed\n")
+    } else if script.contains("hang-run") {
+        json!({"exitCode": 124, "stdout": "", "stderr": "", "timedOut": true, "truncated": false})
+    } else if script.contains("late-error") {
+        json!({"status": 500, "error": {"code": "guest_unreachable", "message": "remote text"}})
+    } else {
+        done(0, "hello from instabox\n", "warn")
+    };
+    // Keepalive newlines arrive before the JSON.
+    ResponseTemplate::new(200).set_body_raw(format!("\n\n{reply}"), "application/json")
+}
+
+async fn instabox_provider(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/v1/machines"))
+        .respond_with(ResponseTemplate::new(202).set_body_json(json!({
+            "id": "op_create", "machineId": BOX, "state": "queued",
+        })))
+        .mount(server)
+        .await;
+    let boots = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(path("/v1/operations/op_create"))
+        .respond_with(move |_: &Request| {
+            let state = if boots.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                "running"
+            } else {
+                "succeeded"
+            };
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"id": "op_create", "machineId": BOX, "state": state}))
+        })
+        .mount(server)
+        .await;
+    let script = Arc::new(Mutex::new(String::new()));
+    let recorded = script.clone();
+    Mock::given(method("PUT"))
+        .and(path(box_path("/files")))
+        .respond_with(move |request: &Request| {
+            if query_path(request) == COMMAND_ARCHIVE {
+                let mut archive =
+                    tar::Archive::new(flate2::read::GzDecoder::new(request.body.as_slice()));
+                let mut entry = archive.entries().unwrap().next().unwrap().unwrap();
+                let mut text = String::new();
+                entry.read_to_string(&mut text).unwrap();
+                *recorded.lock().unwrap() = text;
+            }
+            ResponseTemplate::new(200).set_body_json(json!({}))
+        })
+        .mount(server)
+        .await;
+    let polls = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path(box_path("/exec")))
+        .respond_with(move |request: &Request| {
+            instabox_exec_reply(request, &script.lock().unwrap(), &polls)
+        })
+        .mount(server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path(box_path("")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": BOX})))
+        .mount(server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(box_path("")))
+        .respond_with(ResponseTemplate::new(202).set_body_json(json!({
+            "id": "op_delete", "machineId": BOX, "state": "queued",
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/operations/op_delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "op_delete", "machineId": BOX, "state": "succeeded",
+        })))
+        .mount(server)
+        .await;
+}
+
+fn instabox_error(status: u16, code: &str) -> ResponseTemplate {
+    ResponseTemplate::new(status).set_body_json(json!({"error": {
+        "code": code, "message": "remote text", "hint": "remote hint",
+        "requestId": "req_1", "retryAfterSeconds": 0,
+    }}))
+}
+
+async fn instabox_deletes(server: &MockServer) -> Vec<Request> {
+    requests(server, "DELETE", &box_path("")).await
+}
+
+async fn instabox_commands(server: &MockServer) -> Vec<String> {
+    requests(server, "POST", &box_path("/exec"))
+        .await
+        .iter()
+        .map(|request| {
+            let body: Value = request.body_json().unwrap();
+            body["cmd"].as_str().unwrap().to_owned()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn instabox_run_waits_uploads_executes_as_root_and_deletes() {
+    let server = MockServer::start().await;
+    instabox_provider(&server).await;
+    let execution = agentbox(instabox_config(&server))
+        .run("python main.py".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 0);
+    assert!(execution.passed);
+    assert_eq!(execution.stdout, "hello from instabox\n");
+    assert_eq!(execution.stderr, "warn");
+    assert!(execution.cleanup_warning.is_none());
+    assert!(execution.est_cost_usd.is_some_and(|cost| cost > 0.0));
+    assert!(execution
+        .sandbox_note
+        .as_deref()
+        .unwrap()
+        .contains("template agent-browser"));
+
+    let created = requests(&server, "POST", "/v1/machines").await;
+    assert_eq!(created.len(), 1);
+    assert_eq!(header(&created[0], "x-api-key"), "instabox-test-key");
+    assert!(!header(&created[0], "idempotency-key").is_empty());
+    let body: Value = created[0].body_json().unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "templateId": "agent-browser",
+            "deleteAfterSeconds": 210,
+            "vault": false,
+            "secrets": [],
+            "metadata": {"application": "airgap"},
+        })
+    );
+    assert_eq!(
+        requests(&server, "GET", "/v1/operations/op_create")
+            .await
+            .len(),
+        2
+    );
+
+    let uploads = requests(&server, "PUT", &box_path("/files")).await;
+    assert_eq!(uploads.len(), 2, "archive, then the command script");
+    for (upload, expected) in uploads
+        .iter()
+        .zip(["/tmp/airgap-input.tar.gz", COMMAND_ARCHIVE])
+    {
+        let query: BTreeMap<_, _> = upload.url.query_pairs().into_owned().collect();
+        assert_eq!(query["path"], expected);
+        assert_eq!(header(upload, "x-api-key"), "instabox-test-key");
+        assert_eq!(header(upload, "content-type"), "application/octet-stream");
+    }
+
+    let execs = requests(&server, "POST", &box_path("/exec")).await;
+    assert_eq!(execs.len(), 2, "workspace setup, then the command");
+    let body: Value = execs[1].body_json().unwrap();
+    assert_eq!(body["timeoutSeconds"], 30);
+    let command = body["cmd"].as_str().unwrap();
+    assert!(command.starts_with("exec sudo -n "), "{command}");
+    assert!(command.contains(RUN_COMMAND_SCRIPT), "{command}");
+
+    let deletes = instabox_deletes(&server).await;
+    assert_eq!(deletes.len(), 1);
+    assert_eq!(header(&deletes[0], "x-confirm-delete"), BOX);
+}
+
+#[tokio::test]
+async fn instabox_starts_from_a_configured_snapshot() {
+    let server = MockServer::start().await;
+    instabox_provider(&server).await;
+    let mut config = instabox_config(&server);
+    config.instabox_template = "sn_abc123".into();
+    agentbox(config)
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap();
+    let body: Value = requests(&server, "POST", "/v1/machines").await[0]
+        .body_json()
+        .unwrap();
+    assert_eq!(body["snapshotId"], "sn_abc123");
+    assert!(body.get("templateId").is_none());
+}
+
+#[tokio::test]
+async fn instabox_failures_hide_remote_text_and_still_delete() {
+    let server = MockServer::start().await;
+    instabox_provider(&server).await;
+    let sandbox = agentbox(instabox_config(&server));
+    let failed = sandbox
+        .run("fail-run".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert_eq!(failed.exit_code, 3);
+    assert!(!failed.passed);
+    assert_eq!(failed.stderr, "instabox failed\n");
+
+    for (command, expected) in [
+        ("hang-run", "remote command exceeded 30 second deadline"),
+        ("late-error", "HTTP 500 (code=guest_unreachable)"),
+    ] {
+        let error = sandbox
+            .run(command.into(), files(), None, 30)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("remote text"), "{error}");
+    }
+    assert_eq!(instabox_deletes(&server).await.len(), 3);
+}
+
+#[tokio::test]
+async fn instabox_kept_box_reuses_and_closes() {
+    let server = MockServer::start().await;
+    instabox_provider(&server).await;
+    let sandbox = agentbox(instabox_config(&server));
+    let (_, kept) = sandbox
+        .start_kept("echo one".into(), files(), None, 30, 120)
+        .await
+        .unwrap();
+    let body: Value = requests(&server, "POST", "/v1/machines").await[0]
+        .body_json()
+        .unwrap();
+    assert_eq!(
+        body["deleteAfterSeconds"],
+        airgap::gmi::agentbox::KEPT_LIFETIME_SECS
+    );
+    assert!(instabox_deletes(&server).await.is_empty());
+
+    let (again, _) = sandbox
+        .reuse_kept(
+            &kept.sandbox_id,
+            "echo two".into(),
+            Files::new(),
+            None,
+            30,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.stdout, "hello from instabox\n");
+    assert_eq!(requests(&server, "POST", "/v1/machines").await.len(), 1);
+
+    sandbox.close_kept(&kept.sandbox_id).await.unwrap();
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn instabox_without_key_fails_before_any_request() {
+    let server = MockServer::start().await;
+    let mut config = instabox_config(&server);
+    config.instabox_key = None;
+    let error = agentbox(config)
+        .run("echo".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("INSTABOX_API_KEY"), "{error}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn instabox_network_policy_is_sent_to_the_create_endpoint() {
+    for (policy, domains, cidrs) in [
+        (NetworkPolicy::Mode(NetworkMode::None), json!([]), json!([])),
+        (
+            NetworkPolicy::Allow(NetworkAllowlist {
+                allow: vec!["preset:npm".into(), "1.1.1.1".into()],
+            }),
+            json!(["registry.npmjs.org", "registry.yarnpkg.com"]),
+            json!(["1.1.1.1"]),
+        ),
+    ] {
+        let server = MockServer::start().await;
+        instabox_provider(&server).await;
+        agentbox(instabox_config(&server))
+            .with_network(policy)
+            .run("python main.py".into(), files(), None, 30)
+            .await
+            .unwrap();
+        let body: Value = requests(&server, "POST", "/v1/machines").await[0]
+            .body_json()
+            .unwrap();
+        assert_eq!(
+            body["networkPolicy"],
+            json!({"outbound": "restricted", "allowDomains": domains, "allowCidrs": cidrs})
+        );
+    }
+}
+
+#[tokio::test]
+async fn instabox_two_phase_network_lock_runs_between_setup_and_command() {
+    let server = MockServer::start().await;
+    instabox_provider(&server).await;
+    let agent = agentbox(instabox_config(&server));
+    let res = airgap::tools::sandbox::run(
+        &agent,
+        two_phase_request(Some("pip install -r requirements.txt"), Some(true)),
+        30,
+    )
+    .await
+    .unwrap();
+    assert!(res.execution.passed);
+    assert!(res.checks.network_locked_for_run);
+
+    let locks = requests(&server, "PATCH", &box_path("")).await;
+    assert_eq!(locks.len(), 1);
+    assert_eq!(header(&locks[0], "x-api-key"), "instabox-test-key");
+    let body: Value = locks[0].body_json().unwrap();
+    assert_eq!(
+        body,
+        json!({"networkPolicy": {"outbound": "restricted", "allowDomains": [], "allowCidrs": []}})
+    );
+    let order: Vec<_> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == box_path("/exec") || r.method.as_str() == "PATCH")
+        .map(|r| r.method.to_string())
+        .collect();
+    assert_eq!(order, ["POST", "POST", "PATCH", "POST"]);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn instabox_refused_network_lock_never_runs_the_command() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .and(path(box_path("")))
+        .respond_with(instabox_error(403, "missing_scope"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let agent = agentbox(instabox_config(&server));
+    let error = airgap::tools::sandbox::run(
+        &agent,
+        two_phase_request(Some("pip install ."), Some(true)),
+        30,
+    )
+    .await
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(error.contains("PATCH /v1/machines/..."), "{error}");
+    assert_eq!(
+        instabox_commands(&server).await.len(),
+        2,
+        "workspace setup and the setup command only"
+    );
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn instabox_long_command_runs_detached_and_reports_its_own_exit_code() {
+    let server = MockServer::start().await;
+    instabox_provider(&server).await;
+    let execution = agentbox(instabox_config(&server))
+        .run("cargo test".into(), files(), None, 700)
+        .await
+        .unwrap();
+    assert_eq!(execution.exit_code, 4);
+    assert_eq!(execution.stdout, "job out\n");
+    assert_eq!(execution.stderr, "job err");
+
+    let commands = instabox_commands(&server).await;
+    let expected = [
+        "airgap-input.tar.gz",
+        "setsid",
+        "echo running",
+        "echo running",
+        "/err >&2",
+        "rm -rf /root/tmp/airgap-job-",
+    ];
+    assert_eq!(commands.len(), expected.len(), "{commands:#?}");
+    for (command, expected) in commands.iter().zip(expected) {
+        assert!(command.contains(expected), "{expected}: {command}");
+    }
+    for request in requests(&server, "POST", &box_path("/exec")).await {
+        let body: Value = request.body_json().unwrap();
+        assert!(body["timeoutSeconds"].as_u64().unwrap() <= 600);
+    }
+}
+
+#[tokio::test]
+async fn instabox_box_that_fails_to_boot_is_deleted() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/operations/op_create"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": "op_create", "machineId": BOX, "state": "failed",
+            "error": {"code": "no_capacity", "message": "remote text"},
+        })))
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let error = agentbox(instabox_config(&server))
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("code=no_capacity"), "{error}");
+    assert!(!error.contains("remote text"), "{error}");
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn instabox_cancel_while_booting_deletes_the_box() {
+    let server = MockServer::start().await;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let trigger = cancel.clone();
+    Mock::given(method("GET"))
+        .and(path("/v1/operations/op_create"))
+        .respond_with(move |_: &Request| {
+            trigger.cancel();
+            ResponseTemplate::new(200)
+                .set_delay(std::time::Duration::from_secs(20))
+                .set_body_json(json!({"id": "op_create", "machineId": BOX, "state": "running"}))
+        })
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let agent = agentbox(instabox_config(&server)).with_cancel(cancel);
+    let error = agent
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cancelled"), "{error}");
+    assert!(instabox_commands(&server).await.is_empty());
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn instabox_cancel_during_the_create_request_deletes_the_box() {
+    let server = MockServer::start().await;
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let trigger = cancel.clone();
+    Mock::given(method("POST"))
+        .and(path("/v1/machines"))
+        .respond_with(move |_: &Request| {
+            trigger.cancel();
+            ResponseTemplate::new(202)
+                .set_delay(std::time::Duration::from_secs(1))
+                .set_body_json(json!({"id": "op_create", "machineId": BOX, "state": "queued"}))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let agent = agentbox(instabox_config(&server)).with_cancel(cancel);
+    let error = agent
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cancelled"), "{error}");
+    for _ in 0..100 {
+        if !instabox_deletes(&server).await.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
+    assert!(instabox_commands(&server).await.is_empty());
+    agent.shutdown().await;
+}
+
+#[tokio::test]
+async fn instabox_delete_retries_conflicts_and_warns_when_refused() {
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path(box_path("")))
+        .respond_with(instabox_error(409, "operation_conflict"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let execution = agentbox(instabox_config(&server))
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert!(execution.cleanup_warning.is_none());
+    let deletes = instabox_deletes(&server).await;
+    assert_eq!(deletes.len(), 2);
+    assert_ne!(
+        header(&deletes[0], "idempotency-key"),
+        header(&deletes[1], "idempotency-key")
+    );
+
+    let server = MockServer::start().await;
+    Mock::given(method("DELETE"))
+        .and(path(box_path("")))
+        .respond_with(instabox_error(403, "missing_scope"))
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let execution = agentbox(instabox_config(&server))
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert!(execution.passed);
+    assert!(execution
+        .cleanup_warning
+        .as_deref()
+        .is_some_and(|warning| warning.contains("remote cleanup failed")));
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn instabox_refused_create_explains_the_fix_without_remote_text() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/machines"))
+        .respond_with(instabox_error(403, "card_required"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let error = agentbox(instabox_config(&server))
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("payment card"), "{error}");
+    assert!(!error.contains("remote"), "{error}");
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn instabox_retries_create_with_one_key_but_never_repeats_a_command() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/machines"))
+        .respond_with(instabox_error(503, "unavailable"))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(box_path("/exec")))
+        .respond_with(instabox_error(503, "guest_unreachable"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let error = agentbox(instabox_config(&server))
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("/exec returned HTTP 503"), "{error}");
+    let created = requests(&server, "POST", "/v1/machines").await;
+    assert_eq!(created.len(), 2);
+    assert_eq!(
+        header(&created[0], "idempotency-key"),
+        header(&created[1], "idempotency-key")
+    );
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
 }

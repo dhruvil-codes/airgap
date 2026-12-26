@@ -4,6 +4,10 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+### Added
+
+- Optional InstaBox backend: `AIRGAP_SANDBOX_BACKEND=instabox` with `INSTABOX_API_KEY` (optional `AIRGAP_INSTABOX_TEMPLATE`, `INSTABOX_API_URL`). It runs commands in InstaBox Firecracker microVMs and supports kept sandboxes, `"none"`, domain and CIDR allowlists, the two-phase network lock, cost estimates, `airgap doctor` and `X-InstaBox-API-Key` in `airgap serve`. Tested against a mocked InstaBox API, not yet against the live service. AgentBox stays the default.
+
 ## [0.4.0] - 2026-12-20
 
 You can now inspect files in a kept sandbox and review a diff without running it. The CLI adds a terminal menu, local self-tests and repository scanning. There are 12 MCP tools and 10 sandbox backends. Docker and Podman share a kernel with the host. SSH direct mode runs as the remote user without isolation.

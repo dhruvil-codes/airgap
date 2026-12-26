@@ -365,6 +365,7 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
             ("VERCEL_TOKEN", &config.vercel_token),
             ("VERCEL_TEAM_ID", &config.vercel_team_id),
             ("VERCEL_PROJECT_ID", &config.vercel_project_id),
+            ("INSTABOX_API_KEY", &config.instabox_key),
         ] {
             if let Some(value) = value {
                 discovered.insert(name.into(), value.clone().into());
@@ -395,6 +396,12 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
     {
         discovered.insert("AIRGAP_SSH_MODE".into(), config.ssh_mode.name().into());
     }
+    if config.instabox_template != crate::config::DEFAULT_INSTABOX_TEMPLATE {
+        discovered.insert(
+            "AIRGAP_INSTABOX_TEMPLATE".into(),
+            config.instabox_template.clone().into(),
+        );
+    }
     if config.e2b_template != crate::config::DEFAULT_E2B_TEMPLATE {
         discovered.insert(
             "AIRGAP_E2B_TEMPLATE".into(),
@@ -423,6 +430,11 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
             "GMI_MAAS_BASE_URL",
             &config.maas_base_url,
             crate::config::DEFAULT_MAAS_BASE_URL,
+        ),
+        (
+            "INSTABOX_API_URL",
+            &config.instabox_api_url,
+            crate::config::DEFAULT_INSTABOX_API_URL,
         ),
     ] {
         if value != default {

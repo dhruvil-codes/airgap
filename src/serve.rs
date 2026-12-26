@@ -46,6 +46,7 @@ pub const HEADER_BLAXEL_WORKSPACE: &str = "x-blaxel-workspace";
 pub const HEADER_VERCEL_TOKEN: &str = "x-vercel-token";
 pub const HEADER_VERCEL_TEAM_ID: &str = "x-vercel-team-id";
 pub const HEADER_VERCEL_PROJECT_ID: &str = "x-vercel-project-id";
+pub const HEADER_INSTABOX_API_KEY: &str = "x-instabox-api-key";
 pub const HEADER_GITHUB_TOKEN: &str = "x-github-token";
 
 /// 16 MiB body cap: covers Airgap's 8 MiB file snapshot ceiling plus JSON framing overhead.
@@ -53,7 +54,7 @@ const MAX_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HEADER_CREDENTIAL_LEN: usize = 4096;
 
 const CORS_ALLOW_METHODS: &str = "GET, POST, DELETE, OPTIONS";
-const CORS_ALLOW_HEADERS: &str = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, X-Airgap-Backend, X-GMI-AgentBox-Key, X-GMI-MaaS-Key, X-GMI-API-Key, X-E2B-API-Key, X-Daytona-API-Key, X-Runloop-API-Key, X-Blaxel-API-Key, X-Blaxel-Workspace, X-Vercel-Token, X-Vercel-Team-Id, X-Vercel-Project-Id, X-GitHub-Token";
+const CORS_ALLOW_HEADERS: &str = "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID, X-Airgap-Backend, X-GMI-AgentBox-Key, X-GMI-MaaS-Key, X-GMI-API-Key, X-E2B-API-Key, X-Daytona-API-Key, X-Runloop-API-Key, X-Blaxel-API-Key, X-Blaxel-Workspace, X-Vercel-Token, X-Vercel-Team-Id, X-Vercel-Project-Id, X-InstaBox-API-Key, X-GitHub-Token";
 const CORS_EXPOSE_HEADERS: &str = "Mcp-Session-Id, Mcp-Protocol-Version";
 
 // Do not derive Debug: holds server bearer auth keys.
@@ -289,13 +290,14 @@ pub fn print_help() {
            --json-response               Prefer JSON responses in stateless mode\n\
            -h, --help                    Show this help message\n\n\
          BYOK request headers (when --allow-byok or --require-byok is enabled):\n\
-           X-Airgap-Backend              Cloud backend: agentbox, e2b, daytona, runloop, blaxel, vercel\n\
+           X-Airgap-Backend              Cloud backend: agentbox, e2b, daytona, runloop, blaxel, vercel, instabox\n\
            X-GMI-AgentBox-Key / X-GMI-MaaS-Key / X-GMI-API-Key\n\
            X-E2B-API-Key\n\
            X-Daytona-API-Key\n\
            X-Runloop-API-Key\n\
            X-Blaxel-API-Key / X-Blaxel-Workspace\n\
            X-Vercel-Token / X-Vercel-Team-Id / X-Vercel-Project-Id\n\
+           X-InstaBox-API-Key\n\
            X-GitHub-Token\n\n\
          Environment variables:\n\
            AIRGAP_AUTH_KEY               Single bearer token\n\
@@ -552,6 +554,7 @@ async fn auth_and_tenant_middleware(
         vercel_token: byok.vercel_token,
         vercel_team_id: byok.vercel_team_id,
         vercel_project_id: byok.vercel_project_id,
+        instabox_key: byok.instabox_key,
         maas_key: byok.maas_key,
         github_token: byok.github_token,
         require_byok: state.require_byok,
@@ -622,6 +625,7 @@ struct ByokCredentials {
     vercel_token: Option<String>,
     vercel_team_id: Option<String>,
     vercel_project_id: Option<String>,
+    instabox_key: Option<String>,
     maas_key: Option<String>,
     github_token: Option<String>,
 }
@@ -630,7 +634,7 @@ impl ByokCredentials {
     /// Returns a domain-separated hash of all supplied cloud compute credentials so callers
     /// bringing keys for different providers or accounts receive distinct tenant identities.
     fn compute_fingerprint(&self) -> Option<String> {
-        let fields: [(&str, Option<&str>); 9] = [
+        let fields: [(&str, Option<&str>); 10] = [
             ("agentbox", self.agentbox_key.as_deref()),
             ("e2b", self.e2b_key.as_deref()),
             ("daytona", self.daytona_key.as_deref()),
@@ -640,6 +644,7 @@ impl ByokCredentials {
             ("vercel", self.vercel_token.as_deref()),
             ("vercel-team", self.vercel_team_id.as_deref()),
             ("vercel-project", self.vercel_project_id.as_deref()),
+            ("instabox", self.instabox_key.as_deref()),
         ];
         if fields.iter().all(|(_, value)| value.is_none()) {
             return None;
@@ -663,11 +668,11 @@ fn extract_byok_headers(
     let explicit_backend = match read_credential_header(headers, HEADER_AIRGAP_BACKEND)? {
         Some(raw) => {
             let parsed = Backend::parse(&raw).map_err(|_| {
-                "invalid X-Airgap-Backend header; must be agentbox, e2b, daytona, runloop, blaxel or vercel"
+                "invalid X-Airgap-Backend header; must be agentbox, e2b, daytona, runloop, blaxel, vercel or instabox"
             })?;
             if parsed.keyless() {
                 return Err(
-                    "X-Airgap-Backend only accepts cloud backends: agentbox, e2b, daytona, runloop, blaxel or vercel",
+                    "X-Airgap-Backend only accepts cloud backends: agentbox, e2b, daytona, runloop, blaxel, vercel or instabox",
                 );
             }
             Some(parsed)
@@ -688,6 +693,7 @@ fn extract_byok_headers(
     let vercel_token = read_credential_header(headers, HEADER_VERCEL_TOKEN)?;
     let vercel_team_id = read_credential_header(headers, HEADER_VERCEL_TEAM_ID)?;
     let vercel_project_id = read_credential_header(headers, HEADER_VERCEL_PROJECT_ID)?;
+    let instabox_key = read_credential_header(headers, HEADER_INSTABOX_API_KEY)?;
     let github_token = read_credential_header(headers, HEADER_GITHUB_TOKEN)?;
 
     let backend = match explicit_backend {
@@ -696,13 +702,14 @@ fn extract_byok_headers(
             // Infer the cloud backend when the caller sends exactly one single-provider
             // compute key without X-Airgap-Backend; X-GMI-API-Key is excluded because it
             // also serves MaaS inference on servers whose default compute backend is not AgentBox.
-            let candidates: [(Backend, bool); 6] = [
+            let candidates: [(Backend, bool); 7] = [
                 (Backend::AgentBox, explicit_agentbox_key.is_some()),
                 (Backend::E2b, e2b_key.is_some()),
                 (Backend::Daytona, daytona_key.is_some()),
                 (Backend::Runloop, runloop_key.is_some()),
                 (Backend::Blaxel, blaxel_key.is_some()),
                 (Backend::Vercel, vercel_token.is_some()),
+                (Backend::InstaBox, instabox_key.is_some()),
             ];
             let mut inferred = None;
             for (candidate, present) in candidates {
@@ -730,6 +737,7 @@ fn extract_byok_headers(
         vercel_token,
         vercel_team_id,
         vercel_project_id,
+        instabox_key,
         maas_key,
         github_token,
     })

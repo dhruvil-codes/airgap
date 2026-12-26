@@ -71,7 +71,8 @@ pub struct SandboxRequest {
     /// Private, loopback and cloud metadata destinations are rejected unless the server sets
     /// AIRGAP_ALLOW_PRIVATE_EGRESS=1.
     /// GMI AgentBox, Apple and SSH direct mode support only "open"; Docker, Podman and SSH docker
-    /// mode support "open" and "none"; E2B, Daytona, Runloop, Blaxel and Vercel support all three.
+    /// mode support "open" and "none"; E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox support
+    /// all three.
     /// A backend that cannot enforce the policy fails the call instead of running with open network.
     pub network: Option<NetworkPolicy>,
     /// Cap on returned characters per output stream (1000..=1000000, default 20000). Longer output
@@ -101,7 +102,7 @@ pub struct SandboxRequest {
     /// Block all outbound internet (`network: "none"`) after `setup_command` succeeds and
     /// before `command` runs. Requires `setup_command` and cannot be combined with
     /// `sandbox_id`. Enforced at the hypervisor or container engine layer on E2B, Daytona,
-    /// Vercel, Docker, Podman (netavark) and SSH docker mode; unsupported backends fail
+    /// Vercel, InstaBox, Docker, Podman (netavark) and SSH docker mode; unsupported backends fail
     /// closed before starting a sandbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_network_after_setup: Option<bool>,
