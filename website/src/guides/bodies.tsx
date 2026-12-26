@@ -3601,7 +3601,7 @@ npm test --ignore-scripts  # test reads the old A and passes.`}</Cmd>
           airgap 0.4.0 supports Vercel, E2B, Daytona and Blaxel directly. The default is{" "}
           <a href="https://www.gmicloud.ai/en/blog/agentbox-v2-one-agent-ran-47-trending-github-repos-in-47-sandboxes">GMI AgentBox</a>,
           which lists Medium at $0.17 per hour. Check your account balance before running a job.{" "}
-          <a href="https://github.com/dhruvil-codes/airgap/pull/60">InstaBox support</a> is still in review.
+          <a href="https://github.com/dhruvil-codes/airgap/pull/60">InstaBox support</a> requires a source build and is not included in 0.4.0.
         </p>
         <p>
           For example, set {c("DAYTONA_API_KEY")} privately in the environment that starts your MCP server.

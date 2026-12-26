@@ -396,7 +396,8 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
     {
         discovered.insert("AIRGAP_SSH_MODE".into(), config.ssh_mode.name().into());
     }
-    if config.instabox_template != crate::config::DEFAULT_INSTABOX_TEMPLATE {
+    let instabox = config.backend == crate::config::Backend::InstaBox;
+    if instabox || config.instabox_template != crate::config::DEFAULT_INSTABOX_TEMPLATE {
         discovered.insert(
             "AIRGAP_INSTABOX_TEMPLATE".into(),
             config.instabox_template.clone().into(),
@@ -437,7 +438,7 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
             crate::config::DEFAULT_INSTABOX_API_URL,
         ),
     ] {
-        if value != default {
+        if value != default || (instabox && name == "INSTABOX_API_URL") {
             discovered.insert(name.into(), value.clone().into());
         }
     }

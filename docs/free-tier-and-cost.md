@@ -28,12 +28,13 @@ When you want hardware-isolated cloud Linux microVMs so untrusted code never sha
   - Small (1 vCPU, 2 GiB): `$0.0861/hour` (billed per minute)
   - Medium (2 vCPU, 4 GiB — airgap default): `$0.17/hour` (~`$0.0028/minute`)
   - Large (4 vCPU, 8 GiB): `$0.34/hour`
-  - **Idle cost:** `$0` — one-shot sandboxes are deleted immediately on command exit, and kept sandboxes auto-delete on idle timeout (`keep_alive_secs`) or after at most 1 hour.
+
+**Idle time:** airgap requests deletion after a one-shot run. Providers may bill for time between commands in a kept sandbox, which run estimates and budget checks exclude. Close it with `airgap_sandbox_close` when done. Otherwise airgap requests deletion on idle timeout (`keep_alive_secs`) or after one hour. Check the provider dashboard if cleanup fails.
 
 ## Typical monthly cost examples (GMI Medium)
 
 - **100 two-minute test runs / month:** ~200 billed minutes = **~$0.57/month**.
 - **20 ten-minute PR checks / week (~800 min/month):** **~$2.27/month**.
-- **Under-$10/month solo Cursor / Claude Code budget:** Covers over 58 hours of active cloud microVM execution per month with `$0` seat fee and `$0` weekend idle billing.
+- **$10 monthly budget:** About 58 hours of billed GMI Medium time, including any billable idle time.
 
 For full breakdowns and comparisons against Daytona, Modal, and GitHub Actions, see [https://www.useairgap.dev/guides/free-mcp-sandbox-claude-cursor](https://www.useairgap.dev/guides/free-mcp-sandbox-claude-cursor) and [https://www.useairgap.dev/guides/sandbox-cost](https://www.useairgap.dev/guides/sandbox-cost).

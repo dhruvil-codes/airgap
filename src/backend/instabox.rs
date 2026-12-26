@@ -677,7 +677,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
         .await;
         let wait = match sent {
             Ok(response) => {
-                if !delete_failed(client, config, response, deadline).await {
+                if !delete_failed(client, config, response, deadline).await? {
                     return Ok(());
                 }
                 Duration::from_secs(1)
@@ -704,25 +704,26 @@ async fn delete_failed(
     config: &Config,
     response: Response,
     deadline: Instant,
-) -> bool {
-    let Ok(accepted) = json_body(response, "DELETE /v1/machines/...").await else {
-        return false;
-    };
-    let Some(id) = accepted["id"].as_str().filter(|id| valid_token(id)) else {
-        return false;
-    };
+) -> Result<bool> {
+    let accepted = json_body(response, "DELETE /v1/machines/...").await?;
+    let id = accepted["id"]
+        .as_str()
+        .filter(|id| valid_token(id))
+        .context("InstaBox delete returned no valid operation ID")?;
     let until = deadline.min(Instant::now() + Duration::from_secs(12));
     let wait = async {
         loop {
             match operation(client, config, id, 5).await {
-                Ok(state) if state["state"] == "failed" => return true,
-                Ok(state) if state["state"] == "succeeded" => return false,
+                Ok(state) if state["state"] == "failed" => return Ok(true),
+                Ok(state) if state["state"] == "succeeded" => return Ok(false),
                 Ok(_) => tokio::time::sleep(Duration::from_millis(250)).await,
-                Err(_) => return false,
+                Err(error) => return Err(error.describe("GET /v1/operations/...")),
             }
         }
     };
-    tokio::time::timeout_at(until, wait).await.unwrap_or(false)
+    tokio::time::timeout_at(until, wait)
+        .await
+        .context("InstaBox delete not confirmed before timeout")?
 }
 
 /// True when the API accepts the key.
