@@ -1193,3 +1193,20 @@ impl AgentBox {
         bail!("GMI AgentBox DELETE /tasks/...: retries exhausted")
     }
 }
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+
+    #[test]
+    fn configured_keys_cover_overlapping_spans() {
+        let mut config = Config::from_values(Default::default()).unwrap();
+        config.agentbox_key = Some("first-key".into());
+        config.instabox_key = Some("first-key-long".into());
+        config.maas_key = Some("long-tail".into());
+        let agent = AgentBox::new(Client::new(), Arc::new(config));
+        let (text, count) = agent.sanitize_with_count("first-key-long-tail first-key");
+        assert_eq!(text, "[REDACTED] [REDACTED]");
+        assert_eq!(count, 2);
+    }
+}

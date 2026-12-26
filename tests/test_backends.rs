@@ -2138,6 +2138,22 @@ async fn instabox_cancel_during_the_create_request_deletes_the_box() {
 }
 
 #[tokio::test]
+async fn instabox_warns_when_delete_cannot_be_confirmed() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/operations/op_delete"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    instabox_provider(&server).await;
+    let execution = agentbox(instabox_config(&server))
+        .run("true".into(), files(), None, 30)
+        .await
+        .unwrap();
+    assert!(execution.cleanup_warning.is_some());
+}
+
+#[tokio::test]
 async fn instabox_delete_retries_conflicts_and_warns_when_refused() {
     let server = MockServer::start().await;
     Mock::given(method("DELETE"))

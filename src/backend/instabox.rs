@@ -738,6 +738,29 @@ mod tests {
     use super::*;
     use crate::network::NetworkAllowlist;
 
+    #[tokio::test]
+    async fn stalled_poll_respects_job_deadline() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+            .mount(&server)
+            .await;
+        let mut config = Config::from_values(Default::default()).unwrap();
+        config.instabox_api_url = server.uri();
+        config.instabox_key = Some("test-key".into());
+        let sandbox = SandboxHandle {
+            id: "box".into(),
+            token: None,
+            endpoint: None,
+        };
+        let client = Client::new();
+        let job = follow_job(&client, &config, &sandbox, "/job", Instant::now(), 1);
+        let result = tokio::time::timeout(Duration::from_secs(3), job)
+            .await
+            .expect("poll outlived command deadline");
+        assert!(result.is_err_and(|err| err.to_string().contains("deadline")));
+    }
+
     #[test]
     fn network_policy_maps_open_none_domains_and_cidrs() {
         assert!(network_policy(&NetworkPolicy::default()).unwrap().is_none());

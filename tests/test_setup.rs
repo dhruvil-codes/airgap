@@ -509,6 +509,23 @@ fn setup_keeps_cloud_credentials_in_user_configs_only() {
 }
 
 #[test]
+fn instabox_defaults_replace_stale_editor_overrides() {
+    let config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "instabox".into(),
+    )]))
+    .unwrap();
+    for user in [true, false] {
+        let old = json!({"mcpServers":{"airgap":{"env":{"AIRGAP_INSTABOX_TEMPLATE":"old","INSTABOX_API_URL":"https://old.invalid","KEEP":"ok"}}}});
+        let new = setup::merge_config(old, "mcpServers", &config, "airgap", user).unwrap();
+        let env = &new["mcpServers"]["airgap"]["env"];
+        assert_eq!(env["AIRGAP_INSTABOX_TEMPLATE"], config.instabox_template);
+        assert_eq!(env["INSTABOX_API_URL"], config.instabox_api_url);
+        assert_eq!(env["KEEP"], "ok");
+    }
+}
+
+#[test]
 fn missing_keys_do_not_erase_existing_editor_credentials() {
     let config = Config::from_values(BTreeMap::new()).unwrap();
     let old = json!({"mcpServers":{"airgap":{"env":{"GMI_MAAS_API_KEY":"existing"}}}});
