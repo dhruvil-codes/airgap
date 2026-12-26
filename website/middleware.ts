@@ -45,6 +45,7 @@ export const config = {
     "/guides/npm-test-ignore-scripts",
     "/guides/git-worktrees-share-ports",
     "/guides/claude-code-sandbox",
+    "/guides/free-cloud-sandboxes-ai-agents",
     "/about",
     "/contact",
     "/privacy",

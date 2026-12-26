@@ -213,6 +213,10 @@
       "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/claude-code-sandbox>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
     },
     {
+      "source": "/guides/free-cloud-sandboxes-ai-agents.md",
+      "headers": [{ "key": "Link", "value": "<https://www.useairgap.dev/guides/free-cloud-sandboxes-ai-agents>; rel=\"canonical\", </.well-known/ard.json>; rel=\"ard\"; type=\"application/ard+json\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </openapi.json>; rel=\"service-desc\"; type=\"application/openapi+json\", </.well-known/mcp.json>; rel=\"mcp\"; type=\"application/json\", </sitemap.xml>; rel=\"sitemap\"; type=\"application/xml\"" }]
+    },
+    {
       "source": "/(llms|llms-full)\\.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
