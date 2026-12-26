@@ -649,28 +649,24 @@ export const GUIDE_META: GuideMeta[] = [
   {
     slug: "free-cloud-sandboxes-ai-agents",
     group: "compare",
-    title: "Free cloud sandboxes for AI coding agents (2026): verified free tiers and credits",
+    title: "Free cloud sandboxes for AI coding agents: which limits reset?",
     seoTitle: "Free Cloud Sandboxes for AI Coding Agents",
-    card: "E2B, Daytona, Blaxel, Vercel, InstaBox, Freestyle and more, checked on 26 December 2026.",
-    summary: "Which sandbox providers let you run an agent's code for $0: recurring monthly allowances and one-time credits across E2B, Daytona, Blaxel, Vercel, InstaBox, Freestyle, Modal, Upstash Box, Fly.io and Cloudflare, with card requirements and the catches.",
-    metaDescription: "Verified free sandbox tiers for AI agents: E2B, Daytona, Vercel, InstaBox, Blaxel, Freestyle, Modal, Upstash Box, Fly.io and Cloudflare (Dec 2026).",
+    card: "Five CPU hours can cover 600 test runs. Leave the boxes open and memory runs out first.",
+    summary: "Compare monthly quotas with trial credits, check who asks for a card and estimate how many builds fit before the next reset.",
+    metaDescription: "Compare free cloud sandboxes for AI agents, including Vercel, E2B, Daytona and Freestyle. See how CPU time, memory and card checks affect your choice.",
     related: ["sandbox-cost", "free-mcp-sandbox-claude-cursor", "alternatives-to-e2b-daytona-claude-code-sandbox", "airgap-vs-e2b"],
     faq: [
       {
-        q: "Is there a free cloud sandbox for running AI agent code?",
-        a: "Yes. E2B gives a $100 one-time credit, Daytona $200 and Blaxel up to $200. Recurring free allowances include Freestyle (200 vCPU-hours a month), Vercel Sandbox (5 hours of Active CPU a month), InstaBox (one free machine with 4 vCPU / 8 GiB) and Upstash Box (5 CPU hours a month). Checked 26 December 2026.",
+        q: "Which cloud sandbox can I try without a credit card?",
+        a: "Daytona says its trial needs no card. Fly.io offers $1 without a card. E2B may require a $5 verification payment on some accounts.",
       },
       {
-        q: "Which free sandboxes need no credit card?",
-        a: "E2B (some accounts are asked for a $5 verification payment added back as credits), Daytona, Blaxel, Freestyle, Vercel Hobby, Upstash Box and Cloudflare Workers need no card. InstaBox may ask for a card, Fly.io's $5 monthly allowance requires one, and Modal bills beyond its included $30 a month.",
+        q: "Does E2B give me $100 every month?",
+        a: "No. The Hobby credit is a one-time grant. For a recurring allowance, compare Vercel Sandbox Hobby with Freestyle Free.",
       },
       {
-        q: "Do free sandbox tiers expire?",
-        a: "One-time credits do not renew: once E2B's $100 or Daytona's $200 is spent, paid billing starts. Recurring allowances reset every month or day (Freestyle, Vercel, InstaBox, Upstash Box, Modal, Cloudflare), so they stay free inside the limit. Any provider can change its free tier; Runloop ended its standalone API in November 2026.",
-      },
-      {
-        q: "Can airgap use these free tiers?",
-        a: "Yes for the cloud backends airgap supports today: set AIRGAP_SANDBOX_BACKEND to e2b, daytona, blaxel or vercel with your own key, and the provider bills your account inside its free allowance first. airgap itself is free and open source, and its local manifest audit, injection heuristics, secret redaction and Docker trial backend need no key at all.",
+        q: "Can a sandbox cost money while it waits?",
+        a: "Yes. Vercel excludes time waiting for I/O from active CPU, but provisioned memory still counts. Check both limits before keeping a sandbox open between runs.",
       },
     ],
     updated: "2026-12-26",
