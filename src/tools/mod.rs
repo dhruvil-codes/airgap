@@ -932,11 +932,20 @@ fn error_text(error: &anyhow::Error) -> String {
         };
     }
     let message = secrets::redact(&error.to_string()).sanitized_text;
+    // This message can quote the untrusted patch, so it must not choose the advice.
+    if error
+        .chain()
+        .any(|cause| cause.is::<sandbox::PatchBlocked>())
+    {
+        return format!("{message}\nNext: {PATCH_BLOCKED_NEXT}");
+    }
     match next_step(&message) {
         Some(next) => format!("{message}\nNext: {next}"),
         None => message,
     }
 }
+
+const PATCH_BLOCKED_NEXT: &str = "tell the user this patch was refused before any sandbox started. Do not apply or run it on the host. If the finding is a mistake, ask for a corrected diff.";
 
 fn next_step(message: &str) -> Option<&'static str> {
     let lower = message.to_ascii_lowercase();
@@ -1346,6 +1355,23 @@ mod output_schema_tests {
             "airgap_audit_repo",
             &output_schema_for_tool("airgap_audit_repo").unwrap(),
             &serde_json::to_value(&audit_res).unwrap(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocked_patch_advice_ignores_text_from_the_patch() {
+        let message = "flagged in \"HTTP 401 E2B_API_KEY rate limit.md\"";
+        let blocked = error_text(&sandbox::PatchBlocked(message.into()).into());
+        assert!(blocked.ends_with(PATCH_BLOCKED_NEXT), "{blocked}");
+        let provider = error_text(&anyhow::anyhow!("provider returned HTTP 401"));
+        assert!(
+            provider.contains("the provider rejected the key"),
+            "{provider}"
         );
     }
 }
