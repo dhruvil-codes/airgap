@@ -586,16 +586,17 @@ async fn follow_job(
     seconds: u64,
 ) -> Result<RawOutput> {
     let limit = Duration::from_secs(seconds);
+    let deadline = started + limit;
     let mut failures = 0;
     let code: i32 = loop {
         let left = limit.saturating_sub(started.elapsed()).as_secs() + 1;
         let poll = poll_script(job, left.min(POLL_EXEC_SECS));
-        let polled = tokio::time::timeout(
-            Duration::from_secs(left + 10),
+        let polled = tokio::time::timeout_at(
+            deadline,
             exec(client, config, sandbox, &poll, CONTROL_EXEC_SECS),
         )
         .await
-        .unwrap_or_else(|_| Err(deadline_error(seconds)));
+        .map_err(|_| deadline_error(seconds))?;
         match polled {
             Ok(output) => {
                 failures = 0;
@@ -613,7 +614,8 @@ async fn follow_job(
             Err(error) if failures >= MAX_POLL_FAILURES => return Err(error),
             Err(_) => {
                 failures += 1;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep_until(deadline.min(Instant::now() + Duration::from_secs(2)))
+                    .await;
             }
         }
         if started.elapsed() >= limit {

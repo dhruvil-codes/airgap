@@ -1122,9 +1122,7 @@ impl AgentBox {
     /// Redacts configured provider keys and pattern-matched secrets, returning the sanitized
     /// text and total number of redactions applied.
     pub(crate) fn sanitize_with_count(&self, text: &str) -> (String, usize) {
-        let mut output = text.to_owned();
-        let mut key_hits = 0usize;
-        for key in [
+        let keys = [
             &self.config.agentbox_key,
             &self.config.e2b_key,
             &self.config.daytona_key,
@@ -1137,13 +1135,38 @@ impl AgentBox {
         ]
         .into_iter()
         .flatten()
-        {
-            if !key.is_empty() && output.contains(key.as_str()) {
-                let count = output.matches(key.as_str()).count();
-                key_hits = key_hits.saturating_add(count);
-                output = output.replace(key.as_str(), "[REDACTED]");
-            }
+        .filter(|key| !key.is_empty() && text.contains(key.as_str()))
+        .collect::<Vec<_>>();
+        if keys.is_empty() {
+            let redacted = redact(text);
+            return (redacted.sanitized_text, redacted.redacted_items_count);
         }
+        let Ok(matcher) = aho_corasick::AhoCorasick::new(keys) else {
+            return ("[REDACTED]".into(), 1);
+        };
+        // Matches arrive in end-offset order. Merge before replacing so one key
+        // cannot hide the start of another and leave its suffix in the output.
+        let mut spans = Vec::<(usize, usize)>::new();
+        for hit in matcher.find_overlapping_iter(text) {
+            let mut start = hit.start();
+            while let Some(&(previous, end)) = spans.last() {
+                if end <= start {
+                    break;
+                }
+                start = start.min(previous);
+                spans.pop();
+            }
+            spans.push((start, hit.end()));
+        }
+        let key_hits = spans.len();
+        let mut output = String::with_capacity(text.len());
+        let mut cursor = 0;
+        for (start, end) in spans {
+            output.push_str(&text[cursor..start]);
+            output.push_str("[REDACTED]");
+            cursor = end;
+        }
+        output.push_str(&text[cursor..]);
         let redacted = redact(&output);
         (
             redacted.sanitized_text,
