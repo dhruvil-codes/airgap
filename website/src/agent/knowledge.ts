@@ -13,6 +13,7 @@ export const BACKENDS = [
   { id: "runloop", isolation: "Runloop cloud Devbox", credentials: "RUNLOOP_API_KEY", network: filtered, lockAfterSetup: false },
   { id: "blaxel", isolation: "Blaxel cloud sandbox", credentials: "BL_API_KEY or BLAXEL_API_KEY", network: filtered, lockAfterSetup: false, note: "Hostnames only, no CIDRs." },
   { id: "vercel", isolation: "Vercel cloud microVM", credentials: "VERCEL_OIDC_TOKEN or VERCEL_TOKEN with VERCEL_PROJECT_ID and VERCEL_TEAM_ID or VERCEL_ORG_ID", network: filtered, lockAfterSetup: true },
+  { id: "instabox", isolation: "InstaBox cloud microVM", credentials: "INSTABOX_API_KEY", network: filtered, lockAfterSetup: true },
   { id: "docker", isolation: "Local container, shared kernel by default", credentials: "Local Docker engine, no API key", network: offline, lockAfterSetup: true },
   { id: "podman", isolation: "Local container, shared kernel by default", credentials: "Local Podman engine, no API key", network: offline, lockAfterSetup: true, note: "Locking after setup requires netavark." },
   { id: "apple", isolation: "Local lightweight VM", credentials: "Apple container CLI on macOS, no API key", network: open, lockAfterSetup: false },

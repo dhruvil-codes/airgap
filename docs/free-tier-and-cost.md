@@ -23,16 +23,18 @@ When you want hardware-isolated cloud Linux microVMs so untrusted code never sha
 - **Runloop backend (`AIRGAP_SANDBOX_BACKEND=runloop`):** Requires `RUNLOOP_API_KEY`. Billed per second (~$0.1584/hour for the default 1 vCPU / 2 GB devbox).
 - **Blaxel backend (`AIRGAP_SANDBOX_BACKEND=blaxel`):** Requires `BL_API_KEY` (or `BLAXEL_API_KEY`, plus `BL_WORKSPACE` if your key is not workspace-scoped). Billed per second (~$0.1656/hour for the default 4 GiB sandbox).
 - **Vercel Sandbox backend (`AIRGAP_SANDBOX_BACKEND=vercel`):** Requires `VERCEL_TOKEN` (with `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`) or `VERCEL_OIDC_TOKEN`. Billed per second on Active CPU ($0.128/vCPU-hour) plus provisioned memory ($0.0212/GiB-hour); airgap estimates up to ~$0.3408/hour for the default 2 vCPU / 4 GiB sandbox in `iad1`.
+- **InstaBox backend (`AIRGAP_SANDBOX_BACKEND=instabox`):** Requires `INSTABOX_API_KEY`. Compute is billed per second ($0.004/vCPU-hour plus $0.00225/GiB-hour, checked December 2026 at `https://instabox.sh/pricing`), so airgap estimates ~$0.034/hour for the default 4 vCPU / 8 GiB box. Plan fees, storage and egress past the plan allowance are extra and are not in the estimate.
 - **GMI Cloud AgentBox v2 backend (default):** Requires `GMI_AGENTBOX_API_KEY`. Published rates (checked December 2026 at `https://www.gmicloud.ai/en/models/agentbox`):
   - Small (1 vCPU, 2 GiB): `$0.0861/hour` (billed per minute)
   - Medium (2 vCPU, 4 GiB — airgap default): `$0.17/hour` (~`$0.0028/minute`)
   - Large (4 vCPU, 8 GiB): `$0.34/hour`
-  - **Idle cost:** `$0` — one-shot sandboxes are deleted immediately on command exit, and kept sandboxes auto-delete on idle timeout (`keep_alive_secs`) or after at most 1 hour.
+
+**Idle time:** airgap requests deletion after a one-shot run. Providers may bill for time between commands in a kept sandbox, which run estimates and budget checks exclude. Close it with `airgap_sandbox_close` when done. Otherwise airgap requests deletion on idle timeout (`keep_alive_secs`) or after one hour. Check the provider dashboard if cleanup fails.
 
 ## Typical monthly cost examples (GMI Medium)
 
 - **100 two-minute test runs / month:** ~200 billed minutes = **~$0.57/month**.
 - **20 ten-minute PR checks / week (~800 min/month):** **~$2.27/month**.
-- **Under-$10/month solo Cursor / Claude Code budget:** Covers over 58 hours of active cloud microVM execution per month with `$0` seat fee and `$0` weekend idle billing.
+- **$10 monthly budget:** About 58 hours of billed GMI Medium time, including any billable idle time.
 
 For full breakdowns and comparisons against Daytona, Modal, and GitHub Actions, see [https://www.useairgap.dev/guides/free-mcp-sandbox-claude-cursor](https://www.useairgap.dev/guides/free-mcp-sandbox-claude-cursor) and [https://www.useairgap.dev/guides/sandbox-cost](https://www.useairgap.dev/guides/sandbox-cost).

@@ -10,6 +10,7 @@ pub mod blaxel;
 pub mod daytona;
 pub mod docker;
 pub mod e2b;
+pub mod instabox;
 pub mod runloop;
 pub mod ssh;
 pub mod vercel;
@@ -72,7 +73,7 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
         && !network.is_open()
     {
         bail!(
-            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, runloop, blaxel, vercel, docker, podman, ssh (docker mode); allowlist e2b, daytona, runloop, blaxel, vercel. Use AIRGAP_SSH_MODE=docker or omit network.",
+            "AIRGAP_SSH_MODE=direct cannot enforce a network policy, so network {} was refused (backend ssh). Backends that enforce each mode: \"open\" all backends; \"none\" e2b, daytona, runloop, blaxel, vercel, instabox, docker, podman, ssh (docker mode); allowlist e2b, daytona, runloop, blaxel, vercel, instabox. Use AIRGAP_SSH_MODE=docker or omit network.",
             network.describe()
         );
     }
@@ -83,9 +84,12 @@ pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
 /// already-running sandbox between Phase 1 (install/setup) and Phase 2 (run/test).
 pub fn check_two_phase_network(config: &Config) -> Result<()> {
     let supported = match config.backend {
-        Backend::E2b | Backend::Daytona | Backend::Vercel | Backend::Docker | Backend::Podman => {
-            true
-        }
+        Backend::E2b
+        | Backend::Daytona
+        | Backend::Vercel
+        | Backend::InstaBox
+        | Backend::Docker
+        | Backend::Podman => true,
         Backend::Ssh => config.ssh_mode == ssh::SshMode::Docker,
         Backend::AgentBox | Backend::Runloop | Backend::Blaxel | Backend::Apple => false,
     };
@@ -93,7 +97,7 @@ pub fn check_two_phase_network(config: &Config) -> Result<()> {
         return Ok(());
     }
     bail!(
-        "two-phase network lockdown is not supported by backend {} (or AIRGAP_SSH_MODE=direct). Backends that can block outbound internet on a running sandbox after setup: e2b, daytona, vercel, docker, podman (netavark) and ssh (docker mode). Switch AIRGAP_SANDBOX_BACKEND to one of them, or disable network locking.",
+        "two-phase network lockdown is not supported by backend {} (or AIRGAP_SSH_MODE=direct). Backends that can block outbound internet on a running sandbox after setup: e2b, daytona, vercel, instabox, docker, podman (netavark) and ssh (docker mode). Switch AIRGAP_SANDBOX_BACKEND to one of them, or disable network locking.",
         config.backend.name()
     )
 }
@@ -105,6 +109,7 @@ pub async fn lock_network(client: &Client, config: &Config, sandbox: &SandboxHan
         Backend::E2b => e2b::lock_network(client, config, sandbox).await,
         Backend::Daytona => daytona::lock_network(client, config, sandbox).await,
         Backend::Vercel => vercel::lock_network(client, config, sandbox).await,
+        Backend::InstaBox => instabox::lock_network(client, config, sandbox).await,
         Backend::Docker | Backend::Podman => engine(config)?.disconnect_network(sandbox).await,
         Backend::Ssh => ssh::engine(config)?.disconnect_network(sandbox).await,
         _ => bail!(
@@ -138,6 +143,7 @@ pub async fn launch(
         Backend::Runloop => runloop::create(client, config, lifetime_secs, network).await,
         Backend::Blaxel => blaxel::create(client, config, lifetime_secs, network).await,
         Backend::Vercel => vercel::create(client, config, lifetime_secs, network).await,
+        Backend::InstaBox => instabox::create(client, config, lifetime_secs, network).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.launch(image, lifetime_secs, network).await
         }
@@ -158,6 +164,7 @@ pub async fn wait_ready(
         Backend::Runloop => runloop::wait_ready(client, config, sandbox).await,
         Backend::Blaxel => blaxel::wait_ready(client, config, sandbox).await,
         Backend::Vercel => vercel::wait_ready(client, config, sandbox).await,
+        Backend::InstaBox => instabox::wait_ready(client, config, sandbox).await,
         // These return only once the sandbox runs.
         Backend::E2b | Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => Ok(()),
     }
@@ -189,6 +196,9 @@ pub async fn upload(
         Backend::Vercel => {
             vercel::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
         }
+        Backend::InstaBox => {
+            instabox::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
+        }
         Backend::Docker | Backend::Podman => {
             engine(config)?.upload(sandbox, remote_path, bytes).await
         }
@@ -212,6 +222,7 @@ pub async fn execute(
         Backend::Runloop => runloop::execute(client, config, sandbox, command, seconds).await,
         Backend::Blaxel => blaxel::execute(client, config, sandbox, command, seconds).await,
         Backend::Vercel => vercel::execute(client, config, sandbox, command, seconds).await,
+        Backend::InstaBox => instabox::execute(client, config, sandbox, command, seconds).await,
         Backend::Docker | Backend::Podman => {
             engine(config)?.execute(sandbox, command, seconds).await
         }
@@ -228,6 +239,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
         Backend::Runloop => runloop::delete(client, config, sandbox).await,
         Backend::Blaxel => blaxel::delete(client, config, sandbox).await,
         Backend::Vercel => vercel::delete(client, config, sandbox).await,
+        Backend::InstaBox => instabox::delete(client, config, sandbox).await,
         Backend::Docker | Backend::Podman => engine(config)?.delete(sandbox).await,
         Backend::Apple => apple::delete(sandbox).await,
         Backend::Ssh => ssh::delete(config, sandbox).await,
@@ -244,6 +256,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         Backend::Runloop => runloop::reachable(client, config).await,
         Backend::Blaxel => blaxel::reachable(client, config).await,
         Backend::Vercel => vercel::reachable(client, config).await,
+        Backend::InstaBox => instabox::reachable(client, config).await,
         Backend::Docker | Backend::Podman => match engine(config) {
             Ok(engine) => engine.reachable().await,
             Err(_) => false,
@@ -277,6 +290,10 @@ pub fn compute_ready(config: &Config) -> Result<()> {
             "set BL_API_KEY (or BLAXEL_API_KEY) for AIRGAP_SANDBOX_BACKEND=blaxel"
         ),
         Backend::Vercel => vercel::ready(config)?,
+        Backend::InstaBox => ensure!(
+            config.instabox_key.is_some(),
+            "set INSTABOX_API_KEY for AIRGAP_SANDBOX_BACKEND=instabox"
+        ),
         Backend::Docker | Backend::Podman => {}
         Backend::Apple => apple::ready()?,
         Backend::Ssh => {
@@ -316,6 +333,12 @@ pub fn describe(config: &Config, image: &str) -> String {
             Some(image) => format!("a fresh Vercel sandbox (image {image})"),
             None => "a fresh Vercel sandbox".into(),
         },
+        Backend::InstaBox => {
+            format!(
+                "a fresh InstaBox microVM (template {})",
+                config.instabox_template
+            )
+        }
         Backend::Docker => format!(
             "a local Docker container ({image}); it {}",
             local_boundary(config)
@@ -370,6 +393,10 @@ pub fn note(config: &Config) -> Option<String> {
             ),
             None => "ran in a Vercel sandbox using the default universal image; set AIRGAP_VERCEL_IMAGE to choose another VCR image".into(),
         }),
+        Backend::InstaBox => Some(format!(
+            "ran in an InstaBox microVM from template {}; the image setting applies only to the agentbox and container backends",
+            config.instabox_template
+        )),
         Backend::Docker => Some(format!(
             "ran in a local Docker container, which {}",
             local_boundary(config)
@@ -428,6 +455,11 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
             "Vercel Sandbox API accepted the credentials".into(),
             "check VERCEL_TOKEN (with VERCEL_TEAM_ID and VERCEL_PROJECT_ID) or VERCEL_OIDC_TOKEN and network access to the Vercel API",
         ),
+        Backend::InstaBox => (
+            "InstaBox boxes",
+            "InstaBox API accepted the key".into(),
+            "check INSTABOX_API_KEY (machines:write and machines:delete scopes) and network access to the InstaBox API",
+        ),
         Backend::Docker => (
             "Docker daemon",
             format!("running; each container {}", local_boundary(config)),
@@ -476,6 +508,7 @@ pub fn check_serve(config: &Config) -> Result<()> {
         | Backend::Runloop
         | Backend::Blaxel
         | Backend::Vercel
+        | Backend::InstaBox
         | Backend::Apple => Ok(()),
         // A configured OCI runtime is not verified here, so even gVisor or Kata is refused.
         Backend::Docker | Backend::Podman => bail!(
@@ -526,8 +559,11 @@ mod tests {
             assert!(check_network(&config(local), &none).is_ok());
             assert!(check_network(&config(local), &allow).is_err());
         }
-        assert!(check_network(&config("e2b"), &none).is_ok());
-        assert!(check_network(&config("e2b"), &allow).is_ok());
+        for cloud in ["e2b", "instabox"] {
+            assert!(check_network(&config(cloud), &none).is_ok());
+            assert!(check_network(&config(cloud), &allow).is_ok());
+            assert!(check_two_phase_network(&config(cloud)).is_ok());
+        }
         assert!(check_network(&config("apple"), &none).is_err());
         assert!(check_network(&config("apple"), &allow).is_err());
         let ssh_docker = config_with(&[
@@ -549,6 +585,7 @@ mod tests {
     fn serve_refuses_local_kernel_backends() {
         assert!(check_serve(&config("agentbox")).is_ok());
         assert!(check_serve(&config("e2b")).is_ok());
+        assert!(check_serve(&config("instabox")).is_ok());
         assert!(check_serve(&config("docker")).is_err());
         assert!(check_serve(&config("podman")).is_err());
         assert!(check_serve(&config("apple")).is_ok());
@@ -581,6 +618,8 @@ mod tests {
             .unwrap()
             .starts_with("ran in a local Podman container"));
         assert!(describe(&config("e2b"), "alpine").contains("template base"));
+        assert!(describe(&config("instabox"), "alpine").contains("template agent-browser"));
+        assert!(note(&config("instabox")).unwrap().contains("microVM"));
         assert!(note(&config("apple")).unwrap().contains("lightweight VM"));
         let direct = config_with(&[
             ("AIRGAP_SANDBOX_BACKEND", "ssh"),

@@ -34,6 +34,7 @@ use kept::KeptRegistry;
 use templates::{identifier, TemplateCache};
 use upload::{validate_command, validate_image, workspace_script, WORKSPACE_SETUP};
 
+pub(crate) use detached::Unstopped;
 pub use kept::{
     KeptSandbox, KeptSandboxSummary, KEPT_LIFETIME_SECS, MAX_KEEP_ALIVE_SECS, MAX_KEPT_PER_OWNER,
     MIN_KEEP_ALIVE_SECS,
@@ -1121,27 +1122,51 @@ impl AgentBox {
     /// Redacts configured provider keys and pattern-matched secrets, returning the sanitized
     /// text and total number of redactions applied.
     pub(crate) fn sanitize_with_count(&self, text: &str) -> (String, usize) {
-        let mut output = text.to_owned();
-        let mut key_hits = 0usize;
-        for key in [
+        let keys = [
             &self.config.agentbox_key,
             &self.config.e2b_key,
             &self.config.daytona_key,
             &self.config.runloop_key,
             &self.config.blaxel_key,
             &self.config.vercel_token,
+            &self.config.instabox_key,
             &self.config.maas_key,
             &self.config.github_token,
         ]
         .into_iter()
         .flatten()
-        {
-            if !key.is_empty() && output.contains(key.as_str()) {
-                let count = output.matches(key.as_str()).count();
-                key_hits = key_hits.saturating_add(count);
-                output = output.replace(key.as_str(), "[REDACTED]");
-            }
+        .filter(|key| !key.is_empty() && text.contains(key.as_str()))
+        .collect::<Vec<_>>();
+        if keys.is_empty() {
+            let redacted = redact(text);
+            return (redacted.sanitized_text, redacted.redacted_items_count);
         }
+        let Ok(matcher) = aho_corasick::AhoCorasick::new(keys) else {
+            return ("[REDACTED]".into(), 1);
+        };
+        // Matches arrive in end-offset order. Merge before replacing so one key
+        // cannot hide the start of another and leave its suffix in the output.
+        let mut spans = Vec::<(usize, usize)>::new();
+        for hit in matcher.find_overlapping_iter(text) {
+            let mut start = hit.start();
+            while let Some(&(previous, end)) = spans.last() {
+                if end <= start {
+                    break;
+                }
+                start = start.min(previous);
+                spans.pop();
+            }
+            spans.push((start, hit.end()));
+        }
+        let key_hits = spans.len();
+        let mut output = String::with_capacity(text.len());
+        let mut cursor = 0;
+        for (start, end) in spans {
+            output.push_str(&text[cursor..start]);
+            output.push_str("[REDACTED]");
+            cursor = end;
+        }
+        output.push_str(&text[cursor..]);
         let redacted = redact(&output);
         (
             redacted.sanitized_text,
@@ -1189,5 +1214,22 @@ impl AgentBox {
             tokio::time::sleep(Duration::from_millis(250 * (attempt + 1))).await;
         }
         bail!("GMI AgentBox DELETE /tasks/...: retries exhausted")
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+
+    #[test]
+    fn configured_keys_cover_overlapping_spans() {
+        let mut config = Config::from_values(Default::default()).unwrap();
+        config.agentbox_key = Some("first-key".into());
+        config.instabox_key = Some("first-key-long".into());
+        config.maas_key = Some("long-tail".into());
+        let agent = AgentBox::new(Client::new(), Arc::new(config));
+        let (text, count) = agent.sanitize_with_count("first-key-long-tail first-key");
+        assert_eq!(text, "[REDACTED] [REDACTED]");
+        assert_eq!(count, 2);
     }
 }

@@ -20,6 +20,8 @@ pub const DEFAULT_RUNLOOP_API_URL: &str = "https://api.runloop.ai";
 pub const DEFAULT_BLAXEL_API_URL: &str = "https://api.blaxel.ai/v0";
 pub const DEFAULT_BLAXEL_IMAGE: &str = "blaxel/base-image:latest";
 pub const DEFAULT_VERCEL_API_URL: &str = "https://api.vercel.com";
+pub const DEFAULT_INSTABOX_API_URL: &str = "https://api.instabox.sh";
+pub const DEFAULT_INSTABOX_TEMPLATE: &str = "agent-browser";
 pub const DEFAULT_OSV_API_URL: &str = "https://api.osv.dev";
 
 /// Where sandbox commands run, selected with `AIRGAP_SANDBOX_BACKEND`.
@@ -37,6 +39,8 @@ pub enum Backend {
     Blaxel,
     /// Vercel Sandbox cloud microVMs.
     Vercel,
+    /// InstaBox cloud microVMs, started from one configured template or snapshot.
+    InstaBox,
     /// Local Docker containers. They share the host kernel, so this is a weaker boundary.
     Docker,
     /// Local Podman containers with the same flags as Docker.
@@ -48,13 +52,14 @@ pub enum Backend {
 }
 
 impl Backend {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::AgentBox,
         Self::E2b,
         Self::Daytona,
         Self::Runloop,
         Self::Blaxel,
         Self::Vercel,
+        Self::InstaBox,
         Self::Docker,
         Self::Podman,
         Self::Apple,
@@ -69,12 +74,13 @@ impl Backend {
             "runloop" => Ok(Self::Runloop),
             "blaxel" => Ok(Self::Blaxel),
             "vercel" => Ok(Self::Vercel),
+            "instabox" => Ok(Self::InstaBox),
             "docker" => Ok(Self::Docker),
             "podman" => Ok(Self::Podman),
             "apple" => Ok(Self::Apple),
             "ssh" => Ok(Self::Ssh),
             _ => anyhow::bail!(
-                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, daytona, runloop, blaxel, vercel, docker, podman, apple or ssh"
+                "AIRGAP_SANDBOX_BACKEND must be agentbox, e2b, daytona, runloop, blaxel, vercel, instabox, docker, podman, apple or ssh"
             ),
         }
     }
@@ -87,6 +93,7 @@ impl Backend {
             Self::Runloop => "runloop",
             Self::Blaxel => "blaxel",
             Self::Vercel => "vercel",
+            Self::InstaBox => "instabox",
             Self::Docker => "docker",
             Self::Podman => "podman",
             Self::Apple => "apple",
@@ -104,6 +111,7 @@ impl Backend {
                 | Self::Runloop
                 | Self::Blaxel
                 | Self::Vercel
+                | Self::InstaBox
         )
     }
 }
@@ -119,6 +127,7 @@ pub(crate) const COMPUTE_KEYS: &[&str] = &[
     "BLAXEL_API_KEY",
     "VERCEL_TOKEN",
     "VERCEL_OIDC_TOKEN",
+    "INSTABOX_API_KEY",
 ];
 
 // Do not derive Debug: this structure holds credentials.
@@ -148,6 +157,10 @@ pub struct Config {
     pub vercel_api_url: String,
     pub vercel_image: Option<String>,
     pub vercel_region: Option<String>,
+    pub instabox_key: Option<String>,
+    pub instabox_api_url: String,
+    /// Template ID, or a snapshot ID (`sn_...`).
+    pub instabox_template: String,
     /// OCI runtime passed to Docker or Podman, e.g. `runsc` (gVisor) or `kata-runtime`.
     pub docker_runtime: Option<String>,
     /// `host` or `user@host` for the ssh backend.
@@ -224,6 +237,8 @@ impl Config {
                             | "VERCEL_SANDBOX_API_URL"
                             | "AIRGAP_VERCEL_IMAGE"
                             | "AIRGAP_VERCEL_REGION"
+                            | "INSTABOX_API_URL"
+                            | "AIRGAP_INSTABOX_TEMPLATE"
                             | "AIRGAP_DOCKER_RUNTIME"
                             | "AIRGAP_SSH_HOST"
                             | "AIRGAP_SSH_PORT"
@@ -351,6 +366,14 @@ impl Config {
                 .into(),
             vercel_image: get("AIRGAP_VERCEL_IMAGE").map(|i| i.trim().to_owned()),
             vercel_region: get("AIRGAP_VERCEL_REGION").map(|r| r.trim().to_owned()),
+            instabox_key: get("INSTABOX_API_KEY"),
+            instabox_api_url: get("INSTABOX_API_URL")
+                .unwrap_or_else(|| DEFAULT_INSTABOX_API_URL.into())
+                .trim_end_matches('/')
+                .into(),
+            instabox_template: get("AIRGAP_INSTABOX_TEMPLATE")
+                .map(|t| t.trim().to_owned())
+                .unwrap_or_else(|| DEFAULT_INSTABOX_TEMPLATE.into()),
             docker_runtime: get("AIRGAP_DOCKER_RUNTIME").map(|r| r.trim().to_owned()),
             ssh_host: get("AIRGAP_SSH_HOST").map(|h| h.trim().to_owned()),
             ssh_port: get("AIRGAP_SSH_PORT")
@@ -403,6 +426,7 @@ impl Config {
             &config.runloop_api_url,
             &config.blaxel_api_url,
             &config.vercel_api_url,
+            &config.instabox_api_url,
             &config.osv_api_url,
         ] {
             let url = reqwest::Url::parse(base)
@@ -537,6 +561,14 @@ impl Config {
                 "invalid AIRGAP_VERCEL_REGION"
             );
         }
+        ensure!(
+            config.instabox_template.len() <= 200
+                && config
+                    .instabox_template
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'@')),
+            "invalid AIRGAP_INSTABOX_TEMPLATE"
+        );
         if let Some(runtime) = &config.docker_runtime {
             crate::backend::docker::validate_runtime(runtime)?;
         }

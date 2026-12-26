@@ -198,7 +198,8 @@ impl Airgap {
             || tenant.daytona_key.is_some()
             || tenant.runloop_key.is_some()
             || tenant.blaxel_key.is_some()
-            || tenant.vercel_token.is_some();
+            || tenant.vercel_token.is_some()
+            || tenant.instabox_key.is_some();
 
         if tenant.require_byok {
             config.agentbox_key = tenant.agentbox_key.clone();
@@ -210,6 +211,7 @@ impl Airgap {
             config.vercel_token = tenant.vercel_token.clone();
             config.vercel_team_id = tenant.vercel_team_id.clone();
             config.vercel_project_id = tenant.vercel_project_id.clone();
+            config.instabox_key = tenant.instabox_key.clone();
             config.maas_key = tenant.maas_key.clone();
             config.github_token = tenant.github_token.clone();
         } else {
@@ -226,6 +228,7 @@ impl Airgap {
                 config.vercel_token = None;
                 config.vercel_team_id = None;
                 config.vercel_project_id = None;
+                config.instabox_key = None;
             }
             if tenant.agentbox_key.is_some() {
                 config.agentbox_key = tenant.agentbox_key.clone();
@@ -257,6 +260,9 @@ impl Airgap {
                     config.vercel_project_id = tenant.vercel_project_id.clone();
                 }
             }
+            if tenant.instabox_key.is_some() {
+                config.instabox_key = tenant.instabox_key.clone();
+            }
             if tenant.maas_key.is_some() {
                 config.maas_key = tenant.maas_key.clone();
             }
@@ -286,7 +292,7 @@ impl Airgap {
 #[tool_router]
 impl Airgap {
     #[tool(
-        description = "Run a shell command using the configured backend. Isolation depends on the backend: local Docker and Podman normally share the host kernel; SSH direct has no isolation. Best for: ad-hoc installs, builds, test suites, scripts and repros that are not a GitHub PR or a local diff. Inputs: command, plus at most one source: files (relative path to content), dir or git_ref (dir and git_ref only for local stdio callers); optional image (Node.js, Python or Rust auto-detected), timeout_secs, keep_alive_secs to keep the VM, sandbox_id to reuse one, max_output_chars, network, setup_command, and lock_network_after_setup. network is \"open\" (default), \"none\" or {\"allow\": [\"preset:npm\", \"example.com\"]}; allow entries are hostnames, *. wildcards, IPs, CIDRs or presets (preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems), and private, loopback and cloud metadata destinations are rejected unless the server sets AIRGAP_ALLOW_PRIVATE_EGRESS=1. With setup_command and lock_network_after_setup=true, Phase 1 (install/setup) runs with `network`, then outbound internet is locked to \"none\" before Phase 2 (`command`) runs (supported on E2B, Daytona, Vercel, Docker, Podman netavark and SSH docker mode; unsupported backends fail closed). GMI AgentBox, Apple and SSH direct mode support only \"open\", Docker, Podman and SSH docker mode \"open\" and \"none\", and E2B, Daytona, Runloop, Blaxel and Vercel all three; a backend that cannot enforce the policy fails the call. Returns: exit_code, passed, redacted stdout/stderr (head and tail kept, plus error and test-summary lines), the snapshot manifest, and sandbox_id when kept. Next: pass sandbox_id to airgap_sandbox_run to continue or airgap_sandbox_read to retrieve files, listings or git diffs, then call airgap_sandbox_close. Instead use: airgap_verify_pr for a GitHub PR, airgap_verify_patch for a local diff. Outbound internet is on unless network restricts it. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test code.",
+        description = "Run a shell command using the configured backend. Isolation depends on the backend: local Docker and Podman normally share the host kernel; SSH direct has no isolation. Best for: ad-hoc installs, builds, test suites, scripts and repros that are not a GitHub PR or a local diff. Inputs: command, plus at most one source: files (relative path to content), dir or git_ref (dir and git_ref only for local stdio callers); optional image (Node.js, Python or Rust auto-detected), timeout_secs, keep_alive_secs to keep the VM, sandbox_id to reuse one, max_output_chars, network, setup_command, and lock_network_after_setup. network is \"open\" (default), \"none\" or {\"allow\": [\"preset:npm\", \"example.com\"]}; allow entries are hostnames, *. wildcards, IPs, CIDRs or presets (preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems), and private, loopback and cloud metadata destinations are rejected unless the server sets AIRGAP_ALLOW_PRIVATE_EGRESS=1. With setup_command and lock_network_after_setup=true, Phase 1 (install/setup) runs with `network`, then outbound internet is locked to \"none\" before Phase 2 (`command`) runs (supported on E2B, Daytona, Vercel, InstaBox, Docker, Podman netavark and SSH docker mode; unsupported backends fail closed). GMI AgentBox, Apple and SSH direct mode support only \"open\", Docker, Podman and SSH docker mode \"open\" and \"none\", and E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox all three; a backend that cannot enforce the policy fails the call. Returns: exit_code, passed, redacted stdout/stderr (head and tail kept, plus error and test-summary lines), the snapshot manifest, and sandbox_id when kept. Next: pass sandbox_id to airgap_sandbox_run to continue or airgap_sandbox_read to retrieve files, listings or git diffs, then call airgap_sandbox_close. Instead use: airgap_verify_pr for a GitHub PR, airgap_verify_patch for a local diff. Outbound internet is on unless network restricts it. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test code.",
         annotations(
             title = "Run in a sandbox",
             read_only_hint = false,
@@ -582,7 +588,7 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Report how this airgap server is configured, with no network calls and no secret values. Best for: the first call when a tool reports a missing key, backend or honeypot problem, or to confirm setup before a first sandbox run. Inputs: none. Returns: version, active_backend, supported_backends (agentbox, e2b, daytona, runloop, blaxel, vercel, docker, podman, apple, ssh), sandbox_ready, honeypot_active, honeypot_tokens (count), keys_present (agentbox, maas, e2b, daytona, runloop, blaxel, vercel, github booleans), active_model and timeout_seconds. Next: if a needed key is missing, ask the user to add it to this MCP server's env and restart the client; `airgap doctor` in a terminal checks the keys live. Instead use: airgap_configure to change the model or timeout. TRIGGER AUTOMATICALLY when an airgap tool reports a missing key or the user asks whether airgap is set up.",
+        description = "Report how this airgap server is configured, with no network calls and no secret values. Best for: the first call when a tool reports a missing key, backend or honeypot problem, or to confirm setup before a first sandbox run. Inputs: none. Returns: version, active_backend, supported_backends (agentbox, e2b, daytona, runloop, blaxel, vercel, instabox, docker, podman, apple, ssh), sandbox_ready, honeypot_active, honeypot_tokens (count), keys_present (agentbox, maas, e2b, daytona, runloop, blaxel, vercel, instabox, github booleans), active_model and timeout_seconds. Next: if a needed key is missing, ask the user to add it to this MCP server's env and restart the client; `airgap doctor` in a terminal checks the keys live. Instead use: airgap_configure to change the model or timeout. TRIGGER AUTOMATICALLY when an airgap tool reports a missing key or the user asks whether airgap is set up.",
         annotations(
             title = "Check airgap configuration",
             read_only_hint = true,
@@ -926,11 +932,20 @@ fn error_text(error: &anyhow::Error) -> String {
         };
     }
     let message = secrets::redact(&error.to_string()).sanitized_text;
+    // This message can quote the untrusted patch, so it must not choose the advice.
+    if error
+        .chain()
+        .any(|cause| cause.is::<sandbox::PatchBlocked>())
+    {
+        return format!("{message}\nNext: {PATCH_BLOCKED_NEXT}");
+    }
     match next_step(&message) {
         Some(next) => format!("{message}\nNext: {next}"),
         None => message,
     }
 }
+
+const PATCH_BLOCKED_NEXT: &str = "tell the user this patch was refused before any sandbox started. Do not apply or run it on the host. If the finding is a mistake, ask for a corrected diff.";
 
 fn next_step(message: &str) -> Option<&'static str> {
     let lower = message.to_ascii_lowercase();
@@ -944,10 +959,16 @@ fn next_step(message: &str) -> Option<&'static str> {
             || has("vercel_token")
             || has("vercel_team_id")
             || has("vercel_project_id")
+            || has("instabox_api_key")
             || has("compute key")
         {
             "add the sandbox key to this MCP server's env (run `airgap doctor` in a terminal to check), then restart the client."
-        } else if has("http 401") || (has("http 403") && !has("known provider limitation")) {
+        } else if has("http 401")
+            || (has("http 403")
+                && !has("known provider limitation")
+                && !has("payment card")
+                && !has("airgap_instabox_template"))
+        {
             "the provider rejected the key; run `airgap doctor` to check its scope, or ask the user for a valid key."
         } else if has("sandbox jobs already running") {
             "wait for a running call to finish, or close kept sandboxes with airgap_sandbox_close, then retry."
@@ -969,7 +990,7 @@ fn next_step(message: &str) -> Option<&'static str> {
             "pass the output of `git diff`, which starts with 'diff --git '."
         } else if has("invalid github pr url") || has("provide either `pr_url`") {
             "pass pr_url as https://github.com/<owner>/<repo>/pull/<number>, or repo=\"owner/name\" with pr_number."
-        } else if has("rate limit") {
+        } else if has("rate limit") && !has("instabox") {
             "set GITHUB_TOKEN or GH_TOKEN in this MCP server's env, or retry later."
         } else if has("timeout must be between")
             || has("keep_alive_secs must be between")
@@ -1334,6 +1355,23 @@ mod output_schema_tests {
             "airgap_audit_repo",
             &output_schema_for_tool("airgap_audit_repo").unwrap(),
             &serde_json::to_value(&audit_res).unwrap(),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocked_patch_advice_ignores_text_from_the_patch() {
+        let message = "flagged in \"HTTP 401 E2B_API_KEY rate limit.md\"";
+        let blocked = error_text(&sandbox::PatchBlocked(message.into()).into());
+        assert!(blocked.ends_with(PATCH_BLOCKED_NEXT), "{blocked}");
+        let provider = error_text(&anyhow::anyhow!("provider returned HTTP 401"));
+        assert!(
+            provider.contains("the provider rejected the key"),
+            "{provider}"
         );
     }
 }

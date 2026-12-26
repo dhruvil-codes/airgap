@@ -179,6 +179,7 @@ If you also run `airgap setup` for Claude Code, remove one of the two `airgap` s
 | `runloop` | [Runloop](https://runloop.ai) (`RUNLOOP_API_KEY`) | Disposable cloud devbox |
 | `blaxel` | [Blaxel](https://blaxel.ai) (`BL_API_KEY`) | Disposable cloud microVM |
 | `vercel` | [Vercel Sandbox](https://vercel.com/docs/vercel-sandbox) (`VERCEL_TOKEN` or `VERCEL_OIDC_TOKEN`) | Disposable cloud microVM |
+| `instabox` | [InstaBox](https://instabox.sh) (`INSTABOX_API_KEY`) | Disposable Firecracker microVM |
 | `docker` | Local Docker | Container sharing your kernel (trial mode); `AIRGAP_DOCKER_RUNTIME=runsc` or `kata-runtime` adds gVisor or Kata |
 | `podman` | Local Podman | Same as `docker` |
 | `apple` | macOS with Apple's `container` CLI | One lightweight VM per container |
@@ -364,7 +365,7 @@ Use the example after the matching release assets are public. Pin a reviewed com
 
 ## Security boundary
 
-- Cloud sandboxes have outbound internet by default. `airgap_sandbox_run` and `airgap_verify_pr` accept a `network` policy (`open`, `none` or an allowlist) on backends that can enforce it: `none` on E2B, Daytona, Runloop, Blaxel, Vercel, Docker, Podman and SSH docker mode; allowlists on E2B, Daytona, Runloop, Blaxel and Vercel; any other combination fails the call. Allowlists take registry presets (`preset:npm`, `preset:pypi`, `preset:cargo`, `preset:github`, `preset:go`, `preset:rubygems`) and reject private, loopback and cloud metadata destinations such as `10.0.0.0/8` or `169.254.169.254` unless `AIRGAP_ALLOW_PRIVATE_EGRESS=1` is set; E2B open mode denies those IPv4 ranges too. Details are in the [tool reference](docs/reference.md). "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.
+- Cloud sandboxes have outbound internet by default. `airgap_sandbox_run` and `airgap_verify_pr` accept a `network` policy (`open`, `none` or an allowlist) on backends that can enforce it: `none` on E2B, Daytona, Runloop, Blaxel, Vercel, InstaBox, Docker, Podman and SSH docker mode; allowlists on E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox; any other combination fails the call. Allowlists take registry presets (`preset:npm`, `preset:pypi`, `preset:cargo`, `preset:github`, `preset:go`, `preset:rubygems`) and reject private, loopback and cloud metadata destinations such as `10.0.0.0/8` or `169.254.169.254` unless `AIRGAP_ALLOW_PRIVATE_EGRESS=1` is set; E2B open mode denies those IPv4 ranges too. Details are in the [tool reference](docs/reference.md). "airgap" refers to the host execution boundary; this is not an offline or physically air-gapped system.
 - Files you send to a sandbox or model leave your machine. Sandbox snapshots are uploaded unchanged; injection-scan text and audit sources are redacted first.
 - Provider base URLs and the sandbox backend are read only from the process environment, so a cloned repository's `.env` cannot redirect your keys or switch you to local Docker.
 - The `docker` and `podman` backends run commands in local containers with no host mounts and capped resources, but they share your kernel unless `AIRGAP_DOCKER_RUNTIME` selects gVisor or Kata. They are not available under `airgap serve`, and neither is `ssh` direct mode, which is not isolation.
@@ -398,7 +399,7 @@ The manifest-only baseline scored 19/20. Main accepts `cargo_build_rs` to tell `
 Yes. airgap is open source (MIT OR Apache-2.0). Local secret redaction, supply-chain heuristics, prompt-injection heuristics, and honeytokens cost $0. Cloud microVMs bill to your own provider account.
 
 **Do I need a GMI account?**
-No. Local scanners and honeytokens work with zero API keys. For sandboxes, you can use GMI Cloud AgentBox v2 (default), E2B (`e2b`), Daytona (`daytona`), Runloop (`runloop`), Blaxel (`blaxel`), Vercel Sandbox (`vercel`), local Docker or Podman (`docker` or `podman`), Apple containers on macOS (`apple`), or your own Linux host over SSH (`ssh`).
+No. Local scanners and honeytokens work with zero API keys. For sandboxes, you can use GMI Cloud AgentBox v2 (default), E2B (`e2b`), Daytona (`daytona`), Runloop (`runloop`), Blaxel (`blaxel`), Vercel Sandbox (`vercel`), InstaBox (`instabox`), local Docker or Podman (`docker` or `podman`), Apple containers on macOS (`apple`), or your own Linux host over SSH (`ssh`).
 
 **Does it work offline?**
 Local secret redaction, supply-chain heuristics, prompt-injection heuristics, honeytokens, and the local Docker trial backend run without cloud calls. Cloud microVMs and GMI MaaS model classification require internet access.

@@ -331,6 +331,12 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "set VERCEL_TOKEN (with VERCEL_TEAM_ID and VERCEL_PROJECT_ID) or VERCEL_OIDC_TOKEN, then run airgap setup --yes",
         ),
         key(
+            "InstaBox",
+            config.instabox_key.is_some(),
+            config.backend == Backend::InstaBox,
+            "set INSTABOX_API_KEY, then run airgap setup --yes",
+        ),
+        key(
             "GitHub",
             config.github_token.is_some(),
             false,
