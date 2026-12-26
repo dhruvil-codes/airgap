@@ -645,6 +645,7 @@ export const GUIDE_META: GuideMeta[] = [
       },
     ],
     updated: "2026-12-25",
+  },
   {
     slug: "free-cloud-sandboxes-ai-agents",
     group: "compare",

@@ -3539,6 +3539,7 @@ npm test --ignore-scripts  # test reads the old A and passes.`}</Cmd>
         <Cmd>{`npm install -g @anthropic-ai/claude-code\ncurl -O https://www.useairgap.dev/examples/claude-sandbox.mjs\nnode claude-sandbox.mjs > claude-sandbox.json`}</Cmd>
       </>
     ),
+  },
   {
     id: "free-cloud-sandboxes-ai-agents",
     title: "Free cloud sandboxes for AI coding agents (2026): verified free tiers and credits",
