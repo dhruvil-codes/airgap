@@ -13,6 +13,8 @@ The name describes the intended host boundary. GMI sandboxes have outbound inter
 Requires Rust 1.89 or newer and a native linker. The server needs no local Docker or Python installation.
 
 ```sh
+git clone https://github.com/dhruvil-codes/airgap.git
+cd airgap
 cargo build --release --locked
 cargo install --path . --locked
 airgap
@@ -265,7 +267,7 @@ The other five cloud REST backends follow the same model: each runs the provider
 - `runloop`: runs the default blueprint or `AIRGAP_RUNLOOP_BLUEPRINT`. Creates a per-run network policy for `"none"` or allowlists (domains and CIDRs together) and deletes it on cleanup.
 - `blaxel`: runs `AIRGAP_BLAXEL_IMAGE` (default `blaxel/base-image:latest`) in optional `AIRGAP_BLAXEL_REGION`. Enforces `"none"` and domain/wildcard allowlists through Blaxel's proxy firewall, and rejects IP/CIDR allowlist entries.
 - `vercel`: runs Vercel's `universal` image or `AIRGAP_VERCEL_IMAGE` in optional `AIRGAP_VERCEL_REGION`. Authenticates with `VERCEL_TOKEN` plus `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`, or `VERCEL_OIDC_TOKEN` (whose JWT claims supply team and project IDs). Enforces `"none"` and combined domain + IPv4/IPv6 CIDR allowlists.
-- `instabox`: runs the `agent-browser` template, or the template or snapshot in `AIRGAP_INSTABOX_TEMPLATE`. Save a snapshot of a box with your toolchains to use a custom setup. Commands run as `root` through passwordless `sudo`. Your InstaBox vault and account secrets are never attached to these boxes. InstaBox ends one exec request after 600 seconds, so longer commands run in the background inside the box and airgap polls for the result. Enforces `"none"` (DNS included) and combined domain + CIDR allowlists. Domain rules work on resolved IP addresses, so other sites on the same shared CDN address can also be reachable. The free plan allows one box at a time and may ask for a payment card. A kept sandbox uses that one slot until you close it.
+- `instabox`: not in 0.4.0, so it needs a [source build](#build-and-run). Runs the `agent-browser` template, or the template or snapshot in `AIRGAP_INSTABOX_TEMPLATE`. Save a snapshot of a box with your toolchains to use a custom setup. Commands run as `root` through passwordless `sudo`. Your InstaBox vault and account secrets are never attached to these boxes. InstaBox ends one exec request after 600 seconds, so longer commands run in the background inside the box and airgap polls for the result. Enforces `"none"` (DNS included) and combined domain + CIDR allowlists. Domain rules work on resolved IP addresses, so other sites on the same shared CDN address can also be reachable. The free plan allows one box at a time and may ask for a payment card. A kept sandbox uses that one slot until you close it.
 
 The `docker` backend is for trying airgap without a cloud account. Each container is started with `--rm`, no volumes or bind mounts, no host environment variables, `--cap-drop ALL` plus the few capabilities package managers need as root, `no-new-privileges`, 2 CPUs, 4 GiB of memory and 1024 processes. It keeps the default bridge network, so commands have outbound internet unless the call passes `network: "none"`, which starts the container with `--network none`. A container still shares the host kernel and Docker daemon, so a kernel or container escape reaches your machine. Results carry a `sandbox_note` saying so, and `airgap serve` refuses to start with this backend.
 
