@@ -99,11 +99,11 @@ You can also [verify every pull request in GitHub Actions](#use-it-in-github-act
 
 ## Supported providers
 
-airgap doesn't sell compute or add a fee. You use your own account with the provider you choose. The name in `code` is what you put in `AIRGAP_SANDBOX_BACKEND`.
+airgap doesn't sell compute or add a fee. You use your own account with the provider you choose. The short name under each provider is what you put in `AIRGAP_SANDBOX_BACKEND`.
 
 ### In the cloud
 
-| | Provider | What it can do |
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Provider | What it can do |
 | :---: | --- | --- |
 | <img src="docs/assets/logos/blaxel.png" alt="Blaxel logo" width="36" height="36"> | [**Blaxel**](https://blaxel.ai)<br>`blaxel` | Runs a Blaxel image in a cloud microVM. Can block internet access or allow only the domains you list. |
 | <img src="docs/assets/logos/daytona.png" alt="Daytona logo" width="36" height="36"> | [**Daytona**](https://www.daytona.io)<br>`daytona` | Runs a Daytona snapshot in a cloud sandbox. Can block internet access, limit it, or cut it off after setup. |
@@ -115,7 +115,7 @@ airgap doesn't sell compute or add a fee. You use your own account with the prov
 
 ### On your computer or server
 
-| | Provider | What it can do |
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Provider | What it can do |
 | :---: | --- | --- |
 | <img src="docs/assets/logos/apple.png" alt="Apple container logo" width="36" height="36"> | [**Apple container**](https://github.com/apple/container)<br>`apple` | macOS only. Each container gets its own lightweight VM and kernel. No network controls. |
 | <img src="docs/assets/logos/docker.png" alt="Docker logo" width="36" height="36"> | [**Docker**](https://docs.docker.com/get-started/get-docker/)<br>`docker` | Runs any image in a local container with no access to your folders. Can block internet access, or cut it off after setup. Shares your computer's kernel. |
@@ -168,7 +168,7 @@ Docker Desktop is free for personal use and small companies. Larger companies ne
 
 These come from the providers and can change. They were checked in December 2026, so open the pricing page before you rely on one.
 
-| | Provider | What's free | Card needed? |
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Provider | What's free | Card needed? |
 | :---: | --- | --- | --- |
 | <img src="docs/assets/logos/blaxel.png" alt="Blaxel logo" width="28" height="28"> | [Blaxel](https://blaxel.ai/pricing) | Up to $200 in credits and 10 sandboxes at once | Check when you sign up |
 | <img src="docs/assets/logos/daytona.png" alt="Daytona logo" width="28" height="28"> | [Daytona](https://www.daytona.io/pricing) | $200 in compute credits and the first 5 GiB of storage | No |
@@ -183,7 +183,7 @@ To put a limit on paid runs, set `AIRGAP_MONTHLY_BUDGET_USD`. airgap refuses new
 
 ## Choose or switch a provider
 
-airgap has no default provider. `AIRGAP_SANDBOX_BACKEND` names the one you want, and most cloud providers also need an API key. Open your provider below, copy the commands, then restart your editor.
+airgap has no default provider. `AIRGAP_SANDBOX_BACKEND` names the one you want, and cloud providers also need an API key. Open your provider below, copy the commands, then restart your editor.
 
 <details>
 <summary><b>Apple container (macOS)</b></summary>
@@ -434,7 +434,7 @@ If you don't set `AIRGAP_SANDBOX_BACKEND`, airgap uses the one provider whose ke
 
 `npx -y airgap-mcp setup` finds the ones you have. To set up just one, use its command:
 
-| | Editor or agent | Command | Terminal hooks |
+| &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Editor or agent | Command | Terminal hooks |
 | :---: | --- | --- | :---: |
 | <img src="docs/assets/logos/antigravity.png" alt="Antigravity logo" width="32" height="32"> | **Antigravity** | `npx -y airgap-mcp setup --antigravity` | No |
 | <img src="docs/assets/logos/claude-code.png" alt="Claude Code logo" width="32" height="32"> | **Claude Code** | `npx -y airgap-mcp setup --claude` | Yes |
@@ -641,10 +641,9 @@ Delete the `airgap` entry from your editor's MCP settings and the airgap hooks f
 
 If airgap is useful to you, a star helps other people find it.
 
-<a href="https://www.star-history.com/#dhruvil-codes/airgap&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date&theme=dark">
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date">
-    <img alt="GitHub star history chart for airgap" src="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date" width="700">
-  </picture>
-</a>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date&theme=dark">
+  <img alt="GitHub star history chart for airgap" src="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date" width="700">
+</picture>
+
+[See the live chart](https://www.star-history.com/#dhruvil-codes/airgap&Date)
