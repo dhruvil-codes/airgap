@@ -427,15 +427,17 @@ pub async fn verify_pr_with_api_base(
         .report_progress("Scanning PR text for prompt injection and auditing manifests")
         .await;
     let pr_text = format!("PR #{}: {}\n\n{}", target.number, meta.title, meta.body);
-    let injection_fut = injection::scan(
-        maas,
-        model,
-        timeout.min(120),
-        InjectionRequest {
-            text_content: pr_text,
-            source_label: Some(format!("github-pr:{}", target.display_id())),
-        },
-    );
+    let injection_request = InjectionRequest {
+        text_content: pr_text,
+        source_label: Some(format!("github-pr:{}", target.display_id())),
+    };
+    let injection_fut = async {
+        if maas.has_key() {
+            injection::scan(maas, model, timeout.min(120), injection_request).await
+        } else {
+            injection::scan_local(injection_request)
+        }
+    };
     let supply_fut = audit_pr_manifests(
         http,
         api_base,
@@ -446,10 +448,16 @@ pub async fn verify_pr_with_api_base(
         meta.files_truncated,
         request.osv.then(|| agentbox.osv_api_url()),
     );
-    let (injection_scan, (supply_audit, audited_manifests, warnings)) = tokio::select! {
+    let (injection_scan, (supply_audit, audited_manifests, mut warnings)) = tokio::select! {
         _ = agentbox.cancelled() => bail!("caller cancelled PR verification"),
         res = async { tokio::try_join!(injection_fut, supply_fut) } => res?,
     };
+
+    if !injection_scan.model_scanned {
+        warnings.push(
+            "The PR text was checked with local prompt-injection rules only; set GMI_MAAS_API_KEY to add a model scan.".into(),
+        );
+    }
 
     agentbox.report_progress("Running static diff scan").await;
     let diff_scan = scan_pr_patches(&meta.changed_files);

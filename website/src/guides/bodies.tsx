@@ -1075,8 +1075,8 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
 
         <h3>Does airgap mean an offline deployment?</h3>
         <p>
-          No. The airgap server can run locally while E2B runs your tests remotely. GMI AgentBox is the
-          default if you do not select another backend. Compare{" "}
+          No. The airgap server can run locally while E2B runs your tests remotely. You choose the
+          backend with {c("AIRGAP_SANDBOX_BACKEND")}. Compare{" "}
           <a href={at("/api/v1/backends")}>isolation and network options</a> before uploading code.
         </p>
         <p>
@@ -1387,7 +1387,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           rows={[
             ["airgap (MCP server + CLI)", "Any", "$0 (MIT OR Apache-2.0)", "No platform fee or markup; local scanners cost $0"],
             ["GMI AgentBox Small", "1 vCPU · 2 GiB · 20 GB disk", "$0.0861 / hour", "Billed per minute; template builds free"],
-            ["GMI AgentBox Medium (airgap default)", "2 vCPU · 4 GiB · 20 GB disk", "$0.17 / hour", "~$0.0028 / minute; no platform fee"],
+            ["GMI AgentBox Medium (airgap's default size)", "2 vCPU · 4 GiB · 20 GB disk", "$0.17 / hour", "~$0.0028 / minute; no platform fee"],
             ["GMI AgentBox Large", "4 vCPU · 8 GiB · 40 GB disk", "$0.34 / hour", "Billed per minute"],
             [
               "E2B Hobby / Pro compute",
@@ -1493,8 +1493,8 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             manifests. A plain {c("airgap_sandbox_run")} skips those checks.
           </li>
           <li>
-            <strong>Execution:</strong> the selected backend runs tests at the PR head SHA. GMI AgentBox is
-            the default. To use an E2B sandbox instead, set {c("AIRGAP_SANDBOX_BACKEND=e2b")} and configure
+            <strong>Execution:</strong> the selected backend runs tests at the PR head SHA. You choose
+            the backend. To use an E2B sandbox, set {c("AIRGAP_SANDBOX_BACKEND=e2b")} and configure
             {c("E2B_API_KEY")}. PR text classification still needs GMI MaaS.
           </li>
           <li>
@@ -2130,7 +2130,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
               "Kernel boundary",
               "Shares the host Linux kernel (namespaces + cgroups)",
               "Dedicated guest kernel per pod/container via KVM/hypervisor",
-              "Disposable remote Linux microVM (GMI AgentBox default; E2B and other cloud backends optional)",
+              "Disposable remote Linux microVM (GMI AgentBox, E2B or another cloud backend)",
               "Local container sharing the host kernel by default",
             ],
             [
@@ -2167,8 +2167,8 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <p>
           For a GitHub pull request, {c("airgap_verify_pr")} checks the title and body for prompt injection and
           audits changed manifests before running tests. That workflow requires a GMI MaaS key and a configured
-          sandbox backend. A standalone {c("airgap_sandbox_run")} runs your command without those PR checks. GMI
-          AgentBox is the default cloud backend. If you choose local Docker, the command runs on your machine and
+          sandbox backend. A standalone {c("airgap_sandbox_run")} runs your command without those PR checks. You
+          choose the backend. If you choose local Docker, the command runs on your machine and
           shares the host kernel. Static checks and classifiers reduce risk; they do not guarantee that every
           attack is caught, and standalone {c("airgap_audit_supply")} only reports risk rather than executing or
           blocking a command on its own.
@@ -2255,7 +2255,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           head={["Decision", "What to use", "What still needs review"]}
           rows={[
             ["Check a GitHub PR", "airgap_verify_pr scans the title and body and audits changed manifests before running tests at the PR head SHA.", "Review source changes separately. PR verification needs GMI MaaS and a sandbox backend."],
-            ["Run a command", "airgap_sandbox_run uses the selected backend. GMI AgentBox runs in a remote microVM by default.", "A plain run skips PR checks. Review the command, files and network policy."],
+            ["Run a command", "airgap_sandbox_run uses the selected backend. Cloud backends run it remotely; Docker runs it on your machine.", "A plain run skips PR checks. Review the command, files and network policy."],
             ["Restrict host access", "Set client permissions for shell and file tools. Test the policy with a harmless command.", "Registering an MCP server does not disable other tools."],
             ["Review logs", "airgap redacts recognized secrets in returned output. Use airgap_redact_secrets for a separate log.", "Custom tokens can be missed. Redaction cannot undo a network request."],
           ]}
@@ -2333,7 +2333,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
 
         <h3>What if tests need the network?</h3>
         <p>
-          GMI AgentBox, the default, allows outbound requests. For a test that needs no downloads, select
+          GMI AgentBox always allows outbound requests. For a test that needs no downloads, select
           a backend that supports {c('network: "none"')}, such as E2B or Docker. Docker shares the host kernel
           by default. For builds that need a package registry, check the{" "}
           <a href={at("/api/v1/backends")}>network options by backend</a> before choosing one.
@@ -2505,7 +2505,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           head={["Decision", "Docker Engine", "Raw Firecracker", "airgap MCP server"]}
           rows={[
             ["Read a pull request", "No PR analysis", "No PR analysis", "airgap_verify_pr scans the title and body and audits changed manifests."],
-            ["Start a process", "Namespaces and cgroups on a shared Linux kernel", "A separate guest kernel in a microVM", "The configured backend supplies isolation. AgentBox is the default. Docker is optional."],
+            ["Start a process", "Namespaces and cgroups on a shared Linux kernel", "A separate guest kernel in a microVM", "The configured backend supplies isolation. You choose it."],
             ["Control file access", "Review mounts, sockets and environment variables.", "Choose guest disks, files and identities.", "Review selected uploads or the contents of the pinned repository."],
             ["Restrict outbound traffic", "Use --network none for offline jobs.", "Configure networking on the host.", "E2B supports an allowlist. AgentBox supports open networking only."],
             ["Return logs", "No automatic credential redaction", "No automatic credential redaction", "Redacts recognized secrets in tool output. Other formats may pass through."],

@@ -12,7 +12,7 @@ inputs:
     description: E2B API key, used when agentbox-api-key is not set
     required: false
   maas-api-key:
-    description: GMI MaaS API key for the required PR injection scan, including when compute uses Docker
+    description: GMI MaaS API key for the PR injection model scan. Release 0.4.0 requires it; later releases fall back to local rules
     required: false
   github-token:
     description: Token used to post or update the pull request comment

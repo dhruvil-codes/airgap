@@ -21,7 +21,7 @@ export const BACKENDS = [
     direct: { isolation: "none", network: open, lockAfterSetup: false, note: "AIRGAP_SSH_MODE=direct runs as the remote user." } },
 ] as const;
 
-export const DEFAULT_BACKEND = "agentbox";
+export const DEFAULT_BACKEND = "none";
 
 export const SITE = {
   name: "airgap",
@@ -38,7 +38,7 @@ export const SITE = {
   mcpserversUrl: "https://mcpservers.org/servers/dhruvil-codes/airgap",
   tagline: "Let your agent run anything. Just not on your machine.",
   summary:
-    "airgap (airgap-mcp) is an open-source Model Context Protocol (MCP) server for coding agents. airgap_verify_pr checks PR text and changed manifests before running tests. airgap_sandbox_run runs commands without those PR checks. The default backend is GMI AgentBox. Providers may charge for compute and inference.",
+    "airgap (airgap-mcp) is an open-source Model Context Protocol (MCP) server for coding agents. airgap_verify_pr checks PR text and changed manifests before running tests. airgap_sandbox_run runs commands without those PR checks. You choose the sandbox backend. Providers may charge for compute and inference.",
   caveats: [
     "Network access is open by default. Remote backends receive the files and commands you send. Local containers share a kernel by default. SSH direct mode has no isolation.",
     "An independent open-source project, not an official GMI Cloud product.",
@@ -328,15 +328,15 @@ export const LIMITS = [
 
 export const FAQ = [
   { q: "Is airgap really air-gapped?", a: "No. The name describes the boundary around your machine. GMI sandboxes have outbound internet, and files you send leave your computer." },
-  { q: "Is airgap an offline or self-hosted air-gap tool?", a: "AgentBox is the default and allows outbound traffic. You can also run locally with Docker or Podman. Use a backend that supports network: none if you need to disable outbound traffic." },
+  { q: "Is airgap an offline or self-hosted air-gap tool?", a: "No. Sandboxes can reach the internet unless you turn that off. You can run locally with Docker or Podman. Use a backend that supports network: none if you need to disable outbound traffic." },
   { q: "Is airgap related to Airgap Networks or Zscaler?", a: "No. airgap (airgap-mcp, useairgap.dev) is an independent, free open-source MCP server for AI coding agents with no seat fee or annual license. Airgap Networks (airgap.io) is a separate network-segmentation company acquired by Zscaler." },
   { q: "How is airgap different from E2B?", a: "airgap is a free Model Context Protocol (MCP) server for coding agents. E2B provides cloud sandboxes and SDKs. To run airgap commands on E2B, set AIRGAP_SANDBOX_BACKEND=e2b and supply E2B_API_KEY. E2B bills your account separately. See https://www.useairgap.dev/guides/airgap-vs-e2b." },
   { q: "What leaves my machine?", a: "Cloud backends receive your selected files and commands. Model scans send redacted text. PR checks send pinned package names, ecosystems and versions to OSV by default. Pass osv: false to skip that lookup." },
   { q: "Which agents does airgap work with?", a: "airgap setup configures Claude Code, Cursor, VS Code and Factory Droid. Any other stdio MCP client, Windsurf included, can use the JSON config. airgap serve exposes the same tools over Streamable HTTP." },
   { q: "What do I need to run it?", a: "Local scanners need only the binary. Docker and Podman need a running engine. Cloud sandboxes need provider credentials. PR verification and repository audits also need a GMI MaaS key." },
-  { q: "How much does it cost?", a: "airgap is free, open-source software with no subscription. Your cloud provider bills you for compute: GMI AgentBox by default, or E2B if you choose it. GMI MaaS inference is separate. See https://www.useairgap.dev/pricing." },
+  { q: "How much does it cost?", a: "airgap is free, open-source software with no subscription. Docker and Podman on your computer cost nothing extra. A cloud provider bills you for compute if you choose one. GMI MaaS inference is separate. See https://www.useairgap.dev/pricing." },
   { q: "Can a sandbox stay open between calls?", a: "Yes. Pass keep_alive_secs to airgap_sandbox_run and reuse the returned sandbox_id, so installed packages and files carry over. Close it with airgap_sandbox_close; otherwise it is deleted when idle, one hour after start, or on server shutdown." },
-  { q: "Which sandbox backends are supported?", a: `Set AIRGAP_SANDBOX_BACKEND to ${BACKENDS.map(b => b.id).join(", ")}. The default is ${DEFAULT_BACKEND}. Docker and Podman share a kernel by default. SSH direct mode does not isolate commands.` },
+  { q: "Which sandbox backends are supported?", a: `Set AIRGAP_SANDBOX_BACKEND to ${BACKENDS.map(b => b.id).join(", ")}. You choose one; airgap 0.4.0 uses agentbox if you do not. Docker and Podman share a kernel by default. SSH direct mode does not isolate commands.` },
   { q: "What are honeytokens?", a: "airgap setup writes a random token to ~/.airgap/honeytokens and a decoy ~/.airgap/canary.env (skip with --no-honeypot). If the token shows up in an upload or command, the call stops before anything is sent; if it shows up in sandbox output, the output is suppressed, the sandbox is deleted and the call returns a tripwire error. Manage them with airgap honeypot status, rotate, add or init." },
   { q: "What do the setup hooks do?", a: "airgap setup installs client hooks by default (skip with --no-hook; AIRGAP_HOOK_ALLOW=1 disables them for a session). In Claude Code they block host installs, builds and tests and canary reads, and replace tool results that carry a honeytoken. In Factory Droid they guard Execute and Read and block results that carry a honeytoken." },
   { q: "Is airgap an official GMI Cloud product?", a: "No. airgap is an independent open-source project by Dhruvil Mistry that uses GMI Cloud AgentBox v2 for sandboxes and GMI MaaS for inference." },

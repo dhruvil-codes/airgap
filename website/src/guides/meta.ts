@@ -316,7 +316,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "airgap vs E2B vs Daytona vs Modal (2026): ephemeral tests, idle cost and pricing",
     seoTitle: "airgap vs E2B vs Daytona vs Modal (2026)",
     card: "Pay-as-you-go coding agent tests vs. long-lived dev workspaces and serverless compute SDKs.",
-    summary: "airgap is a free MCP server and CLI for testing code. GMI AgentBox is its default compute provider. E2B is an optional backend or a standalone SDK. compare those choices with Daytona workspaces and Modal jobs.",
+    summary: "airgap is a free MCP server and CLI for testing code. you choose its compute provider. E2B can be that backend or a standalone SDK. compare those choices with Daytona workspaces and Modal jobs.",
     metaDescription: "Compare airgap, E2B, Daytona and Modal for coding-agent tests. See who runs the code, which PR checks apply and how providers bill compute.",
     related: ["alternatives-to-e2b-daytona-claude-code-sandbox", "airgap-vs-e2b", "sandbox-cost", "best-mcp-servers-code-sandbox-2026"],
     updated: "2026-12-23",

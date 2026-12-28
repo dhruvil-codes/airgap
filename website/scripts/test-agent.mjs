@@ -60,7 +60,7 @@ await test("backend comparison covers local, hosted and SSH modes", async () => 
   assert.ok(index.endpoints.some(e => e.path === path && e.method === "GET"));
   assert.ok(JSON.parse(await readDist("/openapi.json")).paths[path].get);
   const { backends, defaultBackend } = await (await call(`/api/router?route=${path}`)).json();
-  assert.equal(defaultBackend, "agentbox");
+  assert.equal(defaultBackend, "none");
   const byId = Object.fromEntries(backends.map(b => [b.id, b]));
   assert.deepEqual(Object.keys(byId).sort(), ["agentbox", "apple", "blaxel", "daytona", "docker", "e2b", "instabox", "podman", "runloop", "ssh", "vercel"]);
   assert.deepEqual(byId.agentbox.network, ["open"]);

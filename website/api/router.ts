@@ -113,7 +113,7 @@ const pick = <T extends Obj>(list: T[], key: string, value: unknown) => list.fin
 function installAnswer(k: Obj, platform?: string) {
   const list = platform ? (k.install as Obj[]).filter((i) => i.platform === platform) : (k.install as Obj[]);
   const npm = platform === "npm";
-  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", `Local scanners need no keys. For ${k.defaultBackend}, set GMI_AGENTBOX_API_KEY. PR verification and repository audits need GMI_MAAS_API_KEY. See ${SITE_ORIGIN}/api/v1/backends.`] };
+  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", `Local scanners need no keys. Choose where commands run with AIRGAP_SANDBOX_BACKEND and set that provider's key; airgap setup --local uses Docker with no key. PR verification and repository audits need GMI_MAAS_API_KEY. See ${SITE_ORIGIN}/api/v1/backends.`] };
 }
 
 function answer(data: Data, query: string) {
@@ -134,7 +134,7 @@ function answer(data: Data, query: string) {
     if (comparison) lines.push(comparison.a);
   } else if (/\b(backends?|egress|network (none|allowlist))\b/.test(q)) {
     const backends = k.backends as Obj[];
-    lines.push(`Default backend: ${k.defaultBackend}. Network defaults to open.`,
+    lines.push("You choose the backend with AIRGAP_SANDBOX_BACKEND. Network defaults to open.",
       ...["none", "allow"].map(mode => `Network ${mode}: ${backends.filter(b => b.network.includes(mode)).map(b => b.id).join(", ")}.`),
       `SSH direct mode has no isolation and only supports open networking. Compare credentials and limits: ${SITE_ORIGIN}/api/v1/backends`);
   } else if (/\binstall|download|binary\b/.test(q)) {

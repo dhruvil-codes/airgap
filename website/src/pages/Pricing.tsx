@@ -57,7 +57,7 @@ const SECTIONS: DocSection[] = [
             "Set AIRGAP_SANDBOX_BACKEND=docker. Shares the host Linux kernel; intended for local trials, not hostile PRs.",
           ],
           [
-            "GMI Cloud AgentBox v2 microVMs (default cloud backend)",
+            "GMI Cloud AgentBox v2 microVMs (optional backend)",
             "Small $0.0861/hr; Medium (2 vCPU / 4 GiB default) $0.17/hr (~$0.0028/min)",
             "GMI AgentBox API key",
             "Billed per minute directly by GMI Cloud. Single-use microVMs terminate on exit; close kept VMs to stop compute charges.",

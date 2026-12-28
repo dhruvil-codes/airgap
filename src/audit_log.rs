@@ -911,7 +911,11 @@ mod tests {
     use crate::network::NetworkMode;
 
     fn config() -> Config {
-        Config::from_values(BTreeMap::new()).unwrap()
+        Config::from_values(BTreeMap::from([(
+            "AIRGAP_SANDBOX_BACKEND".to_owned(),
+            "agentbox".to_owned(),
+        )]))
+        .unwrap()
     }
 
     fn sample(tool: &'static str, ts: &str, backend: &str, cost: f64) -> Entry {

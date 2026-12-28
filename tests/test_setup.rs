@@ -150,7 +150,10 @@ fn claude_project_config_is_created_only_with_project_flag_and_kept_updated() {
     let project = read(temp.path().join(".mcp.json"));
     assert_eq!(project["mcpServers"]["airgap"]["command"], "airgap");
     assert_eq!(project["mcpServers"]["airgap"]["args"], json!(["--mcp"]));
-    assert!(project["mcpServers"]["airgap"].get("env").is_none());
+    assert_eq!(
+        project["mcpServers"]["airgap"]["env"],
+        json!({"AIRGAP_SANDBOX_BACKEND": "agentbox"})
+    );
     assert!(Options::parse(&["--project".into()]).unwrap().project);
 
     // An existing project file is still refreshed without --project.
@@ -169,7 +172,10 @@ fn claude_project_config_is_created_only_with_project_flag_and_kept_updated() {
     .unwrap();
     let project = read(temp.path().join(".mcp.json"));
     assert_eq!(project["mcpServers"]["airgap"]["command"], "airgap");
-    assert!(project["mcpServers"]["airgap"].get("env").is_none());
+    assert_eq!(
+        project["mcpServers"]["airgap"]["env"],
+        json!({"AIRGAP_SANDBOX_BACKEND": "agentbox"})
+    );
 }
 
 #[test]
@@ -208,7 +214,10 @@ fn factory_droid_gets_user_and_project_configs_and_agents_md() {
     let project = read(temp.path().join(".factory").join("mcp.json"));
     assert_eq!(project["mcpServers"]["airgap"]["command"], "airgap");
     assert_eq!(project["mcpServers"]["airgap"]["args"], json!(["--mcp"]));
-    assert!(project["mcpServers"]["airgap"].get("env").is_none());
+    assert_eq!(
+        project["mcpServers"]["airgap"]["env"],
+        json!({"AIRGAP_SANDBOX_BACKEND": "agentbox"})
+    );
     let user = read(home.path().join(".factory").join("mcp.json"));
     assert_eq!(
         user["mcpServers"]["airgap"]["env"]["GMI_AGENTBOX_API_KEY"],
@@ -436,9 +445,18 @@ fn setup_replaces_stale_backend_and_ssh_mode() {
     }}}});
     let project =
         setup::merge_config(old.clone(), "mcpServers", &config(), "airgap", false).unwrap();
-    assert!(project["mcpServers"]["airgap"]["env"]
-        .get("AIRGAP_SANDBOX_BACKEND")
-        .is_none());
+    assert_eq!(
+        project["mcpServers"]["airgap"]["env"]["AIRGAP_SANDBOX_BACKEND"],
+        "agentbox"
+    );
+    let unset = Config::from_values(BTreeMap::new()).unwrap();
+    for user in [true, false] {
+        let kept = setup::merge_config(old.clone(), "mcpServers", &unset, "airgap", user).unwrap();
+        assert_eq!(
+            kept["mcpServers"]["airgap"]["env"]["AIRGAP_SANDBOX_BACKEND"],
+            "docker"
+        );
+    }
     let merged = setup::merge_config(old, "mcpServers", &config(), "airgap", true).unwrap();
     let env = &merged["mcpServers"]["airgap"]["env"];
     assert_eq!(env["AIRGAP_SANDBOX_BACKEND"], "agentbox");

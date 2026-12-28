@@ -188,7 +188,11 @@ async fn parse_mcp_response(resp: reqwest::Response) -> Value {
 }
 
 fn test_config() -> Config {
-    Config::from_values(BTreeMap::new()).unwrap()
+    Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "agentbox".into(),
+    )]))
+    .unwrap()
 }
 
 fn maas_clean_body() -> Value {
@@ -955,6 +959,42 @@ async fn http_cloud_byok_headers_switch_backends_and_configure_all_providers() {
         }
     }
 
+    srv.stop().await;
+}
+
+#[tokio::test]
+async fn server_without_a_backend_uses_the_one_the_caller_brings() {
+    let cfg = Config::from_values(BTreeMap::new()).unwrap();
+    let options = ServeOptions {
+        auth_keys: vec!["tok".into()],
+        require_byok: true,
+        ..ServeOptions::default()
+    };
+    let srv = TestHttpServer::start(cfg, options).await;
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a str);
+    let cases: [Case<'_>; 5] = [
+        (&[], "none"),
+        (&[("X-GMI-MaaS-Key", "k")], "none"),
+        (&[("X-GMI-API-Key", "k")], "agentbox"),
+        (&[("X-E2B-API-Key", "k")], "e2b"),
+        (&[("X-GMI-API-Key", "k"), ("X-E2B-API-Key", "k")], "e2b"),
+    ];
+    for (headers, backend) in cases {
+        let (sid, _) = srv.initialize(Some("tok"), headers).await;
+        let resp = srv
+            .rpc(
+                &sid,
+                Some("tok"),
+                headers,
+                2,
+                "tools/call",
+                json!({"name": "airgap_config_check", "arguments": {}}),
+            )
+            .await;
+        let check = &resp["result"]["structuredContent"];
+        assert_eq!(check["active_backend"], backend, "{check}");
+        assert_eq!(check["sandbox_ready"], backend != "none", "{check}");
+    }
     srv.stop().await;
 }
 

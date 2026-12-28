@@ -263,7 +263,7 @@ export function BentoSection() {
           <div className="bento-col">
             <Reveal className="bc bc--compact" delay={0.05}>
               <OsGlyph />
-              <Copy title="Linux from any OS" body="Run Linux tests from Windows, macOS or Linux. GMI AgentBox is the default. Docker is optional." />
+              <Copy title="Linux from any OS" body="Run Linux tests from Windows, macOS or Linux. Use Docker on your computer or a cloud provider." />
             </Reveal>
             <Reveal className="bc bc--compact" delay={0.1}>
               <ImageGlyph />
@@ -332,7 +332,7 @@ export function BentoSection() {
               </div>
               <Copy
                 title="Run PR tests off your laptop"
-                body="The default AgentBox backend runs builds and tests in a cloud microVM. A blocked PR stops before sandbox creation."
+                body="The backend you choose runs builds and tests. A blocked PR stops before sandbox creation."
               />
             </Reveal>
           </div>

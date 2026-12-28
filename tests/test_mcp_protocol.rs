@@ -721,7 +721,7 @@ async fn sep_2663_tasks_capability_fallback_and_lifecycle_over_stdio() {
     assert!(final_task["result"]["result"]["content"][0]["text"]
         .as_str()
         .unwrap_or("")
-        .contains("GMI_AGENTBOX_API_KEY"));
+        .contains("AIRGAP_SANDBOX_BACKEND"));
 
     // Cancelling an unknown task returns INVALID_PARAMS (-32602).
     let unknown = client

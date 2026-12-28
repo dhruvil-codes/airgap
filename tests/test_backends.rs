@@ -317,7 +317,7 @@ async fn e2b_404_with_cf_ray_keeps_missing_template_hint() {
 
 #[test]
 fn backend_selection_is_validated_and_ignored_in_workspace_env_files() {
-    assert_eq!(Backend::parse("").unwrap(), Backend::AgentBox);
+    assert_eq!(Backend::parse("").unwrap(), Backend::Unset);
     assert_eq!(Backend::parse("E2B").unwrap(), Backend::E2b);
     assert_eq!(Backend::parse("docker").unwrap(), Backend::Docker);
     assert_eq!(Backend::parse("InstaBox").unwrap(), Backend::InstaBox);
@@ -340,7 +340,7 @@ fn backend_selection_is_validated_and_ignored_in_workspace_env_files() {
     )
     .unwrap();
     let config = Config::load(workspace.path(), BTreeMap::new()).unwrap();
-    assert_eq!(config.backend, Backend::AgentBox);
+    assert_eq!(config.backend, Backend::Unset);
     assert_eq!(config.e2b_template, "base");
     assert_eq!(config.e2b_key.as_deref(), Some("from-file"));
     assert_eq!(config.instabox_template, "agent-browser");
@@ -1566,21 +1566,8 @@ async fn pr_verify_with_lock_network_for_tests_locks_e2b_between_clone_and_tests
         .mount(&server)
         .await;
 
-    Mock::given(method("POST"))
-        .and(path("/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "choices": [{
-                "finish_reason": "stop",
-                "message": {"content": r#"{"is_safe":true,"threat_level":"clean","findings":[]}"#}
-            }]
-        })))
-        .mount(&server)
-        .await;
-
-    let mut raw_cfg = e2b_config(&server);
-    raw_cfg.maas_key = Some("maas-test-key".into());
-    raw_cfg.maas_base_url = server.uri();
-    let cfg = Arc::new(raw_cfg);
+    // No GMI key at all: a PR check must work with only the selected provider's key.
+    let cfg = Arc::new(e2b_config(&server));
     let client = http_client().unwrap();
     let agent = AgentBox::new(client.clone(), cfg.clone());
     let maas = Maas::new(client.clone(), cfg);
@@ -1606,6 +1593,12 @@ async fn pr_verify_with_lock_network_for_tests_locks_e2b_between_clone_and_tests
     assert_eq!(res.status, PrStatus::Verified);
     assert!(res.verified);
     assert!(res.network_locked_for_tests);
+    assert!(!res.injection_scan.model_scanned && !res.injection_scan.is_safe);
+    assert!(
+        res.warnings.iter().any(|w| w.contains("GMI_MAAS_API_KEY")),
+        "{:?}",
+        res.warnings
+    );
     assert!(res
         .pr_comment_markdown
         .contains("Outbound internet was blocked during test execution."));

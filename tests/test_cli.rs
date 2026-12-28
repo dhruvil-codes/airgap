@@ -181,10 +181,10 @@ fn setup_without_keys_succeeds_with_warning_and_preserves_rules() {
     assert!(output.status.success());
     let warning = String::from_utf8_lossy(&output.stderr);
     assert!(
-        warning.contains("Check your agentbox backend settings"),
+        warning.contains("no sandbox backend is selected"),
         "{warning}"
     );
-    assert!(warning.contains("GMI_MAAS_API_KEY"), "{warning}");
+    assert!(warning.contains("AIRGAP_SANDBOX_BACKEND"), "{warning}");
     assert!(fs::read_to_string(cwd.path().join("CLAUDE.md"))
         .unwrap()
         .starts_with("# My team rules\nPreserve this.\n"));

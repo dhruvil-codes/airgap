@@ -24,7 +24,11 @@ fn archived_script(request: &Request) -> String {
     script
 }
 fn config(server: &MockServer) -> Config {
-    let mut config = Config::from_values(BTreeMap::new()).unwrap();
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "agentbox".into(),
+    )]))
+    .unwrap();
     config.agentbox_base_url = server.uri();
     config.maas_base_url = server.uri();
     config.agentbox_key = Some("synthetic-compute".into());

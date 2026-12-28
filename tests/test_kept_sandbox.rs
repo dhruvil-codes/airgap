@@ -21,7 +21,11 @@ use wiremock::{
 const IMAGE: &str = "docker.io/library/rust:1-bookworm";
 
 fn agentbox(server: &MockServer) -> AgentBox {
-    let mut config = Config::from_values(BTreeMap::new()).unwrap();
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "agentbox".into(),
+    )]))
+    .unwrap();
     // Loopback HTTP is injected only by test code, never accepted by env discovery.
     config.agentbox_base_url = server.uri();
     config.agentbox_key = Some("test-compute-key".into());

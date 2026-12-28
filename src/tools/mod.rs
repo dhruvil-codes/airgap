@@ -183,10 +183,15 @@ impl Airgap {
 
         let handles = self.tenants.handles(&tenant.tenant_id);
         let mut config = (*self.base_config).clone();
-        let switched_backend = tenant
-            .backend
-            .is_some_and(|requested| requested != self.base_config.backend);
-        if let Some(requested) = tenant.backend {
+        // X-GMI-API-Key also pays for model scans, so on its own it selects AgentBox only when
+        // the server has no backend to keep.
+        let gmi_only = (self.base_config.backend == crate::config::Backend::Unset
+            && tenant.agentbox_key.is_some())
+        .then_some(crate::config::Backend::AgentBox);
+        let requested = tenant.backend.or(gmi_only);
+        let switched_backend =
+            requested.is_some_and(|requested| requested != self.base_config.backend);
+        if let Some(requested) = requested {
             if config.policy.check_backend(requested).is_ok() {
                 config.backend = requested;
             }
@@ -950,6 +955,9 @@ const PATCH_BLOCKED_NEXT: &str = "tell the user this patch was refused before an
 fn next_step(message: &str) -> Option<&'static str> {
     let lower = message.to_ascii_lowercase();
     let has = |needle: &str| lower.contains(needle);
+    if has("no sandbox backend is selected") {
+        return Some("ask the user which backend to use, set AIRGAP_SANDBOX_BACKEND in this MCP server's env, then restart the client.");
+    }
     Some(
         if has("gmi_agentbox_api_key")
             || has("e2b_api_key")

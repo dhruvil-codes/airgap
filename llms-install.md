@@ -5,17 +5,19 @@ This guide is for AI coding agents (such as Cline, Claude Code, Cursor, VS Code,
 ## Prerequisites
 
 - **Node.js 18+** (recommended; `npx -y airgap-mcp` automatically downloads, SHA-256 verifies, and caches the prebuilt Rust binary for macOS, Linux, or Windows).
-- **GMI Cloud API keys** (optional for local scanners; required for remote microVM sandboxes and prompt-injection classification):
-  - `GMI_AGENTBOX_API_KEY` — compute-scoped key for GMI AgentBox v2 microVMs (`airgap_sandbox_run`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_audit_repo`).
-  - `GMI_MAAS_API_KEY` — inference key for GMI MaaS (`airgap_scan_injection` model verdicts, `airgap_audit_repo`). Without it, `airgap_scan_injection` runs local heuristics only.
-  - `GMI_API_KEY` — optional single-key fallback if your key has both scopes.
+- **A sandbox backend** (needed to run code; the local scanners work without one). airgap has no default. Ask the user to choose:
+  - On this computer, with no account or API key: `docker`, `podman`, or `apple` (macOS only).
+  - In the cloud, with the user's own account: `agentbox`, `blaxel`, `daytona`, `e2b`, `runloop` or `vercel`. The [backend table](docs/reference.md#sandbox-backends) lists the API key each one needs.
+  - On the user's own server: `ssh` with `AIRGAP_SSH_HOST`.
+- **`GMI_MAAS_API_KEY`** (optional): adds a model scan to `airgap_scan_injection` and `airgap_verify_pr`, and is required for `airgap_audit_repo`. airgap 0.4.0 also requires it for `airgap_verify_pr`.
 
 Local tools (`airgap_redact_secrets`, `airgap_audit_supply`, `airgap_configure`, `airgap_config_check`) work immediately with no API keys.
 
-## Step 1: Collect optional credentials
+## Step 1: Choose a backend
 
-Ask the user whether they want to configure GMI Cloud API keys now or start in local-only mode:
-- If they have keys, ask for `GMI_AGENTBOX_API_KEY` and `GMI_MAAS_API_KEY` (or a single `GMI_API_KEY`).
+Ask the user where sandboxes should run. Do not choose a paid provider for them.
+- If they have Docker running and no preference, suggest `docker`. `npx -y airgap-mcp setup --local` configures it and you can skip Step 2.
+- If they choose a cloud provider, ask them to supply that provider's API key.
 - Never write API keys into git-tracked workspace files (`.mcp.json`, `.vscode/mcp.json`, etc.). Store them only in the user-level MCP client settings file.
 
 ## Step 2: Add airgap to the MCP client configuration
@@ -29,15 +31,16 @@ Add the following entry under `mcpServers` in the user's MCP settings JSON (for 
       "command": "npx",
       "args": ["-y", "airgap-mcp"],
       "env": {
-        "GMI_AGENTBOX_API_KEY": "<YOUR_GMI_AGENTBOX_API_KEY>",
-        "GMI_MAAS_API_KEY": "<YOUR_GMI_MAAS_API_KEY>"
+        "AIRGAP_SANDBOX_BACKEND": "docker"
       }
     }
   }
 }
 ```
 
-If starting without API keys (local scanners only), omit the `env` block:
+For a cloud provider, set `AIRGAP_SANDBOX_BACKEND` to its name and add its key, for example `"AIRGAP_SANDBOX_BACKEND": "e2b"` with `"E2B_API_KEY": "<YOUR_E2B_API_KEY>"`.
+
+To use only the local scanners, omit the `env` block:
 
 ```json
 {
@@ -67,4 +70,4 @@ If Node.js is not available, install the prebuilt binary directly and set `"comm
 
 1. Confirm the `airgap` server connects over `stdio` and exposes 12 tools (`airgap_sandbox_run`, `airgap_sandbox_read`, `airgap_sandbox_close`, `airgap_audit_diff`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_scan_injection`, `airgap_audit_supply`, `airgap_redact_secrets`, `airgap_audit_repo`, `airgap_configure`, `airgap_config_check`).
 2. Run a quick zero-cost local smoke test by calling `airgap_redact_secrets` with `"TOKEN=sk-test-1234567890abcdef"` and confirming the secret is redacted.
-3. If GMI keys were configured, run `npx -y airgap-mcp doctor --offline` to skip the update check and billable AgentBox probe. Provider checks can still use the network.
+3. If a backend was configured, run `npx -y airgap-mcp doctor --offline` to skip the update check and billable AgentBox probe. Provider checks can still use the network.

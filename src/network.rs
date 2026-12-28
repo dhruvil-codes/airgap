@@ -217,6 +217,7 @@ impl NetworkPolicy {
             return Ok(());
         }
         let reason = match backend {
+            Backend::Unset => "no sandbox backend is selected",
             Backend::AgentBox => "GMI AgentBox does not expose egress control",
             Backend::Docker => "the Docker backend cannot enforce an egress allowlist",
             Backend::Podman => "the Podman backend cannot enforce an egress allowlist",
