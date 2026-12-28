@@ -98,7 +98,7 @@ Set `AIRGAP_SANDBOX_BACKEND` to choose one. `setup --local` chooses Docker for y
 A sandbox lowers the risk. It doesn't remove it. Four things to know:
 
 - **Internet access is on by default.** Many backends let you [turn it off or limit it](docs/reference.md#sandbox-backends).
-- **Cloud providers receive the files you send.** airgap redacts secrets it detects in output, but it doesn't clean your uploads.
+- **Cloud providers receive the files you send.** airgap redacts secrets it detects in output, but it doesn't clean your uploads. If cleanup fails, a sandbox can stay with your provider until it expires, so check their dashboard.
 - **Your agent can still use its own terminal.** Setup tells it when to use airgap. [Hooks](docs/setup.md) can block specific commands.
 - **Passing tests don't prove code is safe.** Review the change before you merge it.
 

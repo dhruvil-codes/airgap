@@ -13,6 +13,8 @@ The name describes the intended host boundary. GMI sandboxes have outbound inter
 Requires Rust 1.89 or newer and a native linker. The server needs no local Docker or Python installation.
 
 ```sh
+git clone https://github.com/dhruvil-codes/airgap.git
+cd airgap
 cargo build --release --locked
 cargo install --path . --locked
 airgap
