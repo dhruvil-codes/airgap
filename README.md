@@ -22,13 +22,13 @@ airgap runs your coding agent's commands in a disposable sandbox instead of on y
 2. **airgap runs it somewhere else.** It copies the files you choose into a fresh container or cloud VM and runs the command there.
 3. **You get the result.** airgap returns the exit code, logs and test results, then deletes the sandbox unless you ask to keep it open.
 
-airgap is an MCP server, which is a standard way to give an AI agent new tools. It works with [eight editors and agents](#supported-editors) out of the box, and with any other MCP client. You can also use it from the command line.
+airgap is an MCP server, which is a standard way to give an AI agent new tools. It works with [seven editors and agents](#supported-editors) out of the box, and with any other MCP client. You can also use it from the command line.
 
 **You choose where the code runs.** Use Docker, Podman or Apple containers on your computer, one of seven cloud providers, or your own server.
 
-![An agent uses airgap to verify pull request 50 in the airgap repository. The result card shows it verified, with no prompt injection or supply chain problems, and 231 of 231 tests passed.](docs/assets/demo-verify-pr.gif)
+![Three examples. In Claude Code, a pull request passes all 342 tests. In Codex, airgap blocks a pull request that adds a suspicious install script. In Cursor, one of 118 tests fails and the agent suggests a fix.](docs/assets/demo-verify-pr.gif)
 
-<sub>Results from a real check of [airgap's own pull request #50](https://github.com/dhruvil-codes/airgap/pull/50), shown in the current layout. The 161-second run is sped up.</sub>
+<sub>Three ways a pull request check can go. The pull requests are made up, and the waiting is sped up.</sub>
 
 ## Why use it?
 
@@ -164,7 +164,7 @@ airgap is free and open source. It has no paid plan, no account and no per-seat 
 | Check a diff for risky code | Ask your agent (`airgap_audit_diff`) |
 | Check text for prompt injection with built-in rules | Ask your agent (`airgap_scan_injection`) |
 | Remove secrets from text | Ask your agent (`airgap_redact_secrets`) |
-| Block risky commands in your agent's own terminal | Installed by `setup` for [five agents](#supported-editors) |
+| Block risky commands in your agent's own terminal | Installed by `setup` for [four agents](#supported-editors) |
 
 Docker Desktop is free for personal use and small companies. Larger companies need a [paid plan](https://www.docker.com/pricing/).
 
@@ -187,10 +187,17 @@ To put a limit on paid runs, set `AIRGAP_MONTHLY_BUDGET_USD`. airgap refuses new
 
 ## Choose or switch a provider
 
-airgap has no default provider. `AIRGAP_SANDBOX_BACKEND` names the one you want, and cloud providers also need an API key. Open your provider below, copy the commands, then restart your editor.
+airgap has no default provider. `AIRGAP_SANDBOX_BACKEND` names the one you want, and cloud providers also need an API key. Find your provider below, run its commands, then restart your editor.
 
-<details>
-<summary><b>Apple container (macOS)</b></summary>
+The commands are for macOS and Linux. In Windows PowerShell, replace each `export` line with `$env:`. For example:
+
+```powershell
+$env:AIRGAP_SANDBOX_BACKEND = "e2b"
+$env:E2B_API_KEY = "your-key"
+npx -y airgap-mcp setup
+```
+
+### Apple container (macOS)
 
 Install Apple's `container` tool and run `container system start` first.
 
@@ -199,14 +206,9 @@ export AIRGAP_SANDBOX_BACKEND="apple"
 npx -y airgap-mcp setup
 ```
 
-</details>
-
-<details>
-<summary><b>Blaxel</b></summary>
+### Blaxel
 
 Create a key in the [Blaxel console](https://app.blaxel.ai). If the key isn't tied to a workspace, also set `BL_WORKSPACE`.
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="blaxel"
@@ -214,22 +216,9 @@ export BL_API_KEY="your-key"
 npx -y airgap-mcp setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "blaxel"
-$env:BL_API_KEY = "your-key"
-npx -y airgap-mcp setup
-```
-
-</details>
-
-<details>
-<summary><b>Daytona</b></summary>
+### Daytona
 
 Create a key in the [Daytona dashboard](https://app.daytona.io/dashboard/keys).
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="daytona"
@@ -237,18 +226,7 @@ export DAYTONA_API_KEY="your-key"
 npx -y airgap-mcp setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "daytona"
-$env:DAYTONA_API_KEY = "your-key"
-npx -y airgap-mcp setup
-```
-
-</details>
-
-<details>
-<summary><b>Docker</b></summary>
+### Docker
 
 Start Docker, then run this on any system:
 
@@ -256,14 +234,9 @@ Start Docker, then run this on any system:
 npx -y airgap-mcp setup --local
 ```
 
-</details>
-
-<details>
-<summary><b>E2B</b></summary>
+### E2B
 
 Create a key in the [E2B dashboard](https://e2b.dev/dashboard?tab=keys).
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="e2b"
@@ -271,22 +244,9 @@ export E2B_API_KEY="your-key"
 npx -y airgap-mcp setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "e2b"
-$env:E2B_API_KEY = "your-key"
-npx -y airgap-mcp setup
-```
-
-</details>
-
-<details>
-<summary><b>GMI AgentBox</b></summary>
+### GMI AgentBox
 
 Create a compute key in the [GMI console](https://console.gmicloud.ai). A key made only for model calls may not work here.
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="agentbox"
@@ -294,22 +254,9 @@ export GMI_AGENTBOX_API_KEY="your-key"
 npx -y airgap-mcp setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "agentbox"
-$env:GMI_AGENTBOX_API_KEY = "your-key"
-npx -y airgap-mcp setup
-```
-
-</details>
-
-<details>
-<summary><b>InstaBox (source build)</b></summary>
+### InstaBox (source build)
 
 Create a key at [instabox.sh](https://instabox.sh) with the `machines:write` and `machines:delete` scopes. Version 0.4.0 doesn't include InstaBox, so [build airgap from source](docs/reference.md#build-and-run) first.
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="instabox"
@@ -317,43 +264,18 @@ export INSTABOX_API_KEY="your-key"
 airgap setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "instabox"
-$env:INSTABOX_API_KEY = "your-key"
-airgap setup
-```
-
-</details>
-
-<details>
-<summary><b>Podman</b></summary>
+### Podman
 
 Install Podman first. On macOS and Windows, also run `podman machine start`.
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="podman"
 npx -y airgap-mcp setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "podman"
-npx -y airgap-mcp setup
-```
-
-</details>
-
-<details>
-<summary><b>Runloop</b></summary>
+### Runloop
 
 Create a key in the [Runloop platform](https://platform.runloop.ai).
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="runloop"
@@ -361,22 +283,9 @@ export RUNLOOP_API_KEY="your-key"
 npx -y airgap-mcp setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "runloop"
-$env:RUNLOOP_API_KEY = "your-key"
-npx -y airgap-mcp setup
-```
-
-</details>
-
-<details>
-<summary><b>Vercel Sandbox</b></summary>
+### Vercel Sandbox
 
 Create a token in your [Vercel account settings](https://vercel.com/account/tokens). The team and project IDs are in their settings pages.
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="vercel"
@@ -386,24 +295,9 @@ export VERCEL_PROJECT_ID="your-project-id"
 npx -y airgap-mcp setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "vercel"
-$env:VERCEL_TOKEN = "your-token"
-$env:VERCEL_TEAM_ID = "your-team-id"
-$env:VERCEL_PROJECT_ID = "your-project-id"
-npx -y airgap-mcp setup
-```
-
-</details>
-
-<details>
-<summary><b>Your own server (SSH)</b></summary>
+### Your own server (SSH)
 
 You need Docker on the server and SSH login with a key. Use a server that holds nothing else you care about.
-
-macOS or Linux:
 
 ```sh
 export AIRGAP_SANDBOX_BACKEND="ssh"
@@ -411,19 +305,11 @@ export AIRGAP_SSH_HOST="user@your-server"
 npx -y airgap-mcp setup
 ```
 
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "ssh"
-$env:AIRGAP_SSH_HOST = "user@your-server"
-npx -y airgap-mcp setup
-```
-
-</details>
+### Check your setup
 
 Setup saves cloud keys in your editor's settings in your home folder, never in project files. VS Code only has project settings, so there you need to set the key in the environment that starts VS Code.
 
-To check the result, run:
+To see which provider airgap will use, run:
 
 ```sh
 npx -y airgap-mcp doctor --offline
@@ -445,7 +331,6 @@ If you don't set `AIRGAP_SANDBOX_BACKEND`, airgap uses the one provider whose ke
 | <img src="docs/assets/logos/codex.png" alt="Codex CLI logo" width="32" height="32"> | **Codex CLI** | `npx -y airgap-mcp setup --codex` | Yes |
 | <img src="docs/assets/logos/cursor.png" alt="Cursor logo" width="32" height="32"> | **Cursor** | `npx -y airgap-mcp setup --cursor` | Yes |
 | <img src="docs/assets/logos/factory.png" alt="Factory Droid logo" width="32" height="32"> | **Factory Droid** | `npx -y airgap-mcp setup --factory` | Yes |
-| <img src="docs/assets/logos/gemini-cli.png" alt="Gemini CLI logo" width="32" height="32"> | **Gemini CLI** | `npx -y airgap-mcp setup --gemini` | Yes |
 | <img src="docs/assets/logos/opencode.png" alt="OpenCode logo" width="32" height="32"> | **OpenCode** | `npx -y airgap-mcp setup --opencode` | No |
 | <img src="docs/assets/logos/vscode.png" alt="VS Code logo" width="32" height="32"> | **VS Code** | `npx -y airgap-mcp setup --vscode` | No |
 
@@ -518,7 +403,7 @@ airgap normally deletes the sandbox after one command. Ask your agent to keep it
 
 ### Guard your agent's own terminal
 
-Your agent still has its normal terminal after you install airgap. For Claude Code, Codex CLI, Cursor, Factory Droid and Gemini CLI, setup adds hooks that:
+Your agent still has its normal terminal after you install airgap. For Claude Code, Codex CLI, Cursor and Factory Droid, setup adds hooks that:
 
 - stop installs, builds and tests from running directly on your computer
 - stop reads of `.env` files, SSH keys and cloud credentials
@@ -607,29 +492,58 @@ Read the [threat model](docs/security-model.md) and [known limitations](docs/val
 
 ## FAQ
 
-**Do I need an API key?**
-No. Docker, Podman and Apple container don't need one, and neither do the scanners. You need a key only for a cloud provider or the optional AI model.
+### Is airgap free?
 
-**Do I need a GMI account?**
-No. GMI is one of the providers you can choose. In version 0.4.0, verifying pull requests does need a GMI model key. The next release removes that. The AI code review, `airgap_audit_repo`, always needs it.
+Yes. airgap is open source and never charges you. Docker, Podman and Apple container are free to use with it. Cloud providers bill you directly, and several have [free plans or credits](#what-you-can-use-for-free).
 
-**Which provider should I pick?**
-Start with Docker if you have it. Pick a cloud provider if you want the code off your computer, and check the [comparison](#compare-them) if you need to control internet access.
+### Do I need an API key or a GMI account?
 
-**Does my code leave my computer?**
-Not with Docker, Podman or Apple container, unless the code you run sends it somewhere. Cloud providers receive the files you choose to send. Pull request checks also send package names and versions to OSV, which you can turn off.
+Not to run code with Docker, Podman or Apple container, and not for the built-in scanners. A cloud provider needs its own key.
 
-**Does it work on Windows?**
+You need a GMI key for only two things: using GMI AgentBox, and the AI code review (`airgap_audit_repo`). Version 0.4.0 also needs one to verify pull requests. The next release removes that.
+
+### Which provider should I pick?
+
+| You want | Pick |
+| --- | --- |
+| The quickest free start | Docker |
+| Code kept off your computer | Any [cloud provider](#in-the-cloud) |
+| Control over internet access | A provider that [supports it](#compare-them) |
+| Your own hardware | [Your own server](#your-own-server-ssh) |
+
+### Can sandboxed code read my files?
+
+It gets a copy of the files you send, not your home folder or your keys. The exception is SSH direct mode, which has no isolation. Your agent's normal terminal is separate from the sandbox, so it can still read your files.
+
+### Does my code leave my computer?
+
+| What you use | What gets sent |
+| --- | --- |
+| Docker, Podman or Apple container | Nothing, unless the code you run sends it |
+| A cloud provider or your own server | The files you choose |
+| Pull request checks | Package names and versions go to OSV. You can turn this off. |
+| Prompt injection checks with `GMI_MAAS_API_KEY` set | The text being checked goes to GMI |
+| AI code review (`airgap_audit_repo`) | Your source code goes to GMI, even if you use Docker |
+
+### Does it work on Windows?
+
 Yes. airgap runs on Windows, macOS and Linux, on x64 and ARM64. The sandbox itself runs Linux.
 
-**It says "no sandbox backend is selected". What now?**
-airgap found no provider key, or more than one. Follow the steps to [choose a provider](#choose-or-switch-a-provider), then restart your editor.
+### Why does it say "no sandbox backend is selected"?
 
-**My agent doesn't use airgap.**
-Restart the editor, then start your request with "Use airgap to". If that doesn't work, run `npx -y airgap-mcp doctor --offline`.
+airgap found no provider key, or found more than one, so it didn't guess. [Choose a provider](#choose-or-switch-a-provider), then restart your editor.
 
-**How do I remove it?**
-Delete the `airgap` entry from your editor's MCP settings and the airgap hooks from its hook settings. The [setup guide](docs/setup.md#files-and-schemas) lists each file.
+### Why isn't my agent using airgap?
+
+Restart your editor, then start your request with "Use airgap to". If that doesn't work, check your setup:
+
+```sh
+npx -y airgap-mcp doctor --offline
+```
+
+### How do I remove it?
+
+Delete the `airgap` entry from your editor's MCP settings, then delete the airgap hooks from its hook settings. The [setup guide](docs/setup.md#files-and-schemas) lists each file.
 
 ## Get help
 
@@ -645,9 +559,6 @@ Delete the `airgap` entry from your editor's MCP settings and the airgap hooks f
 
 If airgap is useful to you, a star helps other people find it.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date&theme=dark">
-  <img alt="GitHub star history chart for airgap" src="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date" width="700">
-</picture>
+<img alt="GitHub star history chart for airgap" src="https://api.star-history.com/svg?repos=dhruvil-codes/airgap&type=Date" width="100%">
 
 [See the live chart](https://www.star-history.com/#dhruvil-codes/airgap&Date)

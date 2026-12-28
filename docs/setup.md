@@ -28,7 +28,7 @@ Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interact
 | Factory Droid | `.factory/mcp.json`, under `mcpServers` | `~/.factory/mcp.json`, under `mcpServers` |
 | Antigravity | None | `~/.gemini/config/mcp_config.json` under `mcpServers`, or the existing `~/.gemini/antigravity/mcp_config.json` if the current file is absent |
 | Codex CLI | None | `~/.codex/config.toml`, under `[mcp_servers.airgap]` (managed `# airgap:begin`..`# airgap:end` block) |
-| Gemini CLI | None | `~/.gemini/settings.json`, under `mcpServers` |
+| Gemini CLI (enterprise licenses and API keys only; [Google ended it for individual accounts](https://github.com/google-gemini/gemini-cli/discussions/28017)) | None | `~/.gemini/settings.json`, under `mcpServers` |
 | OpenCode | `opencode.json`, under `mcp.servers`, only with `--project` or when it already exists | `~/.config/opencode/opencode.json`, under `mcp.servers` |
 
 Entries are named `airgap`, use stdio, and run the installed executable by absolute path with `--mcp`. The VS Code portable file supports the current Copilot harness; the `servers` file supports editor-managed compatibility configurations. Client versions and trust settings affect which source is active.
