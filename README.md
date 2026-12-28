@@ -26,9 +26,9 @@ airgap is an MCP server, which is a standard way to give an AI agent new tools. 
 
 **You choose where the code runs.** Use Docker, Podman or Apple containers on your computer, one of seven cloud providers, or your own server.
 
-![Example: an agent uses airgap to verify a pull request and reports that 214 of 214 tests passed](docs/assets/demo-verify-pr.gif)
+![An agent uses airgap to verify pull request 50 in the airgap repository. The result card shows it verified, with no prompt injection or supply chain problems, and 231 of 231 tests passed.](docs/assets/demo-verify-pr.gif)
 
-<sub>Example output from a pull request check.</sub>
+<sub>Results from a real check of [airgap's own pull request #50](https://github.com/dhruvil-codes/airgap/pull/50), shown in the current layout. The 161-second run is sped up.</sub>
 
 ## Why use it?
 
@@ -49,6 +49,10 @@ npx -y airgap-mcp selftest
 ```
 
 This checks airgap's scanners on your computer using built-in samples. Look for `4/4 detections fired`. You don't need an account, API key or Docker.
+
+Prefer a menu? Run `npx -y airgap-mcp` with nothing after it. Use the arrow keys to choose a command and press Enter to run it.
+
+![The airgap terminal menu. The user moves through the commands, picks selftest, and all four built-in checks pass.](docs/assets/demo-terminal-menu.gif)
 
 ### 2. Connect your agent
 
@@ -535,7 +539,7 @@ Commit an `.airgap.toml` file to limit which providers can be used, set the defa
 
 ## Command line
 
-Put `npx -y airgap-mcp` in front of each command. If you installed the [standalone binary](https://github.com/dhruvil-codes/airgap/releases/latest), use `airgap` instead.
+Put `npx -y airgap-mcp` in front of each command. If you installed the [standalone binary](https://github.com/dhruvil-codes/airgap/releases/latest), use `airgap` instead. Run it with no command to open the [terminal menu](#1-try-it).
 
 | Command | What it does |
 | --- | --- |
