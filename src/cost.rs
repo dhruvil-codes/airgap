@@ -62,7 +62,7 @@ pub fn hourly_rate(backend: Backend, instance_type: &str) -> f64 {
         Backend::Blaxel => BLAXEL_HOURLY_USD,
         Backend::Vercel => VERCEL_HOURLY_USD,
         Backend::InstaBox => INSTABOX_HOURLY_USD,
-        Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0.0,
+        Backend::Unset | Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0.0,
     }
 }
 
@@ -77,7 +77,7 @@ pub fn estimate(backend: Backend, instance_type: &str, duration_ms: u64) -> f64 
         | Backend::Blaxel
         | Backend::Vercel
         | Backend::InstaBox => duration_ms.div_ceil(1000),
-        Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0,
+        Backend::Unset | Backend::Docker | Backend::Podman | Backend::Apple | Backend::Ssh => 0,
     };
     round_usd(rate * billed_seconds as f64 / 3600.0)
 }

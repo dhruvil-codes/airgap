@@ -1,6 +1,6 @@
 # airgap
 
-> airgap (airgap-mcp) is an open-source Model Context Protocol (MCP) server for coding agents, written in Rust (v0.4.0, MIT OR Apache-2.0). `airgap_verify_pr` checks PR text and changed manifests before execution. `airgap_sandbox_run` runs commands without those PR checks. GMI AgentBox is the default backend. E2B is an optional sandbox provider, not the MCP server. The software has no seat fee. Providers may charge for compute and inference. Independent project, unrelated to Airgap Networks or Zscaler.
+> airgap (airgap-mcp) is an open-source Model Context Protocol (MCP) server for coding agents, written in Rust (v0.4.0, MIT OR Apache-2.0). `airgap_verify_pr` checks PR text and changed manifests before execution. `airgap_sandbox_run` runs commands without those PR checks. You choose the sandbox backend with `AIRGAP_SANDBOX_BACKEND`. Sandbox providers such as E2B run the commands; they are not the MCP server. The software has no seat fee. Providers may charge for compute and inference. Independent project, unrelated to Airgap Networks or Zscaler.
 
 Website: https://www.useairgap.dev · Source: https://github.com/dhruvil-codes/airgap · MCP Registry name: `dev.useairgap/airgap` (also listed as `io.github.dhruvil-codes/airgap`) · npm: `airgap-mcp` · Directory: https://mcpservers.org/servers/dhruvil-codes/airgap · Maintainer: Dhruvil Mistry (https://github.com/dhruvil-codes) · Price: free; GMI Cloud bills sandbox time and inference to the user's own account.
 
@@ -91,7 +91,7 @@ Then ask in plain words: "use airgap to verify acme/api#142", "use airgap and ru
 
 - `GMI_AGENTBOX_API_KEY`: compute-scoped key for AgentBox sandboxes (`airgap_sandbox_run`, `airgap_sandbox_close`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_audit_repo`).
 - `GMI_MAAS_API_KEY`: inference key for the model scan in `airgap_scan_injection` and `airgap_verify_pr`, and for `airgap_audit_repo`. Without it, `airgap_scan_injection` still runs local heuristics and returns `model_scanned: false`, never `clean`.
-- Set `AIRGAP_SANDBOX_BACKEND` to select a [backend](https://www.useairgap.dev/api/v1/backends). GMI AgentBox is the default. Docker and Podman share the host kernel by default. SSH direct mode provides no isolation.
+- Set `AIRGAP_SANDBOX_BACKEND` to select a [backend](https://www.useairgap.dev/api/v1/backends). Set it even if you have only one provider key: airgap 0.4.0 uses `agentbox` when it is unset, and later versions ask you to choose. Docker and Podman share the host kernel by default. SSH direct mode provides no isolation.
 - `GMI_API_KEY`: fallback when a dedicated key is missing. `GITHUB_TOKEN`: optional, for private repos and rate limits.
 - `airgap_audit_diff`, `airgap_audit_supply` with default options, `airgap_redact_secrets`, `airgap_configure`, `airgap_config_check` and tool discovery need no credentials and make no network calls.
 - Setup stores discovered keys only in user-level editor configs, never in workspace files. No cloud calls happen on startup. The binary has no telemetry.
@@ -117,7 +117,7 @@ Then ask in plain words: "use airgap to verify acme/api#142", "use airgap and ru
 | --- | --- | --- | --- |
 | Injection | `airgap_scan_injection` | local, GMI MaaS | Classifies text as clean, suspicious or malicious before any compute |
 | Supply chain | `airgap_audit_supply` | local | Flags lifecycle scripts. Optional OSV or npm lookups |
-| Execution | `airgap_sandbox_run` | selected backend | GMI AgentBox microVM by default. Isolation and network policies depend on the backend. |
+| Execution | `airgap_sandbox_run` | selected backend | Isolation and network policies depend on the backend you choose. |
 | Secrets | `airgap_redact_secrets` | local | Replaces credentials with `[REDACTED]` before the agent reads output |
 
 ## Limits and defaults

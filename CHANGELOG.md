@@ -6,7 +6,17 @@ Changes are recorded here before each release.
 
 ### Added
 
-- Optional InstaBox backend: `AIRGAP_SANDBOX_BACKEND=instabox` with `INSTABOX_API_KEY` (optional `AIRGAP_INSTABOX_TEMPLATE`, `INSTABOX_API_URL`). It runs commands in InstaBox Firecracker microVMs and supports kept sandboxes, `"none"`, domain and CIDR allowlists, the two-phase network lock, cost estimates, `airgap doctor` and `X-InstaBox-API-Key` in `airgap serve`. Tested against a mocked InstaBox API, not yet against the live service. AgentBox stays the default.
+- Optional InstaBox backend: `AIRGAP_SANDBOX_BACKEND=instabox` with `INSTABOX_API_KEY` (optional `AIRGAP_INSTABOX_TEMPLATE`, `INSTABOX_API_URL`). It runs commands in InstaBox Firecracker microVMs and supports kept sandboxes, `"none"`, domain and CIDR allowlists, the two-phase network lock, cost estimates, `airgap doctor` and `X-InstaBox-API-Key` in `airgap serve`. Tested against a mocked InstaBox API and in one live run.
+
+### Changed
+
+- **No sandbox provider is preselected.** airgap used GMI AgentBox when `AIRGAP_SANDBOX_BACKEND` was unset. Now it uses the provider whose API key is present, and only when exactly one is. With no key, or keys for several providers, it starts nothing and lists the choices.
+- `airgap_verify_pr`, `airgap verify-pr` and the GitHub Action no longer need a GMI MaaS key. Without one, the PR text is checked with local prompt-injection rules and `warnings` says the model scan was skipped. `airgap doctor` treats the key as optional.
+- `airgap setup` writes the chosen backend to project configs too, and keeps an existing one when you have not chosen.
+
+### Upgrading from 0.4.0
+
+- If you rely on AgentBox and also have another provider's key in your environment, such as `VERCEL_TOKEN`, set `AIRGAP_SANDBOX_BACKEND=agentbox`. Editor configs written by `airgap setup` already have it.
 
 ## [0.4.0] - 2026-12-20
 

@@ -15,7 +15,7 @@ use crate::config::Config;
 const BEGIN: &str = "<!-- airgap:begin -->";
 const END: &str = "<!-- airgap:end -->";
 const RULES: &str = "<!-- airgap:begin -->\n\
-# Security Boundary: Airgap MicroVM Sandbox (GMI AgentBox v2)\n\
+# Security Boundary: Airgap Sandbox\n\
 Trigger: when the user says 'use airgap', mentions airgap or a sandbox, or handles untrusted/external code (verifying a GitHub PR, testing an untrusted patch, running or installing untrusted scripts/repos, scanning external issue text, auditing dependency manifests, or redacting secrets from logs/env dumps), autonomously orchestrate the Airgap tools without waiting for explicit tool names. Do NOT route ordinary local edits, builds, or tests in the user's own trusted repo through Airgap unless asked.\n\
 - NEVER execute untrusted scripts, test suites, or build commands directly on the host machine.\n\
 - NEVER read local repository files just to hand-serialize JSON snapshots, strip comments, or compile locally (`tsc`, `pnpm run build`) when verifying a GitHub Pull Request.\n\
@@ -335,8 +335,6 @@ pub fn detect(workspace: &Path, home: Option<&Path>) -> BTreeSet<Editor> {
 }
 
 fn reset_workspace_env(variables: &mut Map<String, Value>) {
-    // Omit the default backend in portable configs, but remove stale overrides.
-    variables.remove("AIRGAP_SANDBOX_BACKEND");
     for key in crate::config::COMPUTE_KEYS.iter().copied().chain([
         "GMI_MAAS_API_KEY",
         "GITHUB_TOKEN",
@@ -372,7 +370,7 @@ fn discovered_env(config: &Config, is_user_config: bool) -> Map<String, Value> {
             }
         }
     }
-    if is_user_config || config.backend != crate::config::Backend::AgentBox {
+    if config.backend != crate::config::Backend::Unset {
         discovered.insert(
             "AIRGAP_SANDBOX_BACKEND".into(),
             config.backend.name().into(),
@@ -1438,8 +1436,8 @@ pub fn run(args: &[String]) -> Result<()> {
     if options.local {
         eprintln!("\n  \x1b[33m[!]\x1b[0m {}", crate::local::CAVEAT);
     } else if !options.rules_only {
-        if config.compute_ready().is_err() || config.maas_key.is_none() {
-            eprintln!("\n  \x1b[33m[!]\x1b[0m Check your {} backend settings and GMI_MAAS_API_KEY for model checks, then rerun setup. Existing editor credentials were preserved.", config.backend.name());
+        if let Err(error) = config.compute_ready() {
+            eprintln!("\n  \x1b[33m[!]\x1b[0m Sandboxes are not ready: {error}. Then rerun setup. Existing editor credentials were preserved.");
         } else {
             eprintln!("\n  \x1b[90mCredentials are stored in editor configs. Keep those files out of version control; Unix config files are private to your user.\x1b[0m");
         }

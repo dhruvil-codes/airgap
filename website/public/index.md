@@ -11,7 +11,7 @@ url: https://www.useairgap.dev/
 
 **Let your agent run anything. Just not on your machine.**
 
-airgap (`airgap-mcp`) is an open-source Model Context Protocol (MCP) server for coding agents, written in Rust. `airgap_verify_pr` checks PR text and changed manifests before running tests. `airgap_sandbox_run` runs a command without those PR checks. GMI AgentBox is the default sandbox provider. [Compare backends](https://www.useairgap.dev/api/v1/backends) for local options, networking and credentials.
+airgap (`airgap-mcp`) is an open-source Model Context Protocol (MCP) server for coding agents, written in Rust. `airgap_verify_pr` checks PR text and changed manifests before running tests. `airgap_sandbox_run` runs a command without those PR checks. You choose the sandbox backend with `AIRGAP_SANDBOX_BACKEND`. [Compare backends](https://www.useairgap.dev/api/v1/backends) for local options, networking and credentials.
 
 Works with Claude Code, Cursor, VS Code, Factory Droid and any stdio MCP client.
 
@@ -71,7 +71,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 | --- | --- | --- | --- |
 | Injection | `airgap_scan_injection` | local, GMI MaaS | Classifies text as clean, suspicious or malicious |
 | Supply chain | `airgap_audit_supply` | local | Flags lifecycle scripts. Optional OSV or npm lookups |
-| Execution | `airgap_sandbox_run` | selected backend | GMI AgentBox microVM by default. Docker and Podman use a shared kernel by default. SSH direct mode does not isolate commands. |
+| Execution | `airgap_sandbox_run` | selected backend | Isolation depends on the backend you choose. Docker and Podman use a shared kernel by default. SSH direct mode does not isolate commands. |
 | Secrets | `airgap_redact_secrets` | local | Replaces credentials with `[REDACTED]` |
 
 ## Tools
@@ -118,7 +118,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 ## Compared with your shell and local Docker
 
-| | Agent's shell | Local Docker | airgap with AgentBox (default) |
+| | Agent's shell | Local Docker | airgap with AgentBox |
 | --- | --- | --- | --- |
 | Where commands run | Your machine | A container on your machine | A remote, single-use microVM |
 | Your files in reach | All of them | Whatever you mount | Only what you send |

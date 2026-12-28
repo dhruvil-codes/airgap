@@ -28,6 +28,8 @@ pub const MAX_STREAM_BYTES: usize = 1024 * 1024;
 
 const AGENTBOX_IN_ORCHESTRATOR: &str = "GMI AgentBox sandbox steps run in gmi::agentbox";
 
+pub(crate) const NO_BACKEND: &str = "no sandbox backend is selected, and airgap does not guess when no provider key, or more than one, is set. Set AIRGAP_SANDBOX_BACKEND to docker, podman or apple (this computer), ssh (your own server), or agentbox, e2b, daytona, runloop, blaxel, vercel or instabox with that provider's API key. `npx -y airgap-mcp setup --local` selects Docker";
+
 /// A provider sandbox. Do not derive Debug: `token` is a credential.
 #[derive(Clone)]
 pub struct SandboxHandle {
@@ -68,6 +70,7 @@ pub(crate) fn push_capped(buffer: &mut Vec<u8>, truncated: &mut bool, data: &[u8
 /// Fails when the configured backend cannot enforce `network`, so no sandbox starts with
 /// more egress than the caller asked for.
 pub fn check_network(config: &Config, network: &NetworkPolicy) -> Result<()> {
+    ensure!(config.backend != Backend::Unset, NO_BACKEND);
     if config.backend == Backend::Ssh
         && config.ssh_mode == ssh::SshMode::Direct
         && !network.is_open()
@@ -91,6 +94,7 @@ pub fn check_two_phase_network(config: &Config) -> Result<()> {
         | Backend::Docker
         | Backend::Podman => true,
         Backend::Ssh => config.ssh_mode == ssh::SshMode::Docker,
+        Backend::Unset => bail!(NO_BACKEND),
         Backend::AgentBox | Backend::Runloop | Backend::Blaxel | Backend::Apple => false,
     };
     if supported {
@@ -137,6 +141,7 @@ pub async fn launch(
     network: &NetworkPolicy,
 ) -> Result<SandboxHandle> {
     match config.backend {
+        Backend::Unset => bail!(NO_BACKEND),
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::create(client, config, lifetime_secs, network).await,
         Backend::Daytona => daytona::create(client, config, lifetime_secs, network).await,
@@ -159,6 +164,7 @@ pub async fn wait_ready(
     sandbox: &mut SandboxHandle,
 ) -> Result<()> {
     match config.backend {
+        Backend::Unset => bail!(NO_BACKEND),
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::Daytona => daytona::wait_ready(client, config, sandbox).await,
         Backend::Runloop => runloop::wait_ready(client, config, sandbox).await,
@@ -180,6 +186,7 @@ pub async fn upload(
     bytes: Vec<u8>,
 ) -> Result<()> {
     match config.backend {
+        Backend::Unset => bail!(NO_BACKEND),
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => {
             e2b::upload(client, config, sandbox, remote_path, file_name, mime, bytes).await
@@ -216,6 +223,7 @@ pub async fn execute(
     seconds: u64,
 ) -> Result<RawOutput> {
     match config.backend {
+        Backend::Unset => bail!(NO_BACKEND),
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::execute(client, config, sandbox, command, seconds).await,
         Backend::Daytona => daytona::execute(client, config, sandbox, command, seconds).await,
@@ -233,6 +241,7 @@ pub async fn execute(
 
 pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -> Result<()> {
     match config.backend {
+        Backend::Unset => bail!(NO_BACKEND),
         Backend::AgentBox => bail!(AGENTBOX_IN_ORCHESTRATOR),
         Backend::E2b => e2b::delete(client, config, sandbox).await,
         Backend::Daytona => daytona::delete(client, config, sandbox).await,
@@ -250,7 +259,7 @@ pub async fn delete(client: &Client, config: &Config, sandbox: &SandboxHandle) -
 /// is checked by `doctor` itself.
 pub async fn reachable(client: &Client, config: &Config) -> bool {
     match config.backend {
-        Backend::AgentBox => false,
+        Backend::Unset | Backend::AgentBox => false,
         Backend::E2b => e2b::reachable(client, config).await,
         Backend::Daytona => daytona::reachable(client, config).await,
         Backend::Runloop => runloop::reachable(client, config).await,
@@ -269,6 +278,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
 /// Fails with setup guidance when the selected backend is missing what it needs.
 pub fn compute_ready(config: &Config) -> Result<()> {
     match config.backend {
+        Backend::Unset => bail!(NO_BACKEND),
         Backend::AgentBox => ensure!(
             config.agentbox_key.is_some(),
             "set GMI_AGENTBOX_API_KEY (compute scope) or GMI_API_KEY"
@@ -318,6 +328,7 @@ fn remote_boundary(config: &Config) -> String {
 /// Human description of where a command runs, for CLI progress lines.
 pub fn describe(config: &Config, image: &str) -> String {
     match config.backend {
+        Backend::Unset => "no sandbox (no backend is selected)".into(),
         Backend::AgentBox => format!("a fresh {} microVM ({image})", config.instance_type),
         Backend::E2b => format!("a fresh E2B sandbox (template {})", config.e2b_template),
         Backend::Daytona => match &config.daytona_snapshot {
@@ -366,7 +377,7 @@ pub fn describe(config: &Config, image: &str) -> String {
 /// for or gives a weaker boundary than a microVM.
 pub fn note(config: &Config) -> Option<String> {
     match config.backend {
-        Backend::AgentBox => None,
+        Backend::Unset | Backend::AgentBox => None,
         Backend::E2b => Some(format!(
             "ran in an E2B sandbox from template {}; the image setting applies only to the agentbox and container backends",
             config.e2b_template
@@ -425,6 +436,7 @@ pub fn note(config: &Config) -> Option<String> {
 /// `airgap doctor` label, success detail and remedy for the compute check.
 pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
     match config.backend {
+        Backend::Unset => ("Sandbox backend", String::new(), NO_BACKEND),
         Backend::AgentBox => (
             "AgentBox compute",
             "compute eligibility confirmed".into(),
@@ -501,6 +513,8 @@ pub fn doctor_labels(config: &Config) -> (&'static str, String, &'static str) {
 /// on the server's own machine without a VM boundary.
 pub fn check_serve(config: &Config) -> Result<()> {
     match config.backend {
+        // Callers can still bring their own provider key.
+        Backend::Unset => Ok(()),
         // Apple containers each get their own VM and kernel.
         Backend::AgentBox
         | Backend::E2b
@@ -512,7 +526,7 @@ pub fn check_serve(config: &Config) -> Result<()> {
         | Backend::Apple => Ok(()),
         // A configured OCI runtime is not verified here, so even gVisor or Kata is refused.
         Backend::Docker | Backend::Podman => bail!(
-            "AIRGAP_SANDBOX_BACKEND={} runs commands on this machine and is not available under airgap serve; use agentbox or e2b",
+            "AIRGAP_SANDBOX_BACKEND={} runs commands on this machine and is not available under airgap serve; use a cloud backend",
             config.backend.name()
         ),
         Backend::Ssh => match config.ssh_mode {
@@ -579,6 +593,30 @@ mod tests {
         ]);
         assert!(check_network(&ssh_direct, &NetworkPolicy::default()).is_ok());
         assert!(check_network(&ssh_direct, &none).is_err());
+    }
+
+    #[tokio::test]
+    async fn an_unset_backend_fails_with_the_choices() {
+        let unset = config_with(&[("E2B_API_KEY", "k"), ("DAYTONA_API_KEY", "k")]);
+        assert_eq!(unset.backend, Backend::Unset);
+        let open = NetworkPolicy::default();
+        let client = Client::new();
+        for error in [
+            compute_ready(&unset).unwrap_err(),
+            check_network(&unset, &open).unwrap_err(),
+            check_two_phase_network(&unset).unwrap_err(),
+            launch(&client, &unset, "alpine", 60, &open)
+                .await
+                .err()
+                .unwrap(),
+        ] {
+            assert_eq!(error.to_string(), NO_BACKEND);
+        }
+        for backend in Backend::ALL {
+            assert!(NO_BACKEND.contains(backend.name()), "{}", backend.name());
+        }
+        assert!(!reachable(&client, &unset).await);
+        assert!(check_serve(&unset).is_ok());
     }
 
     #[test]

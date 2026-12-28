@@ -22,7 +22,7 @@ jobs:
           sarif: true
 ```
 
-Store the GMI MaaS key as a repository secret. PR verification requires the model scan even when Docker supplies compute. Without an inference key, verification stops before tests run.
+Store the GMI MaaS key as a repository secret. v0.4.0 requires it, even when Docker supplies compute, and stops before tests run without it. In later versions the key is optional: without it the PR text is checked with local rules only, and the result says so.
 
 Use the example after the matching release assets are public. Pin a reviewed commit SHA in production.
 
@@ -56,7 +56,7 @@ To use a microVM, store the key as a repository secret and pass it:
 | --- | --- | --- |
 | `agentbox-api-key` | none | GMI AgentBox key (compute scope) |
 | `e2b-api-key` | none | E2B key, used when no AgentBox key is set |
-| `maas-api-key` | none | GMI MaaS key required for the PR model scan |
+| `maas-api-key` | none | GMI MaaS key for the PR model scan. Required by v0.4.0, optional later |
 | `github-token` | `github.token` | token used to post or update the PR comment |
 | `comment` | `true` | post or update the result comment |
 | `test-command` | detected | command to run instead of the detected test suite |

@@ -1,5 +1,5 @@
 <!-- airgap:begin -->
-# Security Boundary: Airgap MicroVM Sandbox (GMI AgentBox v2)
+# Security Boundary: Airgap Sandbox
 Trigger: when the user says 'use airgap', mentions airgap or a sandbox, or handles untrusted/external code (verifying a GitHub PR, testing an untrusted patch, running or installing untrusted scripts/repos, scanning external issue text, auditing dependency manifests, or redacting secrets from logs/env dumps), autonomously orchestrate the Airgap tools without waiting for explicit tool names. Do NOT route ordinary local edits, builds, or tests in the user's own trusted repo through Airgap unless asked.
 - NEVER execute untrusted scripts, test suites, or build commands directly on the host machine.
 - NEVER read local repository files just to hand-serialize JSON snapshots, strip comments, or compile locally (`tsc`, `pnpm run build`) when verifying a GitHub Pull Request.

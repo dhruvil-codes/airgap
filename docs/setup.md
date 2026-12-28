@@ -28,7 +28,7 @@ Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interact
 | Factory Droid | `.factory/mcp.json`, under `mcpServers` | `~/.factory/mcp.json`, under `mcpServers` |
 | Antigravity | None | `~/.gemini/config/mcp_config.json` under `mcpServers`, or the existing `~/.gemini/antigravity/mcp_config.json` if the current file is absent |
 | Codex CLI | None | `~/.codex/config.toml`, under `[mcp_servers.airgap]` (managed `# airgap:begin`..`# airgap:end` block) |
-| Gemini CLI | None | `~/.gemini/settings.json`, under `mcpServers` |
+| Gemini CLI (enterprise licenses and API keys only; [Google ended it for individual accounts](https://github.com/google-gemini/gemini-cli/discussions/28017)) | None | `~/.gemini/settings.json`, under `mcpServers` |
 | OpenCode | `opencode.json`, under `mcp.servers`, only with `--project` or when it already exists | `~/.config/opencode/opencode.json`, under `mcp.servers` |
 
 Entries are named `airgap`, use stdio, and run the installed executable by absolute path with `--mcp`. The VS Code portable file supports the current Copilot harness; the `servers` file supports editor-managed compatibility configurations. Client versions and trust settings affect which source is active.
@@ -91,7 +91,7 @@ All files are preflighted before writes. Malformed JSON, invalid object shapes, 
 
 Discovered AgentBox, MaaS, E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox keys are stored in plaintext only in user-level editor configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.factory/mcp.json`) are not a place to store credentials. Setup only removes a fixed list of key names. To remove a stored key, delete it from those user-level files. Check the selected backend after switching providers. VS Code has no user-level file in setup, so supply keys through the process environment or a `.env` file. Setup prints paths and statuses, never key values. Unix config files written by setup use mode 0600; Windows files inherit directory ACLs. Review diffs before committing. Setup does not stage files or modify ignore rules. Only run it in a trusted workspace.
 
-Non-default model, region, instance type and provider URLs are carried into editor configuration. Missing keys produce a warning; set them and rerun setup when available. Local redaction and manifest scanning need no keys.
+Non-default model, region, instance type and provider URLs are carried into editor configuration. Setup writes `AIRGAP_SANDBOX_BACKEND` when you have chosen a backend. If you have not, it says so and keeps any backend already in the file. Missing keys produce a warning; set them and rerun setup when available. Local redaction and manifest scanning need no keys.
 
 ## Routing instructions
 
@@ -103,7 +103,7 @@ Rules cannot disable other tools, approve a server or guarantee agent behavior. 
 
 ## Doctor
 
-`airgap doctor` concurrently requests the MaaS model catalog and AgentBox compute eligibility, with a three-second timeout per request. It verifies model availability and looks for editor registrations. Failures return a nonzero exit code without raw provider error bodies or credential values.
+`airgap doctor` checks the selected backend and, when a MaaS key is set, the MaaS model catalog, with a three-second timeout per request. It looks for editor registrations. Failures return a nonzero exit code without raw provider error bodies or credential values.
 
 When every check passes, doctor prints a two-line summary. Failed checks are always printed with a suggested fix. `--verbose` or `-v` lists every check and registered config path. In a terminal, a spinner runs on stderr while the network checks are in flight.
 

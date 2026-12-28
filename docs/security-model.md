@@ -12,7 +12,7 @@ GMI sandboxes have outbound internet. This project does not implement an offline
 | --- | --- |
 | Sandbox execution | Explicit files, or source selected by `dir`/`git_ref`, plus the image and command |
 | Patch verification | Base snapshot selected by explicit files, `dir` or `git_ref`, plus the diff and test command |
-| PR verification (`airgap_verify_pr`) | Redacted PR title/body to GMI MaaS; shallow-clone/test script to GMI AgentBox (`GITHUB_TOKEN` stays host-only) |
+| PR verification (`airgap_verify_pr`) | Redacted PR title/body to GMI MaaS when a MaaS key is set; shallow-clone/test script to the selected backend (`GITHUB_TOKEN` stays host-only) |
 | Injection scan | Submitted text and optional source label |
 | Repository audit | Heuristically redacted source, fixed inventory output and prior review data |
 | Local secret and supply scanners | Nothing |

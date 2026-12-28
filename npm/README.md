@@ -2,7 +2,7 @@
 
 Run the [airgap](https://www.useairgap.dev) MCP server with `npx`, no separate install needed.
 
-airgap is an open-source Rust MCP server. It runs your AI coding agent's installs, builds and tests in single-use Linux microVMs on GMI Cloud AgentBox v2 instead of on your computer. It scans untrusted text for prompt injection, audits dependency manifests before install, and redacts secrets from the output your agent reads.
+airgap is an open-source Rust MCP server. It runs your AI coding agent's installs, builds and tests in a disposable sandbox instead of directly on your computer. You choose where: Docker, Podman or Apple containers, a cloud provider, or your own server. It scans untrusted text for prompt injection, audits dependency manifests before install, and redacts secrets from the output your agent reads.
 
 This package is a small launcher. On first run it downloads the prebuilt airgap binary for your platform from [GitHub Releases](https://github.com/dhruvil-codes/airgap/releases), checks its SHA-256 checksum and version, and caches it.
 
@@ -17,13 +17,14 @@ The npm package and airgap binary are versioned separately. This release of the 
       "command": "npx",
       "args": ["-y", "airgap-mcp"],
       "env": {
-        "GMI_AGENTBOX_API_KEY": "your-agentbox-key",
-        "GMI_MAAS_API_KEY": "your-maas-key"
+        "AIRGAP_SANDBOX_BACKEND": "docker"
       }
     }
   }
 }
 ```
+
+This example uses Docker on your computer and needs no account. For a cloud provider, set `AIRGAP_SANDBOX_BACKEND` to its name and add its API key. See [supported providers](https://github.com/dhruvil-codes/airgap#supported-providers).
 
 With no arguments the launcher runs `airgap --mcp` when either stdin or stdout is redirected. In a terminal it starts `airgap` directly so builds with OpenTUI can show the command menu. Explicit arguments pass through unchanged:
 

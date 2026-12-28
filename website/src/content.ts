@@ -68,7 +68,7 @@ export const CLIENTS = [
 ] as const;
 
 export const ISOLATION_POINTS = [
-  { text: "A fresh microVM by default on GMI AgentBox", on: true },
+  { text: "A fresh microVM on the cloud provider you choose", on: true },
   { text: "Only the files you pass in the call leave your machine", on: true },
   { text: "Same Linux environment from Windows, macOS or Linux", on: true },
   { text: "Templates cache after the first run", on: false },
@@ -137,7 +137,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "How is airgap different from running Docker on my laptop?",
-    a: "The default GMI AgentBox backend runs commands in remote microVMs. You can choose Docker instead. Its containers share a kernel by default. airgap sends a snapshot rather than mounting your working directory.",
+    a: "You choose. Cloud providers run commands in remote sandboxes. Docker runs them on your computer, and its containers share a kernel by default. airgap sends a snapshot rather than mounting your working directory.",
   },
   {
     q: "Does airgap require Docker or local virtual machines installed?",

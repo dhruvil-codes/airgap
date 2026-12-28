@@ -181,10 +181,10 @@ fn setup_without_keys_succeeds_with_warning_and_preserves_rules() {
     assert!(output.status.success());
     let warning = String::from_utf8_lossy(&output.stderr);
     assert!(
-        warning.contains("Check your agentbox backend settings"),
+        warning.contains("no sandbox backend is selected"),
         "{warning}"
     );
-    assert!(warning.contains("GMI_MAAS_API_KEY"), "{warning}");
+    assert!(warning.contains("AIRGAP_SANDBOX_BACKEND"), "{warning}");
     assert!(fs::read_to_string(cwd.path().join("CLAUDE.md"))
         .unwrap()
         .starts_with("# My team rules\nPreserve this.\n"));
@@ -220,7 +220,7 @@ fn hook_denies_host_installs_and_passes_other_commands() {
         .contains("airgap_sandbox_run"));
     let passed = run("git status", &["hook", "claude"]);
     assert!(passed.status.success() && passed.stdout.is_empty());
-    // Plugin mode stays out of the way until an AgentBox key is configured.
+    // Plugin mode stays out of the way until a backend is configured.
     let keyless = run("npm install", &["hook", "claude", "--only-with-key"]);
     assert!(keyless.status.success() && keyless.stdout.is_empty());
     let bad = command(cwd.path(), home.path())
@@ -251,7 +251,7 @@ fn exec_prints_help_and_rejects_bad_input_before_any_network_call() {
         (&["exec", "--file", "missing.js", "--", "ls"], "cannot read"),
         (
             &["exec", "--file", "app.js", "--", "node", "app.js"],
-            "GMI_AGENTBOX_API_KEY",
+            "no sandbox backend is selected",
         ),
     ] {
         let output = command(cwd.path(), home.path())

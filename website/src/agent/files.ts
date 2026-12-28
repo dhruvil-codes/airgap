@@ -6,7 +6,7 @@ const A2A_URL = `${O}/a2a`;
 export const MCP_PROTOCOL_VERSION = "2025-11-25";
 
 const DOCS_MCP_DESCRIPTION =
-  "Read-only documentation server for airgap, the Rust MCP server that runs AI coding agent commands on a selected backend, defaulting to GMI AgentBox. Search the docs, look up the 12 airgap tools, and get install and client setup instructions. It does not run code; install the airgap binary for sandboxes.";
+  "Read-only documentation server for airgap, the Rust MCP server that runs AI coding agent commands on the sandbox backend you choose. Search the docs, look up the 12 airgap tools, and get install and client setup instructions. It does not run code; install the airgap binary for sandboxes.";
 
 export const DOCS_MCP_TOOLS = [
   {

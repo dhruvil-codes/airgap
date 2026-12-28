@@ -14,7 +14,11 @@ use wiremock::{
 };
 
 pub fn config(server: &MockServer) -> Arc<Config> {
-    let mut config = Config::from_values(BTreeMap::new()).unwrap();
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "agentbox".into(),
+    )]))
+    .unwrap();
     // Loopback HTTP is injected only by test code, never accepted by env discovery.
     config.agentbox_base_url = server.uri();
     config.maas_base_url = server.uri();

@@ -184,7 +184,7 @@ export function Hero() {
             </span>
           </h1>
           <p className="hero-lead">
-            Run installs, builds and tests in a disposable GMI AgentBox microVM by default.
+            Run installs, builds and tests in a disposable sandbox on the provider you choose.
             Use PR verification to check the PR description and changed dependencies before running tests.
           </p>
           <div id="install" className="hero-install">

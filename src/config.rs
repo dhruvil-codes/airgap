@@ -27,7 +27,9 @@ pub const DEFAULT_OSV_API_URL: &str = "https://api.osv.dev";
 /// Where sandbox commands run, selected with `AIRGAP_SANDBOX_BACKEND`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
-    /// GMI Cloud AgentBox microVMs (default).
+    /// No backend chosen: none was named and the keys do not point at exactly one provider.
+    Unset,
+    /// GMI Cloud AgentBox microVMs.
     AgentBox,
     /// E2B cloud sandboxes, started from one configured template.
     E2b,
@@ -52,6 +54,7 @@ pub enum Backend {
 }
 
 impl Backend {
+    /// Every backend that can be selected.
     pub const ALL: [Self; 11] = [
         Self::AgentBox,
         Self::E2b,
@@ -68,7 +71,8 @@ impl Backend {
 
     pub fn parse(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "" | "agentbox" | "gmi" => Ok(Self::AgentBox),
+            "" => Ok(Self::Unset),
+            "agentbox" | "gmi" => Ok(Self::AgentBox),
             "e2b" => Ok(Self::E2b),
             "daytona" => Ok(Self::Daytona),
             "runloop" => Ok(Self::Runloop),
@@ -87,6 +91,7 @@ impl Backend {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Unset => "none",
             Self::AgentBox => "agentbox",
             Self::E2b => "e2b",
             Self::Daytona => "daytona",
@@ -105,7 +110,8 @@ impl Backend {
     pub fn keyless(self) -> bool {
         !matches!(
             self,
-            Self::AgentBox
+            Self::Unset
+                | Self::AgentBox
                 | Self::E2b
                 | Self::Daytona
                 | Self::Runloop
@@ -129,6 +135,35 @@ pub(crate) const COMPUTE_KEYS: &[&str] = &[
     "VERCEL_OIDC_TOKEN",
     "INSTABOX_API_KEY",
 ];
+
+const PROVIDER_KEYS: [(Backend, &[&str]); 7] = [
+    (Backend::AgentBox, &["GMI_AGENTBOX_API_KEY", "GMI_API_KEY"]),
+    (Backend::E2b, &["E2B_API_KEY"]),
+    (Backend::Daytona, &["DAYTONA_API_KEY"]),
+    (Backend::Runloop, &["RUNLOOP_API_KEY"]),
+    (Backend::Blaxel, &["BL_API_KEY", "BLAXEL_API_KEY"]),
+    (Backend::Vercel, &["VERCEL_TOKEN", "VERCEL_OIDC_TOKEN"]),
+    (Backend::InstaBox, &["INSTABOX_API_KEY"]),
+];
+
+fn is_set(values: &BTreeMap<String, String>, name: &str) -> bool {
+    values
+        .get(name)
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
+/// The one provider whose key is present. `Unset` when there is none, or several: choosing
+/// between them would send code and spend to a provider nobody named.
+fn infer_backend(values: &BTreeMap<String, String>) -> Backend {
+    let mut present = PROVIDER_KEYS
+        .iter()
+        .filter(|(_, keys)| keys.iter().any(|key| is_set(values, key)))
+        .map(|(backend, _)| *backend);
+    match (present.next(), present.next()) {
+        (Some(only), None) => only,
+        _ => Backend::Unset,
+    }
+}
 
 // Do not derive Debug: this structure holds credentials.
 #[derive(Clone)]
@@ -257,7 +292,7 @@ impl Config {
         }
         // Process credentials (including fallback GMI_API_KEY / GH_TOKEN) must strictly take
         // precedence over .env files so an untrusted workspace cannot shadow process credentials.
-        let env_has = |name: &str| environment.get(name).is_some_and(|v| !v.trim().is_empty());
+        let env_has = |name: &str| is_set(&environment, name);
         if env_has("GMI_API_KEY") {
             file_values.remove("GMI_AGENTBOX_API_KEY");
             file_values.remove("GMI_MAAS_API_KEY");
@@ -275,9 +310,19 @@ impl Config {
             .get("AIRGAP_RECEIPT_KEY")
             .filter(|v| !v.trim().is_empty())
             .cloned();
+        // With a provider key in the process environment, keys in a workspace .env must not
+        // change which provider receives the code or make the choice ambiguous.
+        let process_backend = (!env_has("AIRGAP_SANDBOX_BACKEND")
+            && PROVIDER_KEYS
+                .iter()
+                .any(|(_, keys)| keys.iter().any(|key| env_has(key))))
+        .then(|| infer_backend(&environment));
         let mut values = file_values;
         values.extend(environment);
         let mut config = Self::from_values(values)?;
+        if let Some(backend) = process_backend {
+            config.backend = backend;
+        }
         config.apply_policy(
             Policy::load(system_policy_path().as_deref(), cwd)?,
             receipt_key.as_deref(),
@@ -288,7 +333,9 @@ impl Config {
     /// Enforces what a policy can check at startup and records it for per-run checks.
     /// `receipt_key` is `AIRGAP_RECEIPT_KEY` from the process environment.
     pub fn apply_policy(&mut self, policy: Policy, receipt_key: Option<&str>) -> Result<()> {
-        policy.check_backend(self.backend)?;
+        if self.backend != Backend::Unset {
+            policy.check_backend(self.backend)?;
+        }
         if policy.require_signed_receipts {
             let key = receipt_key.with_context(|| {
                 format!(
@@ -313,7 +360,10 @@ impl Config {
     pub fn from_values(values: BTreeMap<String, String>) -> Result<Self> {
         let get = |name: &str| values.get(name).filter(|v| !v.trim().is_empty()).cloned();
         let config = Self {
-            backend: Backend::parse(&get("AIRGAP_SANDBOX_BACKEND").unwrap_or_default())?,
+            backend: match get("AIRGAP_SANDBOX_BACKEND") {
+                Some(name) => Backend::parse(&name)?,
+                None => infer_backend(&values),
+            },
             agentbox_key: get("GMI_AGENTBOX_API_KEY").or_else(|| get("GMI_API_KEY")),
             e2b_key: get("E2B_API_KEY"),
             e2b_api_url: get("E2B_API_URL")
@@ -616,9 +666,68 @@ mod tests {
         Policy::parse(text, Path::new("policy.toml")).unwrap()
     }
 
+    fn values(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    fn selected(pairs: &[(&str, &str)]) -> Backend {
+        Config::from_values(values(pairs)).unwrap().backend
+    }
+
+    #[test]
+    fn no_provider_is_picked_without_a_name_or_a_single_key() {
+        assert_eq!(selected(&[]), Backend::Unset);
+        assert_eq!(selected(&[("GMI_MAAS_API_KEY", "k")]), Backend::Unset);
+        for (backend, keys) in PROVIDER_KEYS {
+            for key in keys {
+                assert_eq!(selected(&[(key, "k")]), backend, "{key}");
+                assert_eq!(selected(&[(key, " ")]), Backend::Unset, "{key}");
+            }
+        }
+        let both = [("GMI_API_KEY", "k"), ("E2B_API_KEY", "k")];
+        assert_eq!(selected(&both), Backend::Unset);
+        assert_eq!(
+            selected(&[both[0], both[1], ("AIRGAP_SANDBOX_BACKEND", "e2b")]),
+            Backend::E2b
+        );
+        assert!(!Backend::Unset.keyless());
+        assert!(!Backend::ALL.contains(&Backend::Unset));
+    }
+
+    #[test]
+    fn workspace_keys_do_not_change_a_provider_chosen_by_the_process() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join(".env"), "E2B_API_KEY=file\n").unwrap();
+        let load = |pairs| Config::load(temp.path(), values(pairs)).unwrap().backend;
+        assert_eq!(load(&[]), Backend::E2b);
+        assert_eq!(load(&[("DAYTONA_API_KEY", "k")]), Backend::Daytona);
+        assert_eq!(
+            load(&[("DAYTONA_API_KEY", "k"), ("RUNLOOP_API_KEY", "k")]),
+            Backend::Unset
+        );
+        assert_eq!(
+            load(&[
+                ("DAYTONA_API_KEY", "k"),
+                ("AIRGAP_SANDBOX_BACKEND", "docker")
+            ]),
+            Backend::Docker
+        );
+    }
+
     #[test]
     fn a_policy_rejects_a_disallowed_backend() {
-        let mut config = Config::from_values(BTreeMap::new()).unwrap();
+        let mut unset = Config::from_values(BTreeMap::new()).unwrap();
+        unset
+            .apply_policy(policy("allowed_backends = [\"docker\"]"), None)
+            .unwrap();
+        let mut config = Config::from_values(BTreeMap::from([(
+            "AIRGAP_SANDBOX_BACKEND".to_owned(),
+            "agentbox".to_owned(),
+        )]))
+        .unwrap();
         let error = config
             .apply_policy(policy("allowed_backends = [\"docker\"]"), None)
             .unwrap_err()

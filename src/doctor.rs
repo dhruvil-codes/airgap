@@ -287,6 +287,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         .into(),
         remedy,
     };
+    let maas = config.maas_key.is_some();
     let mut checks = vec![
         key(
             "AgentBox",
@@ -297,7 +298,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         key(
             "MaaS",
             config.maas_key.is_some(),
-            true,
+            false,
             "set GMI_MAAS_API_KEY, then run airgap setup --yes",
         ),
         key(
@@ -343,9 +344,11 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "set GITHUB_TOKEN or GH_TOKEN to raise GitHub API rate limits",
         ),
         Check {
-            ok: report.maas_ok,
+            ok: report.maas_ok || !maas,
             label: "MaaS gateway".into(),
-            detail: if report.maas_ok {
+            detail: if !maas {
+                "not used without a MaaS key (optional)"
+            } else if report.maas_ok {
                 "connected; credential accepted"
             } else {
                 "unreachable, rejected, or invalid response"
@@ -358,6 +361,8 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             label: compute_label.into(),
             detail: if report.compute_ok {
                 compute_detail.as_str()
+            } else if config.backend == Backend::Unset {
+                "none selected"
             } else {
                 "compute access not confirmed"
             }
@@ -365,9 +370,11 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             remedy: compute_remedy,
         },
         Check {
-            ok: report.model_available,
+            ok: report.model_available || !maas,
             label: "Configured model".into(),
-            detail: if report.model_available {
+            detail: if !maas {
+                "not used without a MaaS key (optional)".into()
+            } else if report.model_available {
                 format!("{} available", config.model)
             } else {
                 format!("{} not confirmed in model catalog", config.model)
@@ -428,11 +435,18 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
     row(
         "",
         "Backend",
-        &format!(
-            "{} {DIM}(active) · supported: {}{RESET}",
-            config.backend.name(),
-            supported.join(", ")
-        ),
+        &if config.backend == Backend::Unset {
+            format!(
+                "{BAD} none selected {DIM}· supported: {}{RESET}",
+                supported.join(", ")
+            )
+        } else {
+            format!(
+                "{} {DIM}(active) · supported: {}{RESET}",
+                config.backend.name(),
+                supported.join(", ")
+            )
+        },
     );
     let keys: Vec<String> = checks
         .iter()
@@ -440,10 +454,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             check.label.ends_with(" key")
                 && (check.detail == "present"
                     || !check.ok
-                    || matches!(
-                        check.label.as_str(),
-                        "AgentBox key" | "MaaS key" | "GitHub key"
-                    ))
+                    || matches!(check.label.as_str(), "MaaS key" | "GitHub key"))
         })
         .map(|check| {
             let name = check.label.trim_end_matches(" key");
@@ -455,15 +466,16 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         })
         .collect();
     row("Access", "Keys", &keys.join("  "));
-    let gateways_ok = report.maas_ok
-        && report.compute_ok
-        && report.model_available
+    let gateways_ok = report.compute_ok
+        && (!maas || (report.maas_ok && report.model_available))
         && execution.as_ref().is_none_or(Result::is_ok);
     row(
         "",
         "Gateways",
-        &if gateways_ok {
+        &if gateways_ok && maas {
             format!("{OK} {compute_label} & MaaS model access confirmed {DIM}({model}){RESET}")
+        } else if gateways_ok {
+            format!("{OK} {compute_label} confirmed")
         } else {
             format!("{BAD} not confirmed (see below)")
         },

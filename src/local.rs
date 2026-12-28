@@ -7,7 +7,7 @@ use anyhow::{bail, Result};
 
 use crate::{backend, config::Config};
 
-pub const CAVEAT: &str = "Local mode: sandbox commands run in Docker containers on this machine. They get no host mounts, dropped capabilities and capped CPU, memory and processes, but they share this machine's kernel, so a kernel or container-runtime escape reaches the host. For code you would not run locally, add a GMI AgentBox or E2B key and rerun airgap setup.";
+pub const CAVEAT: &str = "Local mode: sandbox commands run in Docker containers on this machine. They get no host mounts, dropped capabilities and capped CPU, memory and processes, but they share this machine's kernel, so a kernel or container-runtime escape reaches the host. For code you would not run locally, choose a cloud backend with AIRGAP_SANDBOX_BACKEND and its API key, then rerun airgap setup.";
 
 /// The configuration `--local` writes: the Docker backend and no cloud credentials.
 pub fn config() -> Result<Config> {

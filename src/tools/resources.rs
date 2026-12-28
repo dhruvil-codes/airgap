@@ -222,7 +222,7 @@ mod tests {
     fn policy_and_status_and_sandboxes_render_without_leaking_local_paths_remotely() {
         let local_scope = test_scope(true);
         let status = read_json(URI_STATUS, &local_scope);
-        assert_eq!(status["active_backend"], "agentbox");
+        assert_eq!(status["active_backend"], "none");
 
         let sandboxes = read_json(URI_SANDBOXES, &local_scope);
         assert_eq!(sandboxes["count"], 0);

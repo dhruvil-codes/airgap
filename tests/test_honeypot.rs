@@ -31,7 +31,11 @@ const TOKEN: &str = "feedfacecafebeef0123456789abcdef";
 const TEMPLATE: &str = "airgap-docker-io-library-rust-1-bookworm-gmi.sandbox.medium";
 
 fn config(server: &MockServer) -> Arc<Config> {
-    let mut config = Config::from_values(BTreeMap::new()).unwrap();
+    let mut config = Config::from_values(BTreeMap::from([(
+        "AIRGAP_SANDBOX_BACKEND".into(),
+        "agentbox".into(),
+    )]))
+    .unwrap();
     config.agentbox_base_url = server.uri();
     config.agentbox_key = Some("test-compute-key".into());
     Arc::new(config)

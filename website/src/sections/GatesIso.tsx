@@ -125,7 +125,7 @@ const GATES: GateSpec[] = [
     num: "03",
     name: "MicroVM isolation",
     stage: "During execution",
-    summary: "GMI AgentBox runs commands in a fresh Linux microVM by default. It receives the files you send. Other backends have different isolation boundaries.",
+    summary: "Commands run on the backend you choose, such as a GMI AgentBox microVM. It receives the files you send. Backends have different isolation boundaries.",
     facts: ["gmi.sandbox.medium (2 vCPU / 4 GiB)", "120s default · up to 1800s", "Max 4 concurrent sandbox jobs"],
     readout: {
       tool: "airgap_sandbox_run",

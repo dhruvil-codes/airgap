@@ -4,9 +4,9 @@ Start with the [project README](../README.md) for installation and an overview.
 
 For automatic registration, use `airgap setup --yes`. The [setup guide](setup.md) covers CLI dispatch, editor detection, credential storage, routing rules and doctor. The manual JSON examples below remain available as an alternative.
 
-airgap runs commands on the configured backend. The default is GMI AgentBox. Docker and Podman run locally and share a kernel by default. SSH direct mode runs as the remote user without isolation. [Compare backend requirements and network controls](https://www.useairgap.dev/api/v1/backends).
+airgap runs commands on the backend you choose. No provider is preselected ([how the choice works](#sandbox-backends)). Docker and Podman run locally and share a kernel by default. SSH direct mode runs as the remote user without isolation. [Compare backend requirements and network controls](https://www.useairgap.dev/api/v1/backends).
 
-The name describes the intended host boundary. GMI sandboxes have outbound internet, so this is not a physically air-gapped or offline system. Files sent to a sandbox or inference model leave your machine. Provider isolation, network policy, account permissions, and image trust remain part of the security boundary.
+The name describes the intended host boundary. Sandboxes have outbound internet unless you restrict it on a backend that supports that, so this is not a physically air-gapped or offline system. Files sent to a sandbox or inference model leave your machine. Provider isolation, network policy, account permissions, and image trust remain part of the security boundary.
 
 ## Build and run
 
@@ -38,9 +38,10 @@ cargo run --locked --features tui
 
 For a cross-build, pass the Rust target triple to `scripts/fetch-opentui.py` and use the same `--target` with Cargo. `airgap --licenses` prints the bundled OpenTUI notices.
 
-Set credentials in the environment that starts the MCP client. AgentBox usually needs a compute-scoped key; an inference-only key may not authorize sandbox operations.
+Set the backend and its credentials in the environment that starts the MCP client. This example uses GMI AgentBox; [other backends](#sandbox-backends) need their own key, or none. AgentBox usually needs a compute-scoped key; an inference-only key may not authorize sandbox operations.
 
 ```sh
+export AIRGAP_SANDBOX_BACKEND="agentbox"
 export GMI_AGENTBOX_API_KEY="your-compute-key"
 export GMI_MAAS_API_KEY="your-inference-key"
 ```
@@ -48,6 +49,7 @@ export GMI_MAAS_API_KEY="your-inference-key"
 PowerShell:
 
 ```powershell
+$env:AIRGAP_SANDBOX_BACKEND = "agentbox"
 $env:GMI_AGENTBOX_API_KEY = "your-compute-key"
 $env:GMI_MAAS_API_KEY = "your-inference-key"
 ```
@@ -64,6 +66,7 @@ For Cursor, put this in `.cursor/mcp.json`. For Claude Desktop, use its `claude_
     "airgap": {
       "command": "airgap",
       "env": {
+        "AIRGAP_SANDBOX_BACKEND": "agentbox",
         "GMI_AGENTBOX_API_KEY": "your-compute-key",
         "GMI_MAAS_API_KEY": "your-inference-key"
       }
@@ -80,7 +83,7 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 
 | Tool | Inputs | Behavior |
 | --- | --- | --- |
-| `airgap_verify_pr` | `pr_url` or `repo` and `pr_number`; optional `test_command`, `build_command`, `build_first`, `image`, `timeout_secs`, `max_output_chars`, `fail_on_supply_risk`, `allow_install_scripts`, `network`, `lock_network_for_tests`, `osv` | Scans PR text with MaaS, checks manifests and added lines, then builds and tests the pinned head SHA if the gates pass. OSV receives pinned package names, ecosystems and versions by default. Pass `osv: false` to skip it. Check `warnings` for incomplete lookups. |
+| `airgap_verify_pr` | `pr_url` or `repo` and `pr_number`; optional `test_command`, `build_command`, `build_first`, `image`, `timeout_secs`, `max_output_chars`, `fail_on_supply_risk`, `allow_install_scripts`, `network`, `lock_network_for_tests`, `osv` | Scans PR text with local rules, and with MaaS when a MaaS key is set (`warnings` says when it is not), checks manifests and added lines, then builds and tests the pinned head SHA if the gates pass. OSV receives pinned package names, ecosystems and versions by default. Pass `osv: false` to skip it. Check `warnings` for incomplete lookups. |
 | `airgap_sandbox_run` | `command`; one optional source from `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `max_output_chars`, `keep_alive_secs`, `sandbox_id`, `network`, `setup_command`, `lock_network_after_setup`, `repeat`, `seed`, `include_binary`, `replay` | Reuses a ready template, uploads an in-memory tar.gz, executes remotely and redacts output. Returns execution evidence and a bounded snapshot manifest. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). `network` sets the egress policy where the backend enforces it; `setup_command` with `lock_network_after_setup: true` runs setup under `network` and then locks egress to `"none"` before running `command`. `repeat` (2 to 5) runs the command that many times in the same sandbox, lists each run in `runs` and sets `flaky` when they disagree; `seed` is exported as `AIRGAP_SEED` and `PYTHONHASHSEED`. `replay: true` returns a `replay_token` (agv1_) recording the run's inputs and snapshot digest for the [`airgap replay`](#terminal-airgap-replay) CLI; a secret-looking command, source or image never gets a token. |
 | `airgap_sandbox_read` | `sandbox_id`; optional `mode` (`"file"`, `"list"`, `"diff"`), `path`, `max_bytes`, `max_entries`, `timeout_secs` | Reads a regular file (UTF-8 or base64 for binary), lists directory entries or returns a unified `git diff` plus untracked paths from a kept sandbox under `/workspace`. Enforces path checks, byte caps (1024 to 524288, default 131072), entry caps (1 to 2000, default 500), honeytoken screening and secret redaction. |
 | `airgap_sandbox_close` | `sandbox_id` | Deletes a sandbox kept open by `airgap_sandbox_run`. Returns `closed: true`. |
@@ -140,7 +143,7 @@ Compare `snapshot_sha256` with the digest on the actual run. It covers the selec
 airgap exec --file package.json --file src/index.js -- "npm ci && npm test"
 ```
 
-Runs one command with `sh -c` in the workspace of the selected backend. The default is a fresh AgentBox microVM. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C requests cleanup before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
+Runs one command with `sh -c` in the workspace of the selected backend. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C requests cleanup before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
 
 ### Binary fixtures and warm commands
 
@@ -159,11 +162,11 @@ printf '%s\n' 'cargo test --locked' 'cargo test --locked --lib' | airgap exec --
 airgap verify-pr --repo OWNER/REPO --pr NUMBER [--test-command CMD] [--build-command CMD]   [--image IMAGE] [--timeout SECS] [--no-comment] [--no-fail]
 ```
 
-Runs the same verification as `airgap_verify_pr` and prints the result card. With a GitHub token it posts the card as one marker comment and updates that comment on later runs instead of posting again; `--no-comment` skips the API call. It exits 1 when the PR is not verified and `--no-fail` is not set; a failed call exits non-zero with the reason. The [GitHub Action](github-action.md) downloads a release binary and verifies its checksum. The PR scan requires a MaaS key even when using Docker.
+Runs the same verification as `airgap_verify_pr` and prints the result card. With a GitHub token it posts the card as one marker comment and updates that comment on later runs instead of posting again; `--no-comment` skips the API call. It exits 1 when the PR is not verified and `--no-fail` is not set; a failed call exits non-zero with the reason. The [GitHub Action](github-action.md) downloads a release binary and verifies its checksum. Without a MaaS key, the PR text is checked with local rules only and the result says so. airgap 0.4.0 requires the key.
 
 ## Configuration
 
-The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. Provider base URLs, `AIRGAP_SANDBOX_BACKEND`, template/snapshot/blueprint/image/region/workspace/team/project overrides, SSH settings, `AIRGAP_DOCKER_RUNTIME` and `AIRGAP_OSV_API_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. Start from a trusted directory because environment files still control credentials and models.
+The loader searches the current directory and four parents. In each directory it reads `.env` before `cloudvet.env`. The closest file wins, with the process environment taking precedence over all files. It parses values without executing shell commands or changing the process environment. Provider base URLs, `AIRGAP_SANDBOX_BACKEND`, template/snapshot/blueprint/image/region/workspace/team/project overrides, SSH settings, `AIRGAP_DOCKER_RUNTIME` and `AIRGAP_OSV_API_URL` are read only from the process environment; values in environment files are ignored so a cloned repository cannot redirect credentials or move execution onto your machine. A provider key in `.env` selects that provider only when `AIRGAP_SANDBOX_BACKEND` is unset and the process environment has no provider key. Start from a trusted directory because environment files still control credentials and models.
 
 | Variable | Default / meaning |
 | --- | --- |
@@ -175,7 +178,7 @@ The loader searches the current directory and four parents. In each directory it
 | `GMI_MODEL` | `deepseek-ai/DeepSeek-V4.1-Flash` |
 | `GMI_AGENTBOX_BASE_URL` | `https://api.gmi-serving.com/v1/agents` |
 | `GMI_MAAS_BASE_URL` | `https://api.gmi-serving.com/v1` |
-| `AIRGAP_SANDBOX_BACKEND` | `agentbox` (default), `e2b`, `daytona`, `runloop`, `blaxel`, `vercel`, `instabox`, `docker`, `podman`, `apple` or `ssh`. See [sandbox backends](#sandbox-backends) |
+| `AIRGAP_SANDBOX_BACKEND` | No default. `agentbox`, `e2b`, `daytona`, `runloop`, `blaxel`, `vercel`, `instabox`, `docker`, `podman`, `apple` or `ssh`. See [sandbox backends](#sandbox-backends) |
 | `AIRGAP_DOCKER_RUNTIME` | Optional OCI runtime for `docker`, `podman` and `ssh` docker mode, e.g. `runsc` (gVisor) or `kata-runtime` (Kata Containers) |
 | `AIRGAP_SSH_HOST` | `host` or `user@host`, required with `AIRGAP_SANDBOX_BACKEND=ssh` |
 | `AIRGAP_SSH_PORT` | Optional SSH port |
@@ -221,9 +224,17 @@ At most four sandbox jobs and four inference requests run concurrently. Saturate
 
 `AIRGAP_SANDBOX_BACKEND` picks where `airgap_sandbox_run`, `airgap_verify_patch`, `airgap_verify_pr`, kept sandboxes and `airgap exec` run. The tools, limits, redaction and cleanup are the same on every backend; only the provider calls differ. `airgap doctor` checks the selected backend.
 
+No provider is preselected:
+
+1. If `AIRGAP_SANDBOX_BACKEND` is set, airgap uses that backend.
+2. If it is not set and exactly one provider's API key is present, airgap uses that provider. `GMI_MAAS_API_KEY` is for model scans and does not count.
+3. Otherwise airgap starts nothing and returns an error that lists the choices. It never picks between two keys.
+
+airgap 0.4.0 and earlier use `agentbox` when `AIRGAP_SANDBOX_BACKEND` is unset. Set the variable to get the same behavior on every version.
+
 | Backend | Needs | Isolation | Image |
 | --- | --- | --- | --- |
-| `agentbox` (default) | `GMI_AGENTBOX_API_KEY` | GMI Cloud microVM | Any container image; a template is built once per image |
+| `agentbox` | `GMI_AGENTBOX_API_KEY` | GMI Cloud microVM | Any container image; a template is built once per image |
 | `e2b` | `E2B_API_KEY` | E2B Firecracker microVM | Always `AIRGAP_E2B_TEMPLATE` (default `base`) |
 | `daytona` | `DAYTONA_API_KEY` | Daytona cloud sandbox | Default snapshot or `AIRGAP_DAYTONA_SNAPSHOT` |
 | `runloop` | `RUNLOOP_API_KEY` | Runloop cloud devbox | Default blueprint or `AIRGAP_RUNLOOP_BLUEPRINT` |

@@ -44,9 +44,8 @@ command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
                       (same as AIRGAP_HONEYTOKEN_NO_ECHO=1)
 
 Output is redacted before it is printed. Exits with the command's exit code, or 1 when it was
-killed or the run failed. The default AgentBox backend requires GMI_AGENTBOX_API_KEY (or
-GMI_API_KEY). Files go to the selected backend. Docker and Podman share the host kernel
-by default. SSH direct mode runs as the remote user without isolation.";
+killed or the run failed. Files go to the selected backend: AIRGAP_SANDBOX_BACKEND, or the one
+provider whose API key is set. Docker and Podman share the host kernel by default. SSH direct mode runs as the remote user without isolation.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ExecArgs {

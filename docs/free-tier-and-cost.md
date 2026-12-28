@@ -24,9 +24,9 @@ When you want hardware-isolated cloud Linux microVMs so untrusted code never sha
 - **Blaxel backend (`AIRGAP_SANDBOX_BACKEND=blaxel`):** Requires `BL_API_KEY` (or `BLAXEL_API_KEY`, plus `BL_WORKSPACE` if your key is not workspace-scoped). Billed per second (~$0.1656/hour for the default 4 GiB sandbox).
 - **Vercel Sandbox backend (`AIRGAP_SANDBOX_BACKEND=vercel`):** Requires `VERCEL_TOKEN` (with `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`) or `VERCEL_OIDC_TOKEN`. Billed per second on Active CPU ($0.128/vCPU-hour) plus provisioned memory ($0.0212/GiB-hour); airgap estimates up to ~$0.3408/hour for the default 2 vCPU / 4 GiB sandbox in `iad1`.
 - **InstaBox backend (`AIRGAP_SANDBOX_BACKEND=instabox`):** Requires `INSTABOX_API_KEY`. Compute is billed per second ($0.004/vCPU-hour plus $0.00225/GiB-hour, checked December 2026 at `https://instabox.sh/pricing`), so airgap estimates ~$0.034/hour for the default 4 vCPU / 8 GiB box. Plan fees, storage and egress past the plan allowance are extra and are not in the estimate.
-- **GMI Cloud AgentBox v2 backend (default):** Requires `GMI_AGENTBOX_API_KEY`. Published rates (checked December 2026 at `https://www.gmicloud.ai/en/models/agentbox`):
+- **GMI Cloud AgentBox v2 backend:** Requires `GMI_AGENTBOX_API_KEY`. Rates recorded in December 2026. The page they came from has since been removed, so confirm the current price in the GMI console:
   - Small (1 vCPU, 2 GiB): `$0.0861/hour` (billed per minute)
-  - Medium (2 vCPU, 4 GiB — airgap default): `$0.17/hour` (~`$0.0028/minute`)
+  - Medium (2 vCPU, 4 GiB — airgap's default size): `$0.17/hour` (~`$0.0028/minute`)
   - Large (4 vCPU, 8 GiB): `$0.34/hour`
 
 **Idle time:** airgap requests deletion after a one-shot run. Providers may bill for time between commands in a kept sandbox, which run estimates and budget checks exclude. Close it with `airgap_sandbox_close` when done. Otherwise airgap requests deletion on idle timeout (`keep_alive_secs`) or after one hour. Check the provider dashboard if cleanup fails.
