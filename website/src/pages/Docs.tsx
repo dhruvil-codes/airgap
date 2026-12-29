@@ -1,4 +1,4 @@
-import { INSTALL, LINKS, MCP_JSON, SETUP_PROMPT } from "../content";
+import { INSTALL, LINKS, MCP_JSON, SETUP_PROMPT, at } from "../content";
 import { Cmd, DocPage, DocTable, type DocSection } from "./DocLayout";
 
 const c = (s: string) => <code>{s}</code>;
@@ -29,7 +29,7 @@ const SECTIONS: DocSection[] = [
     title: "Install",
     body: (
       <>
-        <p>The easiest way is to paste this prompt into your coding agent. It follows the <a href="/agent-setup.md">setup guide for agents</a>.</p>
+        <p>The easiest way is to paste this prompt into your coding agent. It follows the <a href={at("/agent-setup.md")}>setup guide for agents</a>.</p>
         <Cmd wrap>{SETUP_PROMPT}</Cmd>
         <p>To do it yourself, start with npx on any supported OS (Node.js 18+), or use a platform installer. Prebuilt binaries cover x86_64 and ARM64 on Linux, macOS and Windows, and every download is checksum-verified.</p>
         <Cmd>{`# Cross-platform zero-install setup (Node.js 18+)\n${INSTALL[0].command}`}</Cmd>

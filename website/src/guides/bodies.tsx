@@ -56,7 +56,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           <li>Run {c("echo hello")} in a sandbox and show you the result.</li>
         </ol>
         <p>
-          The prompt points to a <a href="/agent-setup.md">setup guide written for agents</a>. You can read it first, or
+          The prompt points to a <a href={at("/agent-setup.md")}>setup guide written for agents</a>. You can read it first, or
           follow it yourself.
         </p>
 

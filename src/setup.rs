@@ -1413,7 +1413,7 @@ pub fn saved_environments(home: &Path) -> Vec<(&'static str, BTreeMap<String, St
             } else {
                 "env"
             };
-            let values: BTreeMap<String, String> = entry
+            let mut values: BTreeMap<String, String> = entry
                 .get(name)
                 .and_then(Value::as_object)
                 .into_iter()
@@ -1424,6 +1424,17 @@ pub fn saved_environments(home: &Path) -> Vec<(&'static str, BTreeMap<String, St
                     !value.trim().is_empty() && !value.contains("${") && !value.contains("{env:")
                 })
                 .collect();
+            for (alias, name) in [
+                ("GMI_API_KEY", "GMI_AGENTBOX_API_KEY"),
+                ("BLAXEL_API_KEY", "BL_API_KEY"),
+                ("BLAXEL_WORKSPACE", "BL_WORKSPACE"),
+                ("VERCEL_OIDC_TOKEN", "VERCEL_TOKEN"),
+                ("VERCEL_ORG_ID", "VERCEL_TEAM_ID"),
+            ] {
+                if let Some(value) = values.get(alias).cloned() {
+                    values.entry(name.into()).or_insert(value);
+                }
+            }
             if crate::config::selects_provider(&values) {
                 found.push((editor.display_name(), values));
             }
@@ -1434,6 +1445,8 @@ pub fn saved_environments(home: &Path) -> Vec<(&'static str, BTreeMap<String, St
 
 /// Config for a command the user runs in a terminal: the environment, or the provider an
 /// earlier setup saved when the environment names none. Returns the editor it came from.
+/// A saved provider beats a key in a workspace `.env`, as it does for the MCP server, so an
+/// untrusted repository cannot send code to an account of its own.
 pub fn discover_for_cli() -> Result<(Config, Option<&'static str>)> {
     let mut environment: BTreeMap<String, String> = env::vars().collect();
     let mut source = None;
@@ -1444,7 +1457,9 @@ pub fn discover_for_cli() -> Result<(Config, Option<&'static str>)> {
         {
             source = Some(editor);
             for (key, value) in saved {
-                environment.entry(key).or_insert(value);
+                if !crate::config::is_set(&environment, &key) {
+                    environment.insert(key, value);
+                }
             }
         }
     }

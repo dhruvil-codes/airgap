@@ -146,7 +146,7 @@ const PROVIDER_KEYS: [(Backend, &[&str]); 7] = [
     (Backend::InstaBox, &["INSTABOX_API_KEY"]),
 ];
 
-fn is_set(values: &BTreeMap<String, String>, name: &str) -> bool {
+pub(crate) fn is_set(values: &BTreeMap<String, String>, name: &str) -> bool {
     values
         .get(name)
         .is_some_and(|value| !value.trim().is_empty())

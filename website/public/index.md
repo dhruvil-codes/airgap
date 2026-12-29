@@ -45,6 +45,8 @@ airgap setup --claude --yes     # or --cursor, --vscode, --droid
 airgap doctor --offline
 ```
 
+If you use npx, write `npx -y airgap-mcp` instead of `airgap` in every command on this page. In an MCP config, use `"command": "npx", "args": ["-y", "airgap-mcp"]`.
+
 `airgap setup` writes routing blocks into AGENTS.md, CLAUDE.md and .cursorrules (and .github/copilot-instructions.md for VS Code). It also installs hooks for Claude Code and Factory Droid that block host installs, builds and tests (`--no-hook` skips them) and writes a honeytoken to `~/.airgap/honeytokens` (`--no-honeypot` skips it).
 
 To run one command on the configured backend straight from the terminal:

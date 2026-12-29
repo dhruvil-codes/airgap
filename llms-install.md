@@ -51,6 +51,8 @@ If they have no preference and `docker version` shows a running server, suggest 
 npx -y airgap-mcp setup --provider docker --yes
 ```
 
+If they chose Podman or Apple container, replace `docker` with `podman` or `apple`.
+
 **A cloud provider or their own server.** Give the user this command and ask them to run it in their own terminal, not through you:
 
 ```sh
@@ -59,7 +61,7 @@ npx -y airgap-mcp setup --provider e2b
 
 Replace `e2b` with the name they chose. Setup shows where to create the key, hides it as they paste it, checks that it works and saves it in their editor settings. Wait until they say it finished.
 
-If the key is already set in the environment or was saved by an earlier setup, you can add `--yes` and run the command yourself. With `--yes`, setup never asks a question. It stops and changes nothing if something is missing.
+If the key is already set in the environment or was saved by an earlier setup, you can add `--yes` and run the command yourself. Keep `--provider` in the command: then setup stops and changes nothing if something is missing.
 
 Setup finds the installed editors. To choose one, add its flag: `--antigravity`, `--claude`, `--codex`, `--cursor`, `--factory`, `--gemini`, `--opencode` or `--vscode`.
 

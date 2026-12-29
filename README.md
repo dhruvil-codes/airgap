@@ -241,7 +241,7 @@ To switch, run the command for the new provider. You can go back later without e
 
 ### Use it in scripts
 
-Add `--yes` and setup asks nothing. It reads the key from the environment or from an earlier setup. If something is missing or the key doesn't work, it stops and changes no files.
+Add `--yes` and `--provider`, and setup asks nothing. It reads the key from the environment or from an earlier setup. If something is missing or the key doesn't work, it stops and changes no files.
 
 ```sh
 E2B_API_KEY="your-key" npx -y airgap-mcp setup --provider e2b --yes

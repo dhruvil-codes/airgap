@@ -257,6 +257,7 @@ fn setup_saves_no_key_when_the_provider_does_not_answer() {
         "could not connect to E2B",
         "No files were changed",
         "--skip-check",
+        "npx -y airgap-mcp setup --provider e2b --claude",
     ] {
         assert!(error.contains(expected), "{expected}: {error}");
     }
@@ -325,6 +326,60 @@ fn a_saved_provider_is_reused_by_later_setup_and_doctor() {
         text.contains("ssh (saved in Claude Code settings)"),
         "{text}"
     );
+}
+
+#[test]
+fn a_blank_variable_does_not_hide_the_saved_provider() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join(".claude.json"),
+        r#"{"mcpServers":{"airgap":{"command":"airgap","env":{"AIRGAP_SANDBOX_BACKEND":"ssh","AIRGAP_SSH_HOST":"box","E2B_API_KEY":"synthetic-e2b"}}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        cwd.path().join(".env"),
+        "RUNLOOP_API_KEY=synthetic-runloop\n",
+    )
+    .unwrap();
+    let output = command(cwd.path(), home.path())
+        .args(["doctor", "--offline"])
+        .env("AIRGAP_SANDBOX_BACKEND", "")
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        text.contains("ssh (saved in Claude Code settings)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_key_saved_under_another_name_is_reused() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join(".claude.json"),
+        r#"{"mcpServers":{"airgap":{"command":"airgap","env":{"BLAXEL_API_KEY":"synthetic-blaxel"}}}}"#,
+    )
+    .unwrap();
+    let output = command(cwd.path(), home.path())
+        .args([
+            "setup",
+            "--provider",
+            "blaxel",
+            "--yes",
+            "--skip-check",
+            "--claude",
+        ])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
 }
 
 #[test]

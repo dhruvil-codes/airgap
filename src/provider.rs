@@ -12,7 +12,7 @@ use anyhow::{bail, ensure, Context, Result};
 
 use crate::{
     backend,
-    config::{Backend, Config},
+    config::{is_set, Backend, Config},
 };
 
 pub struct Field {
@@ -199,6 +199,28 @@ fn configured(config: &Config, name: &str) -> bool {
     }
 }
 
+/// Settings that belong with a saved key or server. Setup writes most of them back, so losing
+/// one here would replace the saved value with a default.
+const SAVED_OPTIONS: [&str; 17] = [
+    "AIRGAP_BLAXEL_IMAGE",
+    "AIRGAP_BLAXEL_REGION",
+    "AIRGAP_E2B_TEMPLATE",
+    "AIRGAP_INSTABOX_TEMPLATE",
+    "AIRGAP_SSH_KEY",
+    "AIRGAP_SSH_MODE",
+    "AIRGAP_SSH_PORT",
+    "BLAXEL_API_URL",
+    "BL_WORKSPACE",
+    "DAYTONA_API_URL",
+    "E2B_API_URL",
+    "GMI_AGENTBOX_BASE_URL",
+    "GMI_AGENTBOX_INSTANCE_TYPE",
+    "GMI_DEFAULT_IDC",
+    "INSTABOX_API_URL",
+    "RUNLOOP_API_URL",
+    "VERCEL_SANDBOX_API_URL",
+];
+
 /// Where the credentials came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -227,8 +249,9 @@ pub fn resolve(
     if config.compute_ready().is_err() {
         // These describe the saved account or server, so they only apply when its key or host
         // is not already in the environment.
-        for name in ["BL_WORKSPACE", "AIRGAP_SSH_PORT", "AIRGAP_SSH_KEY"] {
-            if let Some(value) = saved.get(name).filter(|_| !configured(&config, name)) {
+        for name in SAVED_OPTIONS {
+            let given = configured(&config, name) || is_set(&environment, name);
+            if let Some(value) = saved.get(name).filter(|_| !given) {
                 environment.insert(name.into(), value.clone());
             }
         }
@@ -362,7 +385,12 @@ pub fn connect(
             } else {
                 format!(" Manage keys: {}", provider.key_url)
             };
-            bail!("{failure}{source}\nNo files were changed. To save the settings anyway, add --skip-check.");
+            let again = if interactive {
+                String::new()
+            } else {
+                format!("\nTo try again, run this in your own terminal:\n\n  {retry}")
+            };
+            bail!("{failure}{source}\nNo files were changed. To save the settings anyway, add --skip-check.{again}");
         }
         println!("\n  \x1b[33m[!]\x1b[0m {failure} Try again, or press Ctrl+C to stop.");
         reuse = false;
@@ -525,6 +553,36 @@ mod tests {
         assert_eq!(config.blaxel_key.as_deref(), Some("new"));
         assert_eq!(config.blaxel_workspace, None);
         assert_eq!(origin, Origin::Environment);
+    }
+
+    #[test]
+    fn saved_options_come_back_with_the_saved_key() {
+        let workspace = tempfile::tempdir().unwrap();
+        let run = |backend, environment: &[(&str, &str)], saved: &[(&str, &str)]| {
+            resolve(
+                find(backend).unwrap(),
+                workspace.path(),
+                &values(environment),
+                &values(saved),
+                true,
+                no_prompt,
+            )
+            .unwrap()
+            .0
+        };
+        let instabox = [
+            ("INSTABOX_API_KEY", "saved"),
+            ("AIRGAP_INSTABOX_TEMPLATE", "sn_custom"),
+        ];
+        let config = run(Backend::InstaBox, &[], &instabox);
+        assert_eq!(config.instabox_template, "sn_custom");
+        let mine = [("AIRGAP_INSTABOX_TEMPLATE", "sn_mine")];
+        let config = run(Backend::InstaBox, &mine, &instabox);
+        assert_eq!(config.instabox_template, "sn_mine");
+
+        let ssh = [("AIRGAP_SSH_HOST", "box"), ("AIRGAP_SSH_MODE", "direct")];
+        let config = run(Backend::Ssh, &[], &ssh);
+        assert_eq!(config.ssh_mode, crate::backend::ssh::SshMode::Direct);
     }
 
     #[test]

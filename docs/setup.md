@@ -33,7 +33,7 @@ Setup looks for the key in this order:
 
 Then it checks that the provider accepts the key, or that the local engine or server answers. It writes files only after that check passes. In a terminal, you can enter a rejected key again, up to three times in total. `--skip-check` saves the settings without connecting, for example when you are offline.
 
-With `--yes`, setup asks nothing. If a value is missing or the check fails, it prints what to do, changes no files and returns a nonzero exit code.
+With `--yes`, setup asks nothing. With `--yes --provider <name>`, if a value is missing or the check fails, it prints what to do, changes no files and returns a nonzero exit code. Without `--provider`, `--yes` still configures your editors when no provider is ready, and prints a warning.
 
 `--provider` and `--skip-check` are not in version 0.4.0.
 
@@ -106,7 +106,7 @@ All files are preflighted before writes. Malformed JSON, invalid object shapes, 
 
 ## Credentials
 
-`Config::discover()`, which the MCP server uses, resolves process environment and trusted `.env` / `cloudvet.env` files in the current directory and four parents. Process values win. Provider base URLs are accepted only from the process environment. Dedicated compute and inference keys fall back to `GMI_API_KEY`. In a terminal, `airgap doctor`, `airgap exec` and `airgap replay` also read the settings setup saved for your editors when the environment does not select a provider.
+`Config::discover()`, which the MCP server uses, resolves process environment and trusted `.env` / `cloudvet.env` files in the current directory and four parents. Process values win. Provider base URLs are accepted only from the process environment. Dedicated compute and inference keys fall back to `GMI_API_KEY`. In a terminal, `airgap doctor`, `airgap exec` and `airgap replay` also read the settings setup saved for your editors when the process environment does not select a provider. Saved settings win over keys in a workspace `.env`, as they do in the editor, so a repository cannot redirect your code to another account.
 
 Discovered AgentBox, MaaS, E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox keys are stored in plaintext only in user-level editor configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.factory/mcp.json`) are not a place to store credentials. Setup only removes a fixed list of key names. To remove a stored key, delete it from those user-level files. Check the selected backend after switching providers. VS Code has no user-level file in setup, and setup warns you about it, so supply keys through the process environment or a `.env` file. Setup prints paths and statuses, never key values. Unix config files written by setup use mode 0600; Windows files inherit directory ACLs. Review diffs before committing. Setup does not stage files or modify ignore rules. Only run it in a trusted workspace.
 
