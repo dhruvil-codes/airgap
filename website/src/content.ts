@@ -52,8 +52,12 @@ export const RESOURCE_NAV: NavLink[] = [
   { href: at("/terms"), title: "Terms & conditions", desc: "License, warranty, data and usage conditions", icon: Scale },
 ];
 
+// One line, so analytics can match a copied prompt exactly. README.md and npm/README.md repeat it.
+export const SETUP_PROMPT =
+  "Set up airgap for me. airgap is an MCP server that runs code in a separate sandbox instead of directly on my computer. Read https://www.useairgap.dev/agent-setup.md and follow it step by step. Ask me where my code should run before you choose a provider. Never ask me to paste an API key into this chat. When you finish, show me the result of the test run.";
+
 export const INSTALL = [
-  { value: "npx", label: "npx", prompt: "$", command: "npx -y airgap-mcp setup --yes" },
+  { value: "npx", label: "npx", prompt: "$", command: "npx -y airgap-mcp setup" },
   { value: "sh", label: "macOS / Linux", prompt: "$", command: `curl -fsSL ${RAW}/install.sh | bash` },
   { value: "ps", label: "Windows", prompt: ">", command: `irm ${RAW}/install.ps1 | iex` },
   { value: "cargo", label: "Cargo", prompt: "$", command: `cargo install --git ${REPO} --locked` },
@@ -145,7 +149,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Can I use airgap without installing Rust or Cargo?",
-    a: "Yes. If you have Node.js 18+, run 'npx -y airgap-mcp setup --yes'. You can also download prebuilt standalone binaries for Linux, macOS, and Windows via our one-line shell and PowerShell installers.",
+    a: "Yes. If you have Node.js 18+, run 'npx -y airgap-mcp setup'. You can also download prebuilt standalone binaries for Linux, macOS, and Windows via our one-line shell and PowerShell installers.",
   },
 ];
 

@@ -348,6 +348,35 @@ pre {
 .btn--accent:hover {
   background: #b53600;
 }
+/* Every label shares one grid cell, so the button keeps its width when the label changes. */
+.copy-prompt {
+  display: inline-grid;
+}
+.copy-prompt-label {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(4px);
+  filter: blur(2px);
+  transition:
+    opacity 0.16s var(--ease),
+    transform 0.16s var(--ease),
+    filter 0.16s var(--ease);
+}
+.copy-prompt-label.is-on {
+  opacity: 1;
+  transform: none;
+  filter: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .copy-prompt-label {
+    transform: none;
+    filter: none;
+  }
+}
 .btn--ghost {
   background: var(--card);
   border-color: var(--line-2);
@@ -917,7 +946,7 @@ a:hover > .star-ic {
 .hero-install {
   width: 100%;
   max-width: 640px;
-  margin-top: 36px;
+  margin-top: 14px;
 }
 .install {
   border-radius: 12px;
@@ -958,7 +987,13 @@ a:hover > .star-ic {
   flex-wrap: wrap;
   justify-content: center;
   gap: 10px;
-  margin-top: 20px;
+  margin-top: 32px;
+}
+.hero-hint {
+  margin-top: 24px;
+  font-size: 14px;
+  color: var(--mute);
+  text-wrap: balance;
 }
 .hero-proof {
   display: flex;
@@ -3303,6 +3338,46 @@ a:hover > .star-ic {
 
 /* ---------- responsive ---------- */
 /* ---------- setup (04) ---------- */
+.agent-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border: 1px solid #2f2e2b;
+  border-radius: 16px;
+  background: #0b0b0a;
+  text-align: left;
+  overflow: hidden;
+}
+.agent-setup-text {
+  padding: 32px;
+}
+.agent-setup-text h3 {
+  font-size: 20px;
+  font-weight: 500;
+  color: #f3f2ee;
+}
+.agent-setup-text p {
+  margin: 10px 0 24px;
+  font-size: 15px;
+  color: #a8a59c;
+  text-wrap: pretty;
+}
+.agent-setup-prompt {
+  margin: 0;
+  padding: 32px;
+  border-left: 1px solid #2a2a28;
+  background: #111110;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.75;
+  color: #d8d5cc;
+  overflow-wrap: anywhere;
+}
+.setup-or {
+  margin: 32px 0 16px;
+  font-size: 15px;
+  text-align: center;
+  color: #a8a59c;
+}
 .setup {
   border: 1px solid #2f2e2b;
   border-radius: 16px;
@@ -3646,6 +3721,17 @@ a:hover > .star-ic {
   }
 }
 @media (max-width: 720px) {
+  .agent-setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .agent-setup-text,
+  .agent-setup-prompt {
+    padding: 20px;
+  }
+  .agent-setup-prompt {
+    border-left: 0;
+    border-top: 1px solid #2a2a28;
+  }
   .setup-steps,
   .setup-steps-head {
     padding-left: 16px;
@@ -3987,6 +4073,10 @@ a:hover > .star-ic {
   color: #e9e6dd;
   scrollbar-width: thin;
   scrollbar-color: #2f2f2b transparent;
+}
+.doc-code--wrap pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .doc-code-copy {
   position: absolute;

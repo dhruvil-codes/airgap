@@ -23,21 +23,12 @@ pub struct Report {
     pub model_available: bool,
 }
 
-pub async fn check(config: &Config, client: &Client) -> Report {
-    let models = async {
-        let key = config.maas_key.as_deref()?;
-        let response = client
-            .get(format!("{}/models", config.maas_base_url))
-            .bearer_auth(key)
-            .timeout(Duration::from_secs(3))
-            .send()
-            .await
-            .ok()?;
-        gmi::response_json(response, "GMI MaaS GET /models")
-            .await
-            .ok()
-    };
-    let agentbox_eligible = async {
+/// True when the selected provider accepts the configured credentials.
+async fn compute_ok(config: &Config, client: &Client) -> bool {
+    if config.backend != Backend::AgentBox {
+        return backend::reachable(client, config).await;
+    }
+    let eligible = async {
         let key = config.agentbox_key.as_deref()?;
         let response = client
             .get(format!("{}/eligibility", config.agentbox_base_url))
@@ -52,13 +43,46 @@ pub async fn check(config: &Config, client: &Client) -> Report {
             .get("eligible")?
             .as_bool()
     };
-    let compute = async {
-        match config.backend {
-            Backend::AgentBox => agentbox_eligible.await == Some(true),
-            _ => backend::reachable(client, config).await,
-        }
+    eligible.await == Some(true)
+}
+
+fn client() -> Result<Client> {
+    Ok(Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .user_agent(concat!("airgap/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(3))
+        .build()?)
+}
+
+/// Checks the selected provider alone, for setup to run before it saves a key.
+pub fn provider_connects(config: &Config) -> Result<bool> {
+    let client = client()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    Ok(runtime.block_on(with_spinner(
+        "Checking the connection",
+        compute_ok(config, &client),
+    )))
+}
+
+pub async fn check(config: &Config, client: &Client) -> Report {
+    let models = async {
+        let key = config.maas_key.as_deref()?;
+        let response = client
+            .get(format!("{}/models", config.maas_base_url))
+            .bearer_auth(key)
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .ok()?;
+        gmi::response_json(response, "GMI MaaS GET /models")
+            .await
+            .ok()
     };
-    let (models, compute) = tokio::join!(models, compute);
+    let (models, compute) = tokio::join!(models, compute_ok(config, client));
     let model_available = models
         .as_ref()
         .and_then(|data| data.get("data"))
@@ -194,7 +218,7 @@ pub async fn update_status(client: &Client, offline: bool) -> Update {
     }
 }
 
-async fn with_spinner<F: std::future::Future>(work: F) -> F::Output {
+async fn with_spinner<F: std::future::Future>(label: &str, work: F) -> F::Output {
     use std::io::{IsTerminal, Write};
 
     let mut stderr = std::io::stderr();
@@ -210,7 +234,7 @@ async fn with_spinner<F: std::future::Future>(work: F) -> F::Output {
             _ = tick.tick() => {
                 let _ = write!(
                     stderr,
-                    "\r\x1b[2K  {}{}{} Checking gateways, keys and updates...",
+                    "\r\x1b[2K  {}{}{} {label}...",
                     crate::ACCENT,
                     SPINNER[frame % SPINNER.len()],
                     crate::RESET,
@@ -243,33 +267,28 @@ const RESET: &str = crate::RESET;
 
 pub fn run(verbose: bool, offline: bool) -> Result<()> {
     println!("{}", crate::banner("doctor"));
-    let config = Config::discover()?;
-    let client = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .user_agent(concat!("airgap/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(3))
-        .build()?;
+    let (config, saved_in) = setup::discover_for_cli()?;
+    let client = client()?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let probe_execution =
         !offline && config.backend == Backend::AgentBox && config.agentbox_key.is_some();
     let probe_config = Arc::new(config.clone());
-    let (report, update, execution) = runtime.block_on(with_spinner(async {
-        tokio::join!(
-            check(&config, &client),
-            update_status(&client, offline),
-            async {
-                if probe_execution {
-                    Some(execution_probe(probe_config).await)
-                } else {
-                    None
+    let (report, update, execution) =
+        runtime.block_on(with_spinner("Checking gateways, keys and updates", async {
+            tokio::join!(
+                check(&config, &client),
+                update_status(&client, offline),
+                async {
+                    if probe_execution {
+                        Some(execution_probe(probe_config).await)
+                    } else {
+                        None
+                    }
                 }
-            }
-        )
-    }));
+            )
+        }));
     let home = setup::home_dir();
     let workspace = std::env::current_dir()?;
     let paths = setup::configured_paths(&workspace, home.as_deref());
@@ -293,7 +312,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "AgentBox",
             config.agentbox_key.is_some(),
             config.backend == Backend::AgentBox,
-            "set GMI_AGENTBOX_API_KEY, then run airgap setup --yes",
+            "run airgap setup --provider agentbox",
         ),
         key(
             "MaaS",
@@ -305,37 +324,37 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             "E2B",
             config.e2b_key.is_some(),
             config.backend == Backend::E2b,
-            "set E2B_API_KEY, then run airgap setup --yes",
+            "run airgap setup --provider e2b",
         ),
         key(
             "Daytona",
             config.daytona_key.is_some(),
             config.backend == Backend::Daytona,
-            "set DAYTONA_API_KEY, then run airgap setup --yes",
+            "run airgap setup --provider daytona",
         ),
         key(
             "Runloop",
             config.runloop_key.is_some(),
             config.backend == Backend::Runloop,
-            "set RUNLOOP_API_KEY, then run airgap setup --yes",
+            "run airgap setup --provider runloop",
         ),
         key(
             "Blaxel",
             config.blaxel_key.is_some(),
             config.backend == Backend::Blaxel,
-            "set BL_API_KEY (or BLAXEL_API_KEY), then run airgap setup --yes",
+            "run airgap setup --provider blaxel",
         ),
         key(
             "Vercel",
             config.vercel_token.is_some(),
             config.backend == Backend::Vercel,
-            "set VERCEL_TOKEN (with VERCEL_TEAM_ID and VERCEL_PROJECT_ID) or VERCEL_OIDC_TOKEN, then run airgap setup --yes",
+            "run airgap setup --provider vercel",
         ),
         key(
             "InstaBox",
             config.instabox_key.is_some(),
             config.backend == Backend::InstaBox,
-            "set INSTABOX_API_KEY, then run airgap setup --yes",
+            "run airgap setup --provider instabox",
         ),
         key(
             "GitHub",
@@ -404,7 +423,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             ok: false,
             label: "Editor config".into(),
             detail: "no airgap registration found".into(),
-            remedy: "run airgap setup --yes",
+            remedy: "run airgap setup",
         });
     }
     let failed = checks.iter().filter(|check| !check.ok).count();
@@ -442,8 +461,11 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
             )
         } else {
             format!(
-                "{} {DIM}(active) · supported: {}{RESET}",
+                "{} {DIM}({}) · supported: {}{RESET}",
                 config.backend.name(),
+                saved_in.map_or("active".into(), |editor| format!(
+                    "saved in {editor} settings"
+                )),
                 supported.join(", ")
             )
         },
@@ -505,7 +527,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         "Editors",
         "Clients",
         &if paths.is_empty() {
-            format!("{BAD} none -> run airgap setup --yes")
+            format!("{BAD} none -> run airgap setup")
         } else {
             format!(
                 "{OK} {} {DIM}({}){RESET}",

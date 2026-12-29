@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
-import { LINKS, at } from "../content";
+import { LINKS, SETUP_PROMPT, at } from "../content";
 import { Cmd, DocTable, Prompt } from "../pages/DocLayout";
-import { AGENT_INSTALL_PROMPT } from "./install-prompt";
 import { guidePath } from "./meta";
 
 const c = (s: string) => <code>{s}</code>;
@@ -33,74 +32,65 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> Paste the prompt below into Claude Code, Cursor, VS Code, Factory Droid or Windsurf.
-          The agent installs airgap 0.4.0 or newer, registers it with that client, has you add the GMI Cloud keys in your
-          own terminal so they never pass through the chat, runs {c("airgap doctor --offline")}, and checks the tools with a free
-          redaction call. Expect about five minutes.
+          <strong>Short answer:</strong> Paste the prompt below into Claude Code, Cursor, Codex, Factory Droid or any agent
+          that can open links and run commands. It connects airgap to your editor, asks where your code should run and
+          finishes with a test run.
         </p>
+        <Cmd wrap>{SETUP_PROMPT}</Cmd>
 
-        <h3>How to use</h3>
+        <h3>What your agent will do</h3>
         <ol>
+          <li>Check that you have Node.js 18 or newer.</li>
           <li>
-            <strong>Open the repository you work in</strong> with your coding agent. Setup writes routing rules into that
-            repository, so the agent there knows to use airgap.
+            <strong>Ask where your code should run:</strong> Docker, Podman or Apple containers on your computer, a cloud
+            provider, or your own server.
           </li>
           <li>
-            <strong>Paste the prompt.</strong> The agent stops to ask before running the remote installer script, before
-            asking about keys, and before the one paid check.
+            <strong>Run setup, or give you the command to run.</strong> If the provider needs an API key, you enter it in
+            your own terminal.
           </li>
           <li>
-            <strong>Add your keys when it asks</strong>, by running the command it gives you in your own terminal. Skip
-            this step to start with the local tools only.
+            <strong>Ask you to restart your editor</strong> so the new tools appear. Come back and say "continue the airgap
+            setup".
           </li>
-          <li>
-            <strong>Reload your client</strong> when the agent asks, so it picks up the new MCP server.
-          </li>
+          <li>Run {c("echo hello")} in a sandbox and show you the result.</li>
         </ol>
-
-        <h3>The prompt</h3>
-        <p>Everything in this block is the prompt.</p>
-        <Cmd>{AGENT_INSTALL_PROMPT}</Cmd>
-
-        <h3>What you get</h3>
-        <ul>
-          <li>airgap installed through {c("npx -y airgap-mcp")} or the standalone binary, with its SHA-256 checksum verified.</li>
-          <li>
-            The MCP server registered for your client, and routing rules in {c("CLAUDE.md")}, {c("AGENTS.md")},{" "}
-            {c(".cursorrules")} or {c(".github/copilot-instructions.md")}.
-          </li>
-          <li>GMI keys stored only in user-level client configs, never in the chat or in files tracked by git.</li>
-          <li>A doctor run, a check that all 12 tools are listed, and a free {c("airgap_redact_secrets")} smoke test.</li>
-          <li>A short report of what was installed, what works, and what is left for you to do.</li>
-        </ul>
-
-        <h3>Why does the agent not take my keys in the chat?</h3>
         <p>
-          Anything typed into the chat is sent to the model provider and can end up in transcripts and logs. The prompt has
-          you run {c("airgap setup")} with the keys set in your own terminal. Setup writes them only to user-level configs
-          such as {c("~/.claude.json")}, {c("~/.cursor/mcp.json")} or {c("~/.factory/mcp.json")}, and removes keys it finds
-          in workspace files.
+          The prompt points to a <a href={at("/agent-setup.md")}>setup guide written for agents</a>. You can read it first, or
+          follow it yourself.
         </p>
 
-        <h3>Can I install it without GMI Cloud keys?</h3>
+        <h3>What does it change on my computer?</h3>
         <p>
-          Yes. {c("airgap_redact_secrets")}, {c("airgap_audit_supply")}, {c("airgap_configure")} and {c("airgap_config_check")} run locally and need
-          no keys. The sandbox tools, {c("airgap_verify_pr")}, {c("airgap_verify_patch")}, {c("airgap_sandbox_run")} and{" "}
-          {c("airgap_audit_repo")}, need {c("GMI_AGENTBOX_API_KEY")}. Injection scans and repository audits need{" "}
-          {c("GMI_MAAS_API_KEY")}.
+          Setup adds airgap to your editor's MCP settings and adds rules to files such as {c("CLAUDE.md")} and{" "}
+          {c("AGENTS.md")} in the current folder, so your agent knows when to use it. In supported agents it also installs
+          hooks that stop installs, builds and tests from running directly on your computer. Keys are saved only in your
+          editor's settings in your home folder. The <a href={LINKS.setup}>setup reference</a> lists every file.
+        </p>
+
+        <h3>Why shouldn't I paste my API key into the chat?</h3>
+        <p>
+          Anything you type into the chat goes to the model provider and can stay in transcripts and logs. The prompt tells
+          your agent never to ask for a key.
+        </p>
+
+        <h3>Can I start without an account?</h3>
+        <p>
+          Yes. Choose Docker or Podman to run code on your own computer with no account or key. The tools that only check
+          text, such as {c("airgap_redact_secrets")} and {c("airgap_audit_supply")}, don't need a sandbox at all.
         </p>
 
         <h3>Does it cost anything?</h3>
         <p>
-          airgap is free and open source. GMI Cloud bills sandbox time and inference to your own account. The prompt makes
-          only one billable call, a short {c("uname -a")} in a sandbox, and only after you say OK.
+          airgap is free and open source. Docker and Podman on your computer cost nothing extra. A cloud provider bills
+          your own account, and the test at the end is one short run there.
         </p>
 
         <h3>Does this stop my agent from using its own terminal?</h3>
         <p>
-          No. Routing rules make the agent prefer airgap, but registering an MCP server does not disable the agent's other
-          tools. See <a href={at(guidePath("team-playbook"))}>The zero-trust MCP playbook</a> for client permission settings
-          that make host commands ask first.
+          No. Rules make the agent prefer airgap, but adding an MCP server does not turn off the agent's other tools. See{" "}
+          <a href={at(guidePath("team-playbook"))}>The zero-trust MCP playbook</a> for permission settings that make
+          commands on your computer ask first.
         </p>
       </>
     ),

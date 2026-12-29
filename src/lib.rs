@@ -11,6 +11,7 @@ pub mod hook;
 pub mod local;
 pub mod network;
 pub mod policy;
+pub mod provider;
 pub mod receipt;
 pub mod replay;
 pub mod report;

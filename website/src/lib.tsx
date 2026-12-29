@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, m, useInView, useReducedMotion, useScroll, useSpring, useTransform } from "motion/react";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Check, Copy, X } from "lucide-react";
-import { INSTALL, type CodeLine } from "./content";
+import { INSTALL, SETUP_PROMPT, type CodeLine } from "./content";
 import { trackInstallCopy } from "./analytics";
 
 export const EASE: [number, number, number, number] = [0.23, 1, 0.32, 1];
@@ -65,7 +65,9 @@ export function External({
 
 type CopyState = "idle" | "copied" | "failed";
 
-export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
+const COPYABLE = [...INSTALL, { command: SETUP_PROMPT, value: "agent_prompt" }];
+
+function useCopy(value: string, resetMs = 1600) {
   const [state, setState] = useState<CopyState>("idle");
   const timer = useRef<number | undefined>(undefined);
 
@@ -80,11 +82,47 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
       return;
     } finally {
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setState("idle"), 1600);
+      timer.current = window.setTimeout(() => setState("idle"), resetMs);
     }
-    trackInstallCopy(value, INSTALL);
+    trackInstallCopy(value, COPYABLE);
   }
 
+  return { state, copy };
+}
+
+const PROMPT_LABELS = [
+  { state: "idle", text: "Copy setup prompt", Glyph: Copy },
+  { state: "copied", text: "Copied, now paste it", Glyph: Check },
+  { state: "failed", text: "Copy failed", Glyph: X },
+] as const;
+
+export function CopyPromptButton() {
+  const { state, copy } = useCopy(SETUP_PROMPT, 2400);
+  return (
+    <>
+      <button
+        type="button"
+        className="btn btn--accent copy-prompt"
+        onClick={() => {
+          void copy();
+        }}
+      >
+        {PROMPT_LABELS.map(({ state: name, text, Glyph }) => (
+          <span key={name} className={cx("copy-prompt-label", state === name && "is-on")} aria-hidden={state !== name}>
+            <Glyph size={15} strokeWidth={1.8} />
+            {text}
+          </span>
+        ))}
+      </button>
+      <span className="sr-only" role="status">
+        {state === "copied" ? "Setup prompt copied" : state === "failed" ? "Could not copy the setup prompt" : ""}
+      </span>
+    </>
+  );
+}
+
+export function CopyButton({ value, label = "Copy" }: { value: string; label?: string }) {
+  const { state, copy } = useCopy(value);
   const Glyph = state === "copied" ? Check : state === "failed" ? X : Copy;
 
   return (

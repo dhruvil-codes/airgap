@@ -45,6 +45,9 @@ pub struct ConfigCheck {
     pub supported_backends: Vec<&'static str>,
     /// True when the active backend has the credentials it needs to start a sandbox.
     pub sandbox_ready: bool,
+    /// What to do when `sandbox_ready` is false.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_step: Option<&'static str>,
     pub honeypot_active: bool,
     pub honeypot_tokens: usize,
     pub keys_present: KeysPresent,
@@ -57,6 +60,7 @@ pub fn check(
     honeytokens: &crate::honeypot::Honeytokens,
     state: &RuntimeConfig,
 ) -> ConfigCheck {
+    let sandbox_ready = config.compute_ready().is_ok();
     ConfigCheck {
         version: env!("CARGO_PKG_VERSION"),
         active_backend: config.backend.name(),
@@ -64,7 +68,12 @@ pub fn check(
             .iter()
             .map(|backend| backend.name())
             .collect(),
-        sandbox_ready: config.compute_ready().is_ok(),
+        sandbox_ready,
+        next_step: (!sandbox_ready).then_some(if config.backend == crate::config::Backend::Unset {
+            super::CHOOSE_PROVIDER
+        } else {
+            super::CONNECT_PROVIDER
+        }),
         honeypot_active: !honeytokens.is_empty(),
         honeypot_tokens: honeytokens.len(),
         keys_present: KeysPresent {

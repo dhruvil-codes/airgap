@@ -3,9 +3,9 @@ import { Badge, CopyButton, Reveal, Ticks, cx } from "../lib";
 
 export type DocSection = { id: string; title: string; body: ReactNode };
 
-export function Cmd({ children, copy }: { children: string; copy?: boolean }) {
+export function Cmd({ children, copy, wrap }: { children: string; copy?: boolean; wrap?: boolean }) {
   return (
-    <div className="doc-code">
+    <div className={wrap ? "doc-code doc-code--wrap" : "doc-code"}>
       <pre>
         <code>{children}</code>
       </pre>

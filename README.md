@@ -6,9 +6,18 @@
 
 **A safe place for your coding agent to run code.**
 
-[![npm version](https://img.shields.io/npm/v/airgap-mcp?label=npm&color=f26b3a)](https://www.npmjs.com/package/airgap-mcp)
-[![CI status](https://img.shields.io/github/actions/workflow/status/dhruvil-codes/airgap/ci.yml?branch=main&label=CI)](https://github.com/dhruvil-codes/airgap/actions/workflows/ci.yml)
-[![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-555)](#license)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-listed-ff5714?logo=modelcontextprotocol&logoColor=white)](https://registry.modelcontextprotocol.io/v0/servers?search=dev.useairgap/airgap)
+[![npm](https://img.shields.io/npm/v/airgap-mcp?logo=npm&color=cb3837)](https://www.npmjs.com/package/airgap-mcp)
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/dhruvil-codes/airgap)
+[![CI](https://img.shields.io/github/actions/workflow/status/dhruvil-codes/airgap/ci.yml?branch=main&label=CI)](https://github.com/dhruvil-codes/airgap/actions/workflows/ci.yml)
+[![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-orange?logo=rust)](https://www.rust-lang.org/tools/install)
+[![MCP](https://img.shields.io/badge/MCP-2024--11--05%20%2F%202025--11--25-purple)](https://modelcontextprotocol.io/)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)](#quickstart)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+[![M8ven Verified](https://m8ven.ai/badge/mcp/dhruvil-codes-airgap-18iqsu?v=16768bd47f5aa81878ca6f0ee5389a3e&variant=verified)](https://m8ven.ai/mcp/dhruvil-codes-airgap-18iqsu?s=readme)
+[![dhruvil-codes/airgap MCP server](https://glama.ai/mcp/servers/dhruvil-codes/airgap/badges/score.svg)](https://glama.ai/mcp/servers/dhruvil-codes/airgap)
+[![airgap MCP on mcprush](https://mcprush.com/badge/dhruvil-codes-airgap-mcp/score.svg)](https://mcprush.com/to/dhruvil-codes-airgap-mcp?ref=badge)
+[![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
 
 [Quickstart](#quickstart) · [Providers](#supported-providers) · [Free options](#what-you-can-use-for-free) · [Editors](#supported-editors) · [Tools](#tools) · [Security](#security) · [FAQ](#faq) · [Docs](https://www.useairgap.dev/docs)
 
@@ -56,7 +65,13 @@ Prefer a menu? Run `npx -y airgap-mcp` with nothing after it. Use the arrow keys
 
 ### 2. Connect your agent
 
-Start Docker, then run this in your project folder:
+**Let your agent do it.** Paste this into Claude Code, Cursor, Codex or any agent that can open links and run commands:
+
+```text
+Set up airgap for me. airgap is an MCP server that runs code in a separate sandbox instead of directly on my computer. Read https://www.useairgap.dev/agent-setup.md and follow it step by step. Ask me where my code should run before you choose a provider. Never ask me to paste an API key into this chat. When you finish, show me the result of the test run.
+```
+
+**Or do it yourself.** Start Docker, then run this in your project folder:
 
 ```sh
 npx -y airgap-mcp setup --local
@@ -64,7 +79,7 @@ npx -y airgap-mcp setup --local
 
 Setup finds your editors and asks before it changes their settings. It also adds [hooks](#guard-your-agents-own-terminal) that stop your agent from running installs, builds and tests directly on your computer. Add `--no-hook` if you don't want them.
 
-Docker is the quickest way to start because it is free and needs no account. For a separate machine, [choose a cloud provider](#choose-or-switch-a-provider).
+Docker is the quickest way to start because it is free and needs no account. To use a cloud provider or your own server, [pick one here](#choose-or-switch-a-provider).
 
 ### 3. Run your first command
 
@@ -113,7 +128,7 @@ airgap doesn't sell compute or add a fee. You use your own account with the prov
 | <img src="docs/assets/logos/daytona.png" alt="Daytona logo" width="36" height="36"> | [**Daytona**](https://www.daytona.io)<br>`daytona` | Runs a Daytona snapshot in a cloud sandbox. Can block internet access, limit it, or cut it off after setup. |
 | <img src="docs/assets/logos/e2b.png" alt="E2B logo" width="36" height="36"> | [**E2B**](https://e2b.dev)<br>`e2b` | Runs an E2B template in a Firecracker microVM. Can block internet access, limit it, or cut it off after setup. |
 | <img src="docs/assets/logos/agentbox.png" alt="GMI AgentBox logo" width="36" height="36"> | [**GMI AgentBox**](https://www.gmicloud.ai)<br>`agentbox` | Runs any container image in a cloud microVM, in three machine sizes. No network controls. |
-| <img src="docs/assets/logos/instabox.png" alt="InstaBox logo" width="36" height="36"> | [**InstaBox**](https://instabox.sh)<br>`instabox` | Runs a template or saved snapshot in a Firecracker microVM. Can block internet access, limit it, or cut it off after setup. Not in 0.4.0, so it needs a [source build](docs/reference.md#build-and-run). |
+| <img src="docs/assets/logos/instabox.png" alt="InstaBox logo" width="36" height="36"> | [**InstaBox**](https://instabox.sh)<br>`instabox` | Runs a template or saved snapshot in a Firecracker microVM. Can block internet access, limit it, or cut it off after setup. Not in 0.4.0. |
 | <img src="docs/assets/logos/runloop.png" alt="Runloop logo" width="36" height="36"> | [**Runloop**](https://runloop.ai)<br>`runloop` | Runs a blueprint in a cloud devbox. Can block or limit internet access. |
 | <img src="docs/assets/logos/vercel.png" alt="Vercel Sandbox logo" width="36" height="36"> | [**Vercel Sandbox**](https://vercel.com/docs/sandbox)<br>`vercel` | Runs a Vercel image in a cloud microVM. Can block internet access, limit it, or cut it off after setup. |
 
@@ -187,122 +202,57 @@ To put a limit on paid runs, set `AIRGAP_MONTHLY_BUDGET_USD`. airgap refuses new
 
 ## Choose or switch a provider
 
-airgap has no default provider. `AIRGAP_SANDBOX_BACKEND` names the one you want, and cloud providers also need an API key. Find your provider below, run its commands, then restart your editor.
+Run this in your own terminal:
 
-The commands are for macOS and Linux. In Windows PowerShell, replace each `export` line with `$env:`. For example:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "e2b"
-$env:E2B_API_KEY = "your-key"
+```sh
 npx -y airgap-mcp setup
 ```
 
-### Apple container (macOS)
+Setup lists the providers and asks which one you want. If it needs an API key, it shows you where to create one, hides it as you paste it and checks that it works. Then it saves your choice in your editor's settings. Restart your editor when it finishes.
 
-Install Apple's `container` tool and run `container system start` first.
+To skip the list, name the provider:
 
-```sh
-export AIRGAP_SANDBOX_BACKEND="apple"
-npx -y airgap-mcp setup
-```
+| Provider | Command | What you need first |
+| --- | --- | --- |
+| Apple container | `npx -y airgap-mcp setup --provider apple` | A Mac with Apple's `container` tool. Run `container system start`. |
+| Blaxel | `npx -y airgap-mcp setup --provider blaxel` | A key from the [Blaxel console](https://app.blaxel.ai) |
+| Daytona | `npx -y airgap-mcp setup --provider daytona` | A key from the [Daytona dashboard](https://app.daytona.io/dashboard/keys) |
+| Docker | `npx -y airgap-mcp setup --provider docker` | Docker running |
+| E2B | `npx -y airgap-mcp setup --provider e2b` | A key from the [E2B dashboard](https://e2b.dev/dashboard?tab=keys) |
+| GMI AgentBox | `npx -y airgap-mcp setup --provider agentbox` | A compute key from the [GMI console](https://console.gmicloud.ai). A key made only for model calls may not work. |
+| InstaBox | `npx -y airgap-mcp setup --provider instabox` | A key from [instabox.sh](https://instabox.sh) with the `machines:write` and `machines:delete` scopes. Signing in to the InstaBox CLI isn't enough. |
+| Podman | `npx -y airgap-mcp setup --provider podman` | Podman running. On macOS and Windows, run `podman machine start`. |
+| Runloop | `npx -y airgap-mcp setup --provider runloop` | A key from the [Runloop platform](https://platform.runloop.ai) |
+| Vercel Sandbox | `npx -y airgap-mcp setup --provider vercel` | A token from your [Vercel account settings](https://vercel.com/account/tokens), and your team and project IDs |
+| Your own server | `npx -y airgap-mcp setup --provider ssh` | Docker on the server and SSH login with a key. Use a server that holds nothing else you care about. |
 
-### Blaxel
+To switch, run the command for the new provider. You can go back later without entering your key again.
 
-Create a key in the [Blaxel console](https://app.blaxel.ai). If the key isn't tied to a workspace, also set `BL_WORKSPACE`.
+> [!IMPORTANT]
+> Version 0.4.0, the current npm release, doesn't have the provider list, `--provider` or InstaBox. They come with the next release. Until then, set the provider and key first:
+>
+> ```sh
+> export AIRGAP_SANDBOX_BACKEND="e2b"
+> export E2B_API_KEY="your-key"
+> npx -y airgap-mcp setup
+> ```
+>
+> In Windows PowerShell:
+>
+> ```powershell
+> $env:AIRGAP_SANDBOX_BACKEND = "e2b"
+> $env:E2B_API_KEY = "your-key"
+> npx -y airgap-mcp setup
+> ```
+>
+> Use the short name from [Supported providers](#supported-providers) and the key name from the [backend reference](docs/reference.md#sandbox-backends). Version 0.4.0 uses GMI AgentBox if you don't set `AIRGAP_SANDBOX_BACKEND`, and it needs `GMI_MAAS_API_KEY` to verify pull requests.
 
-```sh
-export AIRGAP_SANDBOX_BACKEND="blaxel"
-export BL_API_KEY="your-key"
-npx -y airgap-mcp setup
-```
+### Use it in scripts
 
-### Daytona
-
-Create a key in the [Daytona dashboard](https://app.daytona.io/dashboard/keys).
-
-```sh
-export AIRGAP_SANDBOX_BACKEND="daytona"
-export DAYTONA_API_KEY="your-key"
-npx -y airgap-mcp setup
-```
-
-### Docker
-
-Start Docker, then run this on any system:
-
-```sh
-npx -y airgap-mcp setup --local
-```
-
-### E2B
-
-Create a key in the [E2B dashboard](https://e2b.dev/dashboard?tab=keys).
-
-```sh
-export AIRGAP_SANDBOX_BACKEND="e2b"
-export E2B_API_KEY="your-key"
-npx -y airgap-mcp setup
-```
-
-### GMI AgentBox
-
-Create a compute key in the [GMI console](https://console.gmicloud.ai). A key made only for model calls may not work here.
+Add `--yes` and `--provider`, and setup asks nothing. It reads the key from the environment or from an earlier setup. If something is missing or the key doesn't work, it stops and changes no files.
 
 ```sh
-export AIRGAP_SANDBOX_BACKEND="agentbox"
-export GMI_AGENTBOX_API_KEY="your-key"
-npx -y airgap-mcp setup
-```
-
-### InstaBox (source build)
-
-Create a key at [instabox.sh](https://instabox.sh) with the `machines:write` and `machines:delete` scopes. Version 0.4.0 doesn't include InstaBox, so [build airgap from source](docs/reference.md#build-and-run) first.
-
-```sh
-export AIRGAP_SANDBOX_BACKEND="instabox"
-export INSTABOX_API_KEY="your-key"
-airgap setup
-```
-
-### Podman
-
-Install Podman first. On macOS and Windows, also run `podman machine start`.
-
-```sh
-export AIRGAP_SANDBOX_BACKEND="podman"
-npx -y airgap-mcp setup
-```
-
-### Runloop
-
-Create a key in the [Runloop platform](https://platform.runloop.ai).
-
-```sh
-export AIRGAP_SANDBOX_BACKEND="runloop"
-export RUNLOOP_API_KEY="your-key"
-npx -y airgap-mcp setup
-```
-
-### Vercel Sandbox
-
-Create a token in your [Vercel account settings](https://vercel.com/account/tokens). The team and project IDs are in their settings pages.
-
-```sh
-export AIRGAP_SANDBOX_BACKEND="vercel"
-export VERCEL_TOKEN="your-token"
-export VERCEL_TEAM_ID="your-team-id"
-export VERCEL_PROJECT_ID="your-project-id"
-npx -y airgap-mcp setup
-```
-
-### Your own server (SSH)
-
-You need Docker on the server and SSH login with a key. Use a server that holds nothing else you care about.
-
-```sh
-export AIRGAP_SANDBOX_BACKEND="ssh"
-export AIRGAP_SSH_HOST="user@your-server"
-npx -y airgap-mcp setup
+E2B_API_KEY="your-key" npx -y airgap-mcp setup --provider e2b --yes
 ```
 
 ### Check your setup
@@ -315,10 +265,7 @@ To see which provider airgap will use, run:
 npx -y airgap-mcp doctor --offline
 ```
 
-If you don't set `AIRGAP_SANDBOX_BACKEND`, airgap uses the one provider whose key it finds. If it finds no key, or keys for more than one provider, it runs nothing and asks you to choose.
-
-> [!NOTE]
-> Version 0.4.0, the current npm release, is different in two ways. It uses GMI AgentBox when `AIRGAP_SANDBOX_BACKEND` isn't set, so always set it. It also needs `GMI_MAAS_API_KEY` to verify pull requests. Both change in the next release.
+If you don't choose a provider, airgap uses the one provider whose key it finds. If it finds no key, or keys for more than one provider, it runs nothing and asks you to choose.
 
 ## Supported editors
 
@@ -334,7 +281,7 @@ If you don't set `AIRGAP_SANDBOX_BACKEND`, airgap uses the one provider whose ke
 | <img src="docs/assets/logos/opencode.png" alt="OpenCode logo" width="32" height="32"> | **OpenCode** | `npx -y airgap-mcp setup --opencode` | No |
 | <img src="docs/assets/logos/vscode.png" alt="VS Code logo" width="32" height="32"> | **VS Code** | `npx -y airgap-mcp setup --vscode` | No |
 
-Add `--local` to any of these to use Docker. Any other client that can start an MCP server works with this config:
+Add `--provider <name>` to any of these to choose the provider at the same time. Any other client that can start an MCP server works with this config:
 
 ```json
 {
@@ -430,7 +377,7 @@ Put `npx -y airgap-mcp` in front of each command. If you installed the [standalo
 | --- | --- |
 | `selftest` | Tests the scanners on built-in samples |
 | `scan .` | Checks a project for unsafe agent rules, risky packages and exposed secrets |
-| `setup` | Connects your editors. Add `--local` for Docker. |
+| `setup` | Connects a provider and your editors. Add `--provider <name>` to skip the list. |
 | `doctor` | Checks your provider, keys and editors. Add `--offline` to skip the test that can cost money. |
 | `exec` | Runs a command in a sandbox |
 | `verify-pr` | Verifies a GitHub pull request |

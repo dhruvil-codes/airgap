@@ -6,7 +6,7 @@ const QUICK: &[(&str, &str)] = &[
     ("selftest", "Try the detectors on bundled samples"),
     ("scan .", "Scan agent rules, dependencies and secrets"),
     ("setup --local", "Use Docker sandboxes with your editors"),
-    ("setup", "Configure editors and agent hooks"),
+    ("setup", "Choose a provider and connect your editors"),
     ("doctor", "Check credentials, clients and connectivity"),
     ("usage", "Show this month's runs and estimated cost"),
     ("--help", "See all commands"),

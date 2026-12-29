@@ -23,6 +23,8 @@ fn options(editors: &[Editor]) -> Options {
         claude_hook: false,
         honeypot: false,
         yolo_safe: false,
+        provider: None,
+        skip_check: false,
         editors: editors.iter().copied().collect(),
     }
 }
@@ -633,6 +635,8 @@ fn rules_only_does_not_read_or_change_editor_configs() {
         claude_hook: false,
         honeypot: false,
         yolo_safe: false,
+        provider: None,
+        skip_check: false,
         editors: Default::default(),
     };
     let paths = setup::apply(temp.path(), None, &options, &config(), "airgap").unwrap();

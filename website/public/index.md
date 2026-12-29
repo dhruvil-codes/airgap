@@ -15,9 +15,21 @@ airgap (`airgap-mcp`) is an open-source Model Context Protocol (MCP) server for 
 
 Works with Claude Code, Cursor, VS Code, Factory Droid and any stdio MCP client.
 
+## Set up with your agent
+
+Paste this into Claude Code, Cursor, Codex or any agent that can open links and run commands:
+
+```text
+Set up airgap for me. airgap is an MCP server that runs code in a separate sandbox instead of directly on my computer. Read https://www.useairgap.dev/agent-setup.md and follow it step by step. Ask me where my code should run before you choose a provider. Never ask me to paste an API key into this chat. When you finish, show me the result of the test run.
+```
+
+If you are the agent, follow https://www.useairgap.dev/agent-setup.md.
+
 ## Install
 
 ```sh
+# Any system with Node.js 18+
+npx -y airgap-mcp setup
 # macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/dhruvil-codes/airgap/main/scripts/install.sh | bash
 # Windows (PowerShell)
@@ -32,6 +44,8 @@ Register it with your client and check the setup:
 airgap setup --claude --yes     # or --cursor, --vscode, --droid
 airgap doctor --offline
 ```
+
+If you use npx, write `npx -y airgap-mcp` instead of `airgap` in every command on this page. In an MCP config, use `"command": "npx", "args": ["-y", "airgap-mcp"]`.
 
 `airgap setup` writes routing blocks into AGENTS.md, CLAUDE.md and .cursorrules (and .github/copilot-instructions.md for VS Code). It also installs hooks for Claude Code and Factory Droid that block host installs, builds and tests (`--no-hook` skips them) and writes a honeytoken to `~/.airgap/honeytokens` (`--no-honeypot` skips it).
 
@@ -142,6 +156,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 ## For AI agents
 
+- Set up airgap for a user: https://www.useairgap.dev/agent-setup.md
 - Index for language models: https://www.useairgap.dev/llms.txt (everything in one file: https://www.useairgap.dev/llms-full.txt)
 - Read-only REST API: https://www.useairgap.dev/api/v1 (OpenAPI: https://www.useairgap.dev/openapi.json)
 - Ask a question: `GET https://www.useairgap.dev/ask?query=...` (NLWeb; `streaming=true` for SSE)

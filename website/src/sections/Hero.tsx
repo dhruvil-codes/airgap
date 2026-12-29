@@ -4,7 +4,7 @@ import { AnimatePresence, m, useReducedMotion } from "motion/react";
 import { ArrowRight, ArrowUpRight, Check, Star } from "lucide-react";
 import { AnimatedShinyText } from "@/components/ui/animated-shiny-text";
 import { CLIENTS, INSTALL, LINKS, VERSION, at } from "../content";
-import { Badge, CopyButton, EASE, Ticks } from "../lib";
+import { Badge, CopyButton, CopyPromptButton, EASE, Ticks } from "../lib";
 import { trackSetupChoice } from "../analytics";
 
 export function InstallTabs() {
@@ -126,7 +126,7 @@ function LoopWords() {
 }
 const SIGNALS = [
   { logo: at("/logos/mcp.svg"), text: "Listed in the official MCP Registry", href: LINKS.mcpRegistry },
-  { logo: at("/logos/gmi.svg"), text: "Sandboxes run on GMI Cloud AgentBox v2", href: LINKS.agentbox },
+  { logo: at("/logos/github.svg"), text: "Use Docker, a cloud or your server", href: `${LINKS.repo}#supported-providers` },
   { logo: at("/logos/github.svg"), text: `v${VERSION} \u00b7 open source, MIT OR Apache-2.0`, href: LINKS.releases },
 ] as const;
 
@@ -187,16 +187,18 @@ export function Hero() {
             Run installs, builds and tests in a disposable sandbox on the provider you choose.
             Use PR verification to check the PR description and changed dependencies before running tests.
           </p>
-          <div id="install" className="hero-install">
-            <InstallTabs />
-          </div>
           <div className="hero-ctas">
-            <a className="btn btn--accent" href={at(at("/docs"))}>
+            <CopyPromptButton />
+            <a className="btn btn--ghost" href={at("/docs")}>
               Read the docs <ArrowRight size={15} strokeWidth={1.8} />
             </a>
             <a className="btn btn--ghost" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
               <Star size={15} strokeWidth={1.8} className="star-ic" /> Star on GitHub
             </a>
+          </div>
+          <p className="hero-hint">Paste the prompt into Claude Code, Cursor, Codex or another coding agent. Or run setup yourself:</p>
+          <div id="install" className="hero-install">
+            <InstallTabs />
           </div>
           <ul className="hero-proof" aria-label="What you get">
             {["MIT OR Apache-2.0", "12 MCP tools", "6 prebuilt targets", "Local scanners need no keys"].map((t) => (

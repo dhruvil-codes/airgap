@@ -593,7 +593,7 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Report how this airgap server is configured, with no network calls and no secret values. Best for: the first call when a tool reports a missing key, backend or honeypot problem, or to confirm setup before a first sandbox run. Inputs: none. Returns: version, active_backend, supported_backends (agentbox, e2b, daytona, runloop, blaxel, vercel, instabox, docker, podman, apple, ssh), sandbox_ready, honeypot_active, honeypot_tokens (count), keys_present (agentbox, maas, e2b, daytona, runloop, blaxel, vercel, instabox, github booleans), active_model and timeout_seconds. Next: if a needed key is missing, ask the user to add it to this MCP server's env and restart the client; `airgap doctor` in a terminal checks the keys live. Instead use: airgap_configure to change the model or timeout. TRIGGER AUTOMATICALLY when an airgap tool reports a missing key or the user asks whether airgap is set up.",
+        description = "Report how this airgap server is configured, with no network calls and no secret values. Best for: the first call when a tool reports a missing key, backend or honeypot problem, or to confirm setup before a first sandbox run. Inputs: none. Returns: version, active_backend, supported_backends (agentbox, e2b, daytona, runloop, blaxel, vercel, instabox, docker, podman, apple, ssh), sandbox_ready, honeypot_active, honeypot_tokens (count), keys_present (agentbox, maas, e2b, daytona, runloop, blaxel, vercel, instabox, github booleans), active_model, timeout_seconds and, when not ready, next_step. Next: if a needed key is missing, follow next_step, which is present when sandbox_ready is false; `airgap doctor` in a terminal checks the keys live. Instead use: airgap_configure to change the model or timeout. TRIGGER AUTOMATICALLY when an airgap tool reports a missing key or the user asks whether airgap is set up.",
         annotations(
             title = "Check airgap configuration",
             read_only_hint = true,
@@ -950,13 +950,15 @@ fn error_text(error: &anyhow::Error) -> String {
     }
 }
 
+pub(crate) const CHOOSE_PROVIDER: &str = "ask the user which provider to use, then ask them to run `npx -y airgap-mcp setup --provider <name>` in their own terminal and restart this client. Setup asks for the key, so never ask for one in the chat.";
+pub(crate) const CONNECT_PROVIDER: &str = "ask the user to run `npx -y airgap-mcp setup --provider <name>` in their own terminal, then restart this client. Setup asks for the missing key, so never ask for one in the chat.";
 const PATCH_BLOCKED_NEXT: &str = "tell the user this patch was refused before any sandbox started. Do not apply or run it on the host. If the finding is a mistake, ask for a corrected diff.";
 
 fn next_step(message: &str) -> Option<&'static str> {
     let lower = message.to_ascii_lowercase();
     let has = |needle: &str| lower.contains(needle);
     if has("no sandbox backend is selected") {
-        return Some("ask the user which backend to use, set AIRGAP_SANDBOX_BACKEND in this MCP server's env, then restart the client.");
+        return Some(CHOOSE_PROVIDER);
     }
     Some(
         if has("gmi_agentbox_api_key")
@@ -970,7 +972,7 @@ fn next_step(message: &str) -> Option<&'static str> {
             || has("instabox_api_key")
             || has("compute key")
         {
-            "add the sandbox key to this MCP server's env (run `airgap doctor` in a terminal to check), then restart the client."
+            CONNECT_PROVIDER
         } else if has("http 401")
             || (has("http 403")
                 && !has("known provider limitation")

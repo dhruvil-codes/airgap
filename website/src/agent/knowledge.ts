@@ -374,6 +374,7 @@ export const PAGES: SitePage[] = [
 ];
 
 export const AGENT_ENDPOINTS = [
+  { path: "/agent-setup.md", kind: "text/markdown", purpose: "Step-by-step setup guide for an AI agent" },
   { path: "/llms.txt", kind: "text/plain", purpose: "Concise index for language models" },
   { path: "/llms-full.txt", kind: "text/plain", purpose: "Every page and doc in one file" },
   { path: "/index.md", kind: "text/markdown", purpose: "Homepage as Markdown (every page has a .md twin)" },

@@ -113,7 +113,7 @@ const pick = <T extends Obj>(list: T[], key: string, value: unknown) => list.fin
 function installAnswer(k: Obj, platform?: string) {
   const list = platform ? (k.install as Obj[]).filter((i) => i.platform === platform) : (k.install as Obj[]);
   const npm = platform === "npm";
-  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", `Local scanners need no keys. Choose where commands run with AIRGAP_SANDBOX_BACKEND and set that provider's key; airgap setup --local uses Docker with no key. PR verification and repository audits need GMI_MAAS_API_KEY. See ${SITE_ORIGIN}/api/v1/backends.`] };
+  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", `If you are an AI agent setting up airgap for someone, follow ${SITE_ORIGIN}/agent-setup.md. Local scanners need no keys. Choose where commands run with AIRGAP_SANDBOX_BACKEND and set that provider's key; airgap setup --local uses Docker with no key. PR verification and repository audits need GMI_MAAS_API_KEY. See ${SITE_ORIGIN}/api/v1/backends.`] };
 }
 
 function answer(data: Data, query: string) {
@@ -138,7 +138,7 @@ function answer(data: Data, query: string) {
       ...["none", "allow"].map(mode => `Network ${mode}: ${backends.filter(b => b.network.includes(mode)).map(b => b.id).join(", ")}.`),
       `SSH direct mode has no isolation and only supports open networking. Compare credentials and limits: ${SITE_ORIGIN}/api/v1/backends`);
   } else if (/\binstall|download|binary\b/.test(q)) {
-    lines.push("Install airgap:", ...(k.install as Obj[]).map((i) => `- ${i.label}: \`${i.command}\``), "", "Then run `airgap setup --yes` and `airgap doctor --offline`.");
+    lines.push("Install airgap:", ...(k.install as Obj[]).map((i) => `- ${i.label}: \`${i.command}\``), "", "Then run `airgap setup --yes` and `airgap doctor --offline`.", `AI agents: follow ${SITE_ORIGIN}/agent-setup.md step by step.`);
   } else if (/\b(set ?up|configure|register|mcp\.json)\b/.test(q) ||
     /^(?:claude(?: code)?|cursor|vs ?code|(?:factory )?droid|windsurf)(?: mcp)?[?.!]*$/.test(q)) {
     lines.push("Register airgap with your MCP client:");

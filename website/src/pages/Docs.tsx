@@ -1,4 +1,4 @@
-import { INSTALL, LINKS, MCP_JSON } from "../content";
+import { INSTALL, LINKS, MCP_JSON, SETUP_PROMPT, at } from "../content";
 import { Cmd, DocPage, DocTable, type DocSection } from "./DocLayout";
 
 const c = (s: string) => <code>{s}</code>;
@@ -11,12 +11,14 @@ const SECTIONS: DocSection[] = [
       <>
         <p>
           airgap is an open-source Rust MCP server. It sends the files and commands your agent passes in a tool call to a
-          disposable Linux microVM on GMI Cloud AgentBox v2, runs them there, and returns the scrubbed result. It never
-          executes submitted commands on your computer.
+          disposable sandbox on the provider you choose, runs them there, and returns the output with known secrets
+          redacted. The provider can be Docker, Podman or Apple containers on your computer, a cloud service, or your own
+          server.
         </p>
         <p>
-          The name describes the boundary around your machine. GMI sandboxes have outbound internet, and files you send
-          leave your computer. Provider isolation, network policy, account permissions and image trust remain part of the
+          The name describes the boundary around your machine. Sandboxes have outbound internet by default, and with a
+          cloud provider the files you send leave your computer. Docker and Podman containers normally share the host
+          kernel, and SSH direct mode has no isolation. Provider isolation, network policy, account permissions and image trust remain part of the
           security boundary.
         </p>
       </>
@@ -27,7 +29,9 @@ const SECTIONS: DocSection[] = [
     title: "Install",
     body: (
       <>
-        <p>Start with npx on any supported OS (Node.js 18+), or use a platform installer. Prebuilt binaries cover x86_64 and ARM64 on Linux, macOS and Windows, and every download is checksum-verified.</p>
+        <p>The easiest way is to paste this prompt into your coding agent. It follows the <a href={at("/agent-setup.md")}>setup guide for agents</a>.</p>
+        <Cmd wrap>{SETUP_PROMPT}</Cmd>
+        <p>To do it yourself, start with npx on any supported OS (Node.js 18+), or use a platform installer. Prebuilt binaries cover x86_64 and ARM64 on Linux, macOS and Windows, and every download is checksum-verified.</p>
         <Cmd>{`# Cross-platform zero-install setup (Node.js 18+)\n${INSTALL[0].command}`}</Cmd>
         <Cmd>{`# macOS / Linux\n${INSTALL[1].command}`}</Cmd>
         <Cmd>{`# Windows (PowerShell)\n${INSTALL[2].command}`}</Cmd>
@@ -49,7 +53,7 @@ const SECTIONS: DocSection[] = [
       <>
         <p>
           {c("airgap setup")} writes the MCP entry for your client and adds routing rules to {c("AGENTS.md")},{" "}
-          {c("CLAUDE.md")} and {c(".cursorrules")}. It does not call GMI or create compute resources. Flags can be combined.
+          {c("CLAUDE.md")} and {c(".cursorrules")}. It never starts a sandbox. Flags can be combined.
         </p>
         <DocTable
           head={["Client", "Command", "Config written"]}
@@ -87,11 +91,13 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          AgentBox needs a compute key. PR verification, repository audits and model-based injection scans need a
-          MaaS inference key. Local scanners and tool discovery need no credentials.
+          Docker, Podman and Apple containers need no key. Each cloud provider needs its own, listed in the{" "}
+          <a href="/api/v1/backends">provider list</a>. Choose the provider with {c("AIRGAP_SANDBOX_BACKEND")}, then run{" "}
+          {c("airgap setup")} to save both for your editor. PR verification, repository audits and model-based injection scans
+          also need {c("GMI_MAAS_API_KEY")}. Local scanners need no credentials. This example uses E2B:
         </p>
-        <Cmd>{`export GMI_AGENTBOX_API_KEY="your-compute-key"\nexport GMI_MAAS_API_KEY="your-inference-key"`}</Cmd>
-        <Cmd>{`$env:GMI_AGENTBOX_API_KEY = "your-compute-key"\n$env:GMI_MAAS_API_KEY = "your-inference-key"`}</Cmd>
+        <Cmd>{`# macOS / Linux\nexport AIRGAP_SANDBOX_BACKEND="e2b"\nexport E2B_API_KEY="your-key"\nnpx -y airgap-mcp setup`}</Cmd>
+        <Cmd>{`# Windows (PowerShell)\n$env:AIRGAP_SANDBOX_BACKEND = "e2b"\n$env:E2B_API_KEY = "your-key"\nnpx -y airgap-mcp setup`}</Cmd>
         <p>
           Keep keys in your user-level settings or editor process environment. Check workspace files before committing.
         </p>
