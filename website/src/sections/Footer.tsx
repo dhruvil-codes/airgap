@@ -59,8 +59,8 @@ export function Footer() {
           <a href={`${LINKS.repo}#supported-providers`} target="_blank" rel="noopener noreferrer">
             sandbox provider
           </a>
-          . Sandboxes have outbound internet access unless you turn it off. With a cloud provider, files you send leave
-          your machine.
+          . Sandboxes have outbound internet access by default, and not every provider can turn it off. With a cloud
+          provider, files you send leave your machine.
         </p>
         <div className="footer-bottom">
           <span>
