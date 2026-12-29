@@ -1,0 +1,15 @@
+{
+  "effort": "base",
+  "autoReview": ["open"],
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax"],
+  "disabledLabels": [
+    "skip-review",
+    "no-review",
+    "wip",
+    "wip-*",
+    "dependencies"
+  ],
+  "ignoreKeywords": "[skip greptile]\n[no-review]",
+  "ignorePatterns": "Cargo.lock\n**/package-lock.json\ndocs/assets/**\n**/*.png\n**/*.jpg\n**/*.jpeg\n**/*.webp\n**/*.gif\n**/*.ico\n**/*.svg\n**/*.mp4\n**/*.woff2\nCHANGELOG.md\nLICENSE-MIT\nLICENSE-APACHE\nCODE_OF_CONDUCT.md"
+}
