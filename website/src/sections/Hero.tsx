@@ -126,7 +126,7 @@ function LoopWords() {
 }
 const SIGNALS = [
   { logo: at("/logos/mcp.svg"), text: "Listed in the official MCP Registry", href: LINKS.mcpRegistry },
-  { logo: at("/logos/gmi.svg"), text: "Sandboxes run on GMI Cloud AgentBox v2", href: LINKS.agentbox },
+  { logo: at("/logos/github.svg"), text: "Use Docker, a cloud or your server", href: `${LINKS.repo}#supported-providers` },
   { logo: at("/logos/github.svg"), text: `v${VERSION} \u00b7 open source, MIT OR Apache-2.0`, href: LINKS.releases },
 ] as const;
 

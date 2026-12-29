@@ -4074,6 +4074,10 @@ a:hover > .star-ic {
   scrollbar-width: thin;
   scrollbar-color: #2f2f2b transparent;
 }
+.doc-code--wrap pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .doc-code-copy {
   position: absolute;
   top: 10px;

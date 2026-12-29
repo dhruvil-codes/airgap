@@ -36,7 +36,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           that can open links and run commands. It connects airgap to your editor, asks where your code should run and
           finishes with a test run.
         </p>
-        <Cmd>{SETUP_PROMPT}</Cmd>
+        <Cmd wrap>{SETUP_PROMPT}</Cmd>
 
         <h3>What your agent will do</h3>
         <ol>

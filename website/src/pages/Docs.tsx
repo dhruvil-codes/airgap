@@ -11,12 +11,14 @@ const SECTIONS: DocSection[] = [
       <>
         <p>
           airgap is an open-source Rust MCP server. It sends the files and commands your agent passes in a tool call to a
-          disposable Linux microVM on GMI Cloud AgentBox v2, runs them there, and returns the scrubbed result. It never
-          executes submitted commands on your computer.
+          disposable sandbox on the provider you choose, runs them there, and returns the output with known secrets
+          redacted. The provider can be Docker, Podman or Apple containers on your computer, a cloud service, or your own
+          server.
         </p>
         <p>
-          The name describes the boundary around your machine. GMI sandboxes have outbound internet, and files you send
-          leave your computer. Provider isolation, network policy, account permissions and image trust remain part of the
+          The name describes the boundary around your machine. Sandboxes have outbound internet by default, and with a
+          cloud provider the files you send leave your computer. Docker and Podman containers normally share the host
+          kernel, and SSH direct mode has no isolation. Provider isolation, network policy, account permissions and image trust remain part of the
           security boundary.
         </p>
       </>
@@ -28,7 +30,7 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>The easiest way is to paste this prompt into your coding agent. It follows the <a href="/agent-setup.md">setup guide for agents</a>.</p>
-        <Cmd>{SETUP_PROMPT}</Cmd>
+        <Cmd wrap>{SETUP_PROMPT}</Cmd>
         <p>To do it yourself, start with npx on any supported OS (Node.js 18+), or use a platform installer. Prebuilt binaries cover x86_64 and ARM64 on Linux, macOS and Windows, and every download is checksum-verified.</p>
         <Cmd>{`# Cross-platform zero-install setup (Node.js 18+)\n${INSTALL[0].command}`}</Cmd>
         <Cmd>{`# macOS / Linux\n${INSTALL[1].command}`}</Cmd>

@@ -55,12 +55,12 @@ export function Footer() {
           </ul>
         </nav>
         <p className="footer-note">
-          airgap is an independent project and is not an official GMI Cloud product. It uses{" "}
-          <a href={LINKS.agentbox} target="_blank" rel="noopener noreferrer">
-            GMI Cloud AgentBox v2
-          </a>{" "}
-          for sandboxes and GMI MaaS for inference. Sandboxes have outbound internet access; files you send leave your
-          machine.
+          airgap is an independent project and is not an official product of any{" "}
+          <a href={`${LINKS.repo}#supported-providers`} target="_blank" rel="noopener noreferrer">
+            sandbox provider
+          </a>
+          . Sandboxes have outbound internet access unless you turn it off. With a cloud provider, files you send leave
+          your machine.
         </p>
         <div className="footer-bottom">
           <span>
