@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config::Config,
     gmi::{agentbox::AgentBox, http_client},
     honeypot::Honeytokens,
     network::NetworkPolicy,

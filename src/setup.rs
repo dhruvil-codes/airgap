@@ -1552,7 +1552,6 @@ pub fn run(args: &[String]) -> Result<()> {
             choice = provider::choose(current)?;
             options.local = choice == Some(Backend::Docker);
         }
-        options.provider = choice;
         match choice.and_then(provider::find) {
             _ if options.local => {
                 if !options.skip_check {

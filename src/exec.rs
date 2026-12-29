@@ -7,7 +7,7 @@ use std::{
 use anyhow::{bail, ensure, Context, Result};
 
 use crate::{
-    config::{validate_timeout, Config},
+    config::validate_timeout,
     gmi::{
         agentbox::{detect_image, validate_files, AgentBox, Files},
         http_client,
