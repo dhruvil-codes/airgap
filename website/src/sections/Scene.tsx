@@ -291,7 +291,7 @@ export function BoundaryScene() {
             </m.g>
 
             <Callout at={[52, 60, 68]} label="Your machine" sub="agent + keys + files" rise={40} />
-            <Callout at={[142, 5, 70]} label="Injection scan" sub="GMI MaaS" rise={56} status={st("scan")} />
+            <Callout at={[142, 5, 70]} label="Injection scan" sub="Local + MaaS" rise={56} status={st("scan")} />
             <Callout at={[202, 5, 70]} label="Supply audit" sub="local" rise={22} status={st("audit")} />
             <Callout at={[260, -20, 128]} label="Boundary" sub="only what you send" rise={30} />
             <Callout at={[400, 30, 104]} label="microVM" sub="fresh, then deleted" rise={40} status={st("vm")} />

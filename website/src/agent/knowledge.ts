@@ -89,8 +89,8 @@ export const TOOLS: AirgapTool[] = [
     summary:
       "One call: scans the PR title and body for prompt injection, audits changed manifests, clones the repo at the PR head SHA inside a fresh sandbox, builds if needed and runs targeted tests. Returns VERIFIED or FAILED with logs and a SHA-256 receipt.",
     useWhen: "The user gives a GitHub PR URL, or a repo plus PR number, and asks to verify, test or check it. Call it first, with no local file reads or local builds.",
-    runsOn: ["GMI MaaS", "local", "sandbox"],
-    needsCredentials: "GMI MaaS key and a configured sandbox backend. GITHUB_TOKEN can raise API rate limits.",
+    runsOn: ["local", "sandbox", "optional GMI MaaS"],
+    needsCredentials: "A configured sandbox backend. A GMI MaaS key (GMI_MAAS_API_KEY or fallback GMI_API_KEY) is optional and adds a model scan alongside local rules. GITHUB_TOKEN can raise API rate limits.",
     inputSchema: {
       type: "object",
       properties: {
@@ -307,7 +307,7 @@ export const INSTALL_COMMANDS = [
 
 export const CLIENT_SETUP = [
   { client: "claude-code", label: "Claude Code", command: "airgap setup --claude --yes", writes: [".mcp.json", "~/.claude.json", "CLAUDE.md", "~/.claude/settings.json (hooks)", "~/.airgap/honeytokens"] },
-  { client: "claude-code-plugin", label: "Claude Code plugin", command: "claude plugin marketplace add dhruvil-codes/airgap; claude plugin install airgap@useairgap", writes: ["Claude Code plugin settings (asks for the GMI keys)"] },
+  { client: "claude-code-plugin", label: "Claude Code plugin", command: "claude plugin marketplace add dhruvil-codes/airgap; claude plugin install airgap@useairgap", writes: ["Claude Code plugin settings"] },
   { client: "cursor", label: "Cursor", command: "airgap setup --cursor --yes", writes: [".cursor/mcp.json", "~/.cursor/mcp.json", ".cursorrules", "~/.airgap/honeytokens"] },
   { client: "vscode", label: "VS Code", command: "airgap setup --vscode --yes", writes: [".vscode/mcp.json", ".mcp.json", ".github/copilot-instructions.md", "~/.airgap/honeytokens"] },
   { client: "factory-droid", label: "Factory Droid", command: "airgap setup --droid --yes", writes: [".factory/mcp.json", "~/.factory/mcp.json", "AGENTS.md", "~/.factory/hooks.json", "~/.airgap/honeytokens"] },
@@ -327,19 +327,19 @@ export const LIMITS = [
 ] as const;
 
 export const FAQ = [
-  { q: "Is airgap really air-gapped?", a: "No. The name describes the boundary around your machine. GMI sandboxes have outbound internet, and files you send leave your computer." },
+  { q: "Is airgap really air-gapped?", a: "No. The name describes the boundary around your machine. Sandboxes have outbound internet by default unless you pick a backend with network: none or an allowlist, and files sent to remote backends leave your computer." },
   { q: "Is airgap an offline or self-hosted air-gap tool?", a: "No. Sandboxes can reach the internet unless you turn that off. You can run locally with Docker or Podman. Use a backend that supports network: none if you need to disable outbound traffic." },
   { q: "Is airgap related to Airgap Networks or Zscaler?", a: "No. airgap (airgap-mcp, useairgap.dev) is an independent, free open-source MCP server for AI coding agents with no seat fee or annual license. Airgap Networks (airgap.io) is a separate network-segmentation company acquired by Zscaler." },
   { q: "How is airgap different from E2B?", a: "airgap is a free Model Context Protocol (MCP) server for coding agents. E2B provides cloud sandboxes and SDKs. To run airgap commands on E2B, set AIRGAP_SANDBOX_BACKEND=e2b and supply E2B_API_KEY. E2B bills your account separately. See https://www.useairgap.dev/guides/airgap-vs-e2b." },
   { q: "What leaves my machine?", a: "Cloud backends receive your selected files and commands. Model scans send redacted text. PR checks send pinned package names, ecosystems and versions to OSV by default. Pass osv: false to skip that lookup." },
-  { q: "Which agents does airgap work with?", a: "airgap setup configures Claude Code, Cursor, VS Code and Factory Droid. Any other stdio MCP client, Windsurf included, can use the JSON config. airgap serve exposes the same tools over Streamable HTTP." },
-  { q: "What do I need to run it?", a: "Local scanners need only the binary. Docker and Podman need a running engine. Cloud sandboxes need provider credentials. PR verification and repository audits also need a GMI MaaS key." },
+  { q: "Which agents does airgap work with?", a: "airgap setup configures Antigravity, Claude Code, Codex, Cursor, Factory Droid, OpenCode and VS Code. Any other stdio MCP client, such as Cline or Windsurf, can use the JSON config. airgap serve exposes the same tools over Streamable HTTP." },
+  { q: "What do I need to run it?", a: "Local scanners need only the binary. Docker, Podman and Apple container need that runtime installed. Cloud sandboxes need a key for the provider you choose. Repository audits need a GMI MaaS key; PR verification uses local rules when neither GMI_MAAS_API_KEY nor GMI_API_KEY is set, and adds a model scan when either is set." },
   { q: "How much does it cost?", a: "airgap is free, open-source software with no subscription. Docker and Podman on your computer cost nothing extra. If you choose a cloud provider such as E2B, it bills you for compute. GMI MaaS inference is separate. See https://www.useairgap.dev/pricing." },
   { q: "Can a sandbox stay open between calls?", a: "Yes. Pass keep_alive_secs to airgap_sandbox_run and reuse the returned sandbox_id, so installed packages and files carry over. Close it with airgap_sandbox_close; otherwise it is deleted when idle, one hour after start, or on server shutdown." },
   { q: "Which sandbox backends are supported?", a: `Set AIRGAP_SANDBOX_BACKEND to ${BACKENDS.map(b => b.id).join(", ")}. You choose one; airgap 0.4.0 uses agentbox if you do not. Docker and Podman share a kernel by default. SSH direct mode does not isolate commands.` },
   { q: "What are honeytokens?", a: "airgap setup writes a random token to ~/.airgap/honeytokens and a decoy ~/.airgap/canary.env (skip with --no-honeypot). If the token shows up in an upload or command, the call stops before anything is sent; if it shows up in sandbox output, the output is suppressed, the sandbox is deleted and the call returns a tripwire error. Manage them with airgap honeypot status, rotate, add or init." },
   { q: "What do the setup hooks do?", a: "airgap setup installs client hooks by default (skip with --no-hook; AIRGAP_HOOK_ALLOW=1 disables them for a session). In Claude Code they block host installs, builds and tests and canary reads, and replace tool results that carry a honeytoken. In Factory Droid they guard Execute and Read and block results that carry a honeytoken." },
-  { q: "Is airgap an official GMI Cloud product?", a: "No. airgap is an independent open-source project by Dhruvil Mistry that uses GMI Cloud AgentBox v2 for sandboxes and GMI MaaS for inference." },
+  { q: "Is airgap an official GMI Cloud product?", a: "No. airgap is an independent open-source project by Dhruvil Mistry. GMI Cloud AgentBox is one of 11 supported sandbox backends, and GMI MaaS is optional for model-based injection scans and used for repository audits." },
 ] as const;
 
 // `updated` is the content date for pages whose source has no file of its own (guides); the prerenderer
@@ -369,7 +369,7 @@ export const PAGES: SitePage[] = [
   { path: "/about", title: "About · airgap", description: "Who builds airgap, what it is for, the project facts, and every machine-readable endpoint this site offers to AI agents.", markdown: "/about.md" },
   { path: "/contact", title: "Contact · airgap", description: "How to reach the airgap maintainer: GitHub issues for bugs and questions, private email for security reports.", markdown: "/contact.md" },
   { path: "/privacy", title: "Privacy · airgap", description: "What this website and the airgap software collect: no cookies or accounts, Vercel Web Analytics, optional PostHog setup and referral counts, and no CLI telemetry.", markdown: "/privacy.md" },
-  { path: "/terms", title: "Terms · airgap", description: "airgap is free, open-source software provided as is under MIT OR Apache-2.0. GMI Cloud services are governed by your own agreement.", markdown: "/terms.md" },
+  { path: "/terms", title: "Terms · airgap", description: "airgap is free, open-source software provided as is under MIT OR Apache-2.0. Any cloud sandbox or inference provider you connect is governed by your own agreement with that provider.", markdown: "/terms.md" },
   { path: "/conditions", title: "Conditions of use · airgap", description: "What leaves your machine, who pays for compute, acceptable use, and what the airgap boundary does not cover.", markdown: "/conditions.md" },
 ];
 

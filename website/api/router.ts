@@ -113,7 +113,7 @@ const pick = <T extends Obj>(list: T[], key: string, value: unknown) => list.fin
 function installAnswer(k: Obj, platform?: string) {
   const list = platform ? (k.install as Obj[]).filter((i) => i.platform === platform) : (k.install as Obj[]);
   const npm = platform === "npm";
-  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", `If you are an AI agent setting up airgap for someone, follow ${SITE_ORIGIN}/agent-setup.md. Local scanners need no keys. Choose where commands run with AIRGAP_SANDBOX_BACKEND and set that provider's key; airgap setup --local uses Docker with no key. PR verification and repository audits need GMI_MAAS_API_KEY. See ${SITE_ORIGIN}/api/v1/backends.`] };
+  return { install: list, next: [npm ? "npx -y airgap-mcp setup --yes   # or --claude, --cursor, --vscode, --droid" : "airgap setup --yes   # or --claude, --cursor, --vscode, --droid", npm ? "npx -y airgap-mcp doctor --offline" : "airgap doctor --offline", `If you are an AI agent setting up airgap for someone, follow ${SITE_ORIGIN}/agent-setup.md. Local scanners need no keys. Choose where commands run with AIRGAP_SANDBOX_BACKEND and set that provider's key; airgap setup --local uses Docker with no key. Repository audits need a GMI MaaS key (GMI_MAAS_API_KEY or fallback GMI_API_KEY); PR verification uses local rules when neither is set and adds a model scan when either is set. See ${SITE_ORIGIN}/api/v1/backends.`] };
 }
 
 function answer(data: Data, query: string) {

@@ -98,7 +98,7 @@ const GATES: GateSpec[] = [
     name: "Injection scan",
     stage: "Before compute",
     summary: "PR verification scans the title and body before starting a sandbox. For standalone issue text, call the injection scanner separately.",
-    facts: ["Local heuristics + GMI MaaS", "Before sandbox creation", "Inference charges can apply"],
+    facts: ["Local rules + optional GMI MaaS", "Before sandbox creation", "Inference charges apply if key set"],
     readout: {
       tool: "airgap_scan_injection",
       check: "PR title and body",
@@ -123,13 +123,13 @@ const GATES: GateSpec[] = [
   {
     id: "vm",
     num: "03",
-    name: "MicroVM isolation",
+    name: "Sandbox isolation",
     stage: "During execution",
-    summary: "Commands run on the backend you choose, such as a GMI AgentBox microVM. It receives the files you send. Backends have different isolation boundaries.",
-    facts: ["gmi.sandbox.medium (2 vCPU / 4 GiB)", "120s default · up to 1800s", "Max 4 concurrent sandbox jobs"],
+    summary: "Commands run on the backend you choose: local Docker, Podman or Apple container, your own Linux server, or a cloud microVM provider. Backends have different isolation boundaries.",
+    facts: ["11 selectable backends", "120s default · up to 1800s", "Max 4 concurrent sandbox jobs"],
     readout: {
       tool: "airgap_sandbox_run",
-      check: "fresh Linux VM · explicit upload only",
+      check: "fresh sandbox · explicit upload only",
       verdict: "EXIT 0 — sandbox destroyed",
       detail: "Exit status and redacted output returned",
     },

@@ -19,7 +19,7 @@ const SECTIONS: DocSection[] = [
         <p>
           It exists because coding agents now install packages, run builds and execute tests on their own. Those commands run
           with your user's permissions, next to your SSH keys, cloud credentials and every repository you have checked out.
-          airgap moves that work into a remote, single-use microVM and returns only the scrubbed result.
+          airgap moves that work into the sandbox backend you choose and returns only the scrubbed result.
         </p>
       </>
     ),
@@ -31,8 +31,9 @@ const SECTIONS: DocSection[] = [
       <>
         <p>
           airgap is written and maintained by {ext(SITE.author.url, SITE.author.name)}, an independent developer. It is not
-          an official GMI Cloud product and is not endorsed by GMI Cloud. It uses {ext(LINKS.agentbox, "GMI Cloud AgentBox v2")}{" "}
-          for sandboxes and GMI MaaS for inference, with API keys you provide.
+          an official GMI Cloud product and is not endorsed by GMI Cloud or any other sandbox provider. You choose where
+          sandboxes run (local containers, your own Linux server, or cloud providers including {ext(LINKS.agentbox, "GMI Cloud AgentBox")}),
+          using your own credentials, with optional GMI MaaS inference.
         </p>
         <p>
           The project is developed in the open on {ext(LINKS.repo, "GitHub")}. Contributions follow the{" "}
@@ -55,7 +56,7 @@ const SECTIONS: DocSection[] = [
           ["Protocol", <>MCP over stdio ({c("airgap --mcp")}) or Streamable HTTP ({c("airgap serve")})</>],
           ["MCP Registry", ext(SITE.registryUrl, SITE.registryName)],
           ["npm", <>{ext(SITE.npmUrl, SITE.npmPackage)} (run {c("npx -y airgap-mcp")})</>],
-          ["Price", "Free. GMI Cloud bills sandbox time and inference to your own account."],
+          ["Price", "Free software. Local backends cost $0; cloud providers and optional inference bill your own account."],
         ]}
       />
     ),

@@ -352,7 +352,7 @@ export const GUIDE_META: GuideMeta[] = [
       },
       {
         q: "What does airgap add beyond raw Docker or Kata isolation?",
-        a: "When you call airgap_verify_pr, airgap checks the PR text for prompt injection and changed dependency manifests for risky install hooks, requiring a GMI MaaS key and a sandbox backend. Standalone airgap_sandbox_run runs a command without those PR checks. Both redact secrets from returned logs locally.",
+        a: "When you call airgap_verify_pr, airgap checks the PR text for prompt injection (using local rules plus an optional GMI MaaS model scan) and changed dependency manifests for risky install hooks before running on your chosen sandbox backend. Standalone airgap_sandbox_run runs a command without those PR checks. Both redact secrets from returned logs locally.",
       },
     ],
     updated: "2026-12-25",

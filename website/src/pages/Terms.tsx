@@ -51,9 +51,10 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          airgap sends work to {ext(LINKS.agentbox, "GMI Cloud AgentBox v2")} for sandboxes and to GMI MaaS for inference,
-          using API keys you provide. Your use of those services is governed by your agreement with GMI Cloud, including
-          its pricing and billing. airgap does not resell, proxy or bill for GMI services.
+          When you select a cloud sandbox backend (such as Blaxel, Daytona, E2B, {ext(LINKS.agentbox, "GMI Cloud AgentBox")},
+          InstaBox, Runloop or Vercel Sandbox) or enable GMI MaaS inference, airgap sends work to that provider using the
+          API keys you supply. Your use of each service is governed by your agreement with that provider, including its
+          pricing and billing. airgap does not resell, proxy or bill for third-party services.
         </p>
         <p>GitHub, your MCP client and any package registries a sandbox reaches are governed by their own terms.</p>
       </>
@@ -66,7 +67,7 @@ const SECTIONS: DocSection[] = [
       <p>
         This site sets no cookies and has no accounts. It measures visits and setup activity with Vercel Web
         Analytics and optional PostHog, as described on the <a href={at("/privacy")}>Privacy</a> page. The copy buttons write to your
-        clipboard only when you click them. Links to GitHub and GMI Cloud take you to sites with their own policies.
+        clipboard only when you click them. Links to GitHub and third-party sandbox providers take you to sites with their own policies.
       </p>
     ),
   },
@@ -98,7 +99,7 @@ export function TermsPage() {
     <DocPage
       badge="Legal"
       title="Terms"
-      lead="The short version: airgap is free, open-source software provided as is, under MIT OR Apache-2.0. GMI Cloud services are yours to pay for under your own agreement."
+      lead="The short version: airgap is free, open-source software provided as is, under MIT OR Apache-2.0. Any cloud sandbox or inference provider you connect is billed under your own agreement with that provider."
       updated="December 2026"
       sections={SECTIONS}
     />

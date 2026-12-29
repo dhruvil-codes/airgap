@@ -93,8 +93,10 @@ const SECTIONS: DocSection[] = [
         <p>
           Docker, Podman and Apple containers need no key. Each cloud provider needs its own, listed in the{" "}
           <a href="/api/v1/backends">provider list</a>. Choose the provider with {c("AIRGAP_SANDBOX_BACKEND")}, then run{" "}
-          {c("airgap setup")} to save both for your editor. PR verification, repository audits and model-based injection scans
-          also need {c("GMI_MAAS_API_KEY")}. Local scanners need no credentials. This example uses E2B:
+          {c("airgap setup")} to save both for your editor. Repository audits ({c("airgap_audit_repo")}) need a GMI MaaS
+          key ({c("GMI_MAAS_API_KEY")} or fallback {c("GMI_API_KEY")}); model-based injection scans in{" "}
+          {c("airgap_scan_injection")} and {c("airgap_verify_pr")} use it when present and fall back to local rules when
+          neither is set. Local scanners need no credentials. This example uses E2B:
         </p>
         <Cmd>{`# macOS / Linux\nexport AIRGAP_SANDBOX_BACKEND="e2b"\nexport E2B_API_KEY="your-key"\nnpx -y airgap-mcp setup`}</Cmd>
         <Cmd>{`# Windows (PowerShell)\n$env:AIRGAP_SANDBOX_BACKEND = "e2b"\n$env:E2B_API_KEY = "your-key"\nnpx -y airgap-mcp setup`}</Cmd>
@@ -124,8 +126,8 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          {c("airgap exec")} runs one command in a fresh microVM without an MCP client. It prints the redacted output and
-          exits with the remote exit code. Ctrl-C deletes the VM.
+          {c("airgap exec")} runs one command on the configured backend without an MCP client. It prints the redacted output and
+          exits with the remote exit code. Ctrl-C deletes the sandbox.
         </p>
         <Cmd>{`airgap exec --dir . -- npm test\nairgap exec --git-ref HEAD --image node:20-bookworm --timeout 300 -- npm ci\nairgap exec --file Cargo.toml --file src/lib.rs -- cargo test --quiet`}</Cmd>
         <p>
@@ -144,12 +146,12 @@ const SECTIONS: DocSection[] = [
       <DocTable
         head={["Tool", "Use it when", "Runs on"]}
         rows={[
-          [c("airgap_verify_pr"), "A GitHub PR needs verifying in one call", "GMI MaaS, local, sandbox"],
+          [c("airgap_verify_pr"), "A GitHub PR needs verifying in one call", "local, sandbox, optional GMI MaaS"],
           [c("airgap_verify_patch"), "A local diff needs testing against clean base files", "sandbox"],
           [c("airgap_sandbox_run"), "Ad-hoc run, build, test, reproduce or scrape", "sandbox"],
           [c("airgap_sandbox_read"), "Read a file, directory listing or Git diff in a kept sandbox", "sandbox"],
           [c("airgap_sandbox_close"), "Delete a sandbox kept open with keep_alive_secs", "sandbox"],
-          [c("airgap_scan_injection"), "Before acting on untrusted issue or PR text", "local, GMI MaaS"],
+          [c("airgap_scan_injection"), "Before acting on untrusted issue or PR text", "local, optional GMI MaaS"],
           [c("airgap_audit_diff"), "Check a diff or file map without running code", "local"],
           [c("airgap_audit_supply"), "Before installing from a manifest you did not write", "local, optional OSV or npm"],
           [c("airgap_redact_secrets"), "Before showing logs, diffs or env vars", "local"],

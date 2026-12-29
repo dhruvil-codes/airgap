@@ -48,12 +48,14 @@ const SECTIONS: DocSection[] = [
     ),
   },
   {
-    id: "gmi",
-    title: "GMI Cloud accounts and billing",
+    id: "providers",
+    title: "Provider accounts and billing",
     body: (
       <p>
-        airgap does not manage GMI Cloud accounts, keys or invoices. Contact {ext(LINKS.gmi, "GMI Cloud")} directly for
-        those. See the <a href={at("/about")}>about page</a> for how the two relate.
+        airgap does not manage sandbox or inference provider accounts, keys or invoices (including{" "}
+        {ext(LINKS.gmi, "GMI Cloud")}, E2B, Daytona, Blaxel, InstaBox, Runloop or Vercel). Contact your chosen provider
+        directly for account or billing issues. See the <a href={at("/about")}>about page</a> for how airgap relates to
+        providers.
       </p>
     ),
   },
