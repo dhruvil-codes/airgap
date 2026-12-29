@@ -195,15 +195,17 @@ fn configured(config: &Config, name: &str) -> bool {
         "AIRGAP_SSH_HOST" => config.ssh_host.is_some(),
         "AIRGAP_SSH_PORT" => config.ssh_port.is_some(),
         "AIRGAP_SSH_KEY" => config.ssh_key.is_some(),
+        "AIRGAP_DOCKER_RUNTIME" => config.docker_runtime.is_some(),
         _ => false,
     }
 }
 
 /// Settings that belong with a saved key or server. Setup writes most of them back, so losing
 /// one here would replace the saved value with a default.
-const SAVED_OPTIONS: [&str; 17] = [
+const SAVED_OPTIONS: [&str; 18] = [
     "AIRGAP_BLAXEL_IMAGE",
     "AIRGAP_BLAXEL_REGION",
+    "AIRGAP_DOCKER_RUNTIME",
     "AIRGAP_E2B_TEMPLATE",
     "AIRGAP_INSTABOX_TEMPLATE",
     "AIRGAP_SSH_KEY",
@@ -580,9 +582,16 @@ mod tests {
         let config = run(Backend::InstaBox, &mine, &instabox);
         assert_eq!(config.instabox_template, "sn_mine");
 
-        let ssh = [("AIRGAP_SSH_HOST", "box"), ("AIRGAP_SSH_MODE", "direct")];
+        let ssh = [
+            ("AIRGAP_SSH_HOST", "box"),
+            ("AIRGAP_SSH_MODE", "direct"),
+            ("AIRGAP_DOCKER_RUNTIME", "runsc"),
+        ];
         let config = run(Backend::Ssh, &[], &ssh);
         assert_eq!(config.ssh_mode, crate::backend::ssh::SshMode::Direct);
+        assert_eq!(config.docker_runtime.as_deref(), Some("runsc"));
+        let config = run(Backend::Ssh, &[("AIRGAP_DOCKER_RUNTIME", "kata")], &ssh);
+        assert_eq!(config.docker_runtime.as_deref(), Some("kata"));
     }
 
     #[test]

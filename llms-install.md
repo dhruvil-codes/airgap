@@ -45,6 +45,8 @@ If they have no preference and `docker version` shows a running server, suggest 
 
 ## Step 3A: Run setup
 
+Setup configures Antigravity, Claude Code, Codex, Cursor, Factory, Gemini CLI, OpenCode and VS Code. If the user is in Cline, Windsurf or another MCP client, skip to [Other MCP clients](#other-mcp-clients) instead, then go to Step 4.
+
 **Docker, Podman or Apple container.** No key is needed, so you can run this yourself after the user agrees. It changes their editor settings:
 
 ```sh
@@ -70,6 +72,8 @@ Setup finds the installed editors. To choose one, add its flag: `--antigravity`,
 Now go to Step 4.
 
 ## Step 3B: Run setup on version 0.4.0
+
+Setup configures Antigravity, Claude Code, Codex, Cursor, Factory, Gemini CLI, OpenCode and VS Code. If the user is in Cline, Windsurf or another MCP client, skip to [Other MCP clients](#other-mcp-clients) instead, then go to Step 4.
 
 For Docker, run this after the user agrees:
 
