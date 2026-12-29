@@ -6,7 +6,7 @@ airgap is an open-source Rust MCP server. It runs your AI coding agent's install
 
 This package is a small launcher. On first run it downloads the prebuilt airgap binary for your platform from [GitHub Releases](https://github.com/dhruvil-codes/airgap/releases), checks its SHA-256 checksum and version, and caches it.
 
-The npm package and airgap binary are versioned separately. This release of the launcher installs airgap 0.4.0, as recorded in `airgapVersion` in `package.json`.
+The npm package and airgap binary are versioned separately. This release of the launcher installs airgap 0.4.1, as recorded in `airgapVersion` in `package.json`.
 
 ## Set it up
 
@@ -41,7 +41,7 @@ See [how to choose a provider](https://github.com/dhruvil-codes/airgap#choose-or
 }
 ```
 
-This example uses Docker on your computer and needs no account. For a cloud provider, set `AIRGAP_SANDBOX_BACKEND` to its name and add its API key. airgap 0.4.0 also needs `GMI_MAAS_API_KEY` to verify pull requests. See [supported providers](https://github.com/dhruvil-codes/airgap#supported-providers).
+This example uses Docker on your computer and needs no account. For a cloud provider, set `AIRGAP_SANDBOX_BACKEND` to its name and add its API key. See [supported providers](https://github.com/dhruvil-codes/airgap#supported-providers).
 
 With no arguments the launcher runs `airgap --mcp` when either stdin or stdout is redirected. In a terminal it starts `airgap` directly so builds with OpenTUI can show the command menu. Explicit arguments pass through unchanged:
 

@@ -128,7 +128,7 @@ airgap doesn't sell compute or add a fee. You use your own account with the prov
 | <img src="docs/assets/logos/daytona.png" alt="Daytona logo" width="36" height="36"> | [**Daytona**](https://www.daytona.io)<br>`daytona` | Runs a Daytona snapshot in a cloud sandbox. Can block internet access, limit it, or cut it off after setup. |
 | <img src="docs/assets/logos/e2b.png" alt="E2B logo" width="36" height="36"> | [**E2B**](https://e2b.dev)<br>`e2b` | Runs an E2B template in a Firecracker microVM. Can block internet access, limit it, or cut it off after setup. |
 | <img src="docs/assets/logos/agentbox.png" alt="GMI AgentBox logo" width="36" height="36"> | [**GMI AgentBox**](https://www.gmicloud.ai)<br>`agentbox` | Runs any container image in a cloud microVM, in three machine sizes. No network controls. |
-| <img src="docs/assets/logos/instabox.png" alt="InstaBox logo" width="36" height="36"> | [**InstaBox**](https://instabox.sh)<br>`instabox` | Runs a template or saved snapshot in a Firecracker microVM. Can block internet access, limit it, or cut it off after setup. Not in 0.4.0. |
+| <img src="docs/assets/logos/instabox.png" alt="InstaBox logo" width="36" height="36"> | [**InstaBox**](https://instabox.sh)<br>`instabox` | Runs a template or saved snapshot in a Firecracker microVM. Can block internet access, limit it, or cut it off after setup. |
 | <img src="docs/assets/logos/runloop.png" alt="Runloop logo" width="36" height="36"> | [**Runloop**](https://runloop.ai)<br>`runloop` | Runs a blueprint in a cloud devbox. Can block or limit internet access. |
 | <img src="docs/assets/logos/vercel.png" alt="Vercel Sandbox logo" width="36" height="36"> | [**Vercel Sandbox**](https://vercel.com/docs/sandbox)<br>`vercel` | Runs a Vercel image in a cloud microVM. Can block internet access, limit it, or cut it off after setup. |
 
@@ -227,25 +227,6 @@ To skip the list, name the provider:
 | Your own server | `npx -y airgap-mcp setup --provider ssh` | Docker on the server and SSH login with a key. Use a server that holds nothing else you care about. |
 
 To switch, run the command for the new provider. You can go back later without entering your key again.
-
-> [!IMPORTANT]
-> Version 0.4.0, the current npm release, doesn't have the provider list, `--provider` or InstaBox. They come with the next release. Until then, set the provider and key first:
->
-> ```sh
-> export AIRGAP_SANDBOX_BACKEND="e2b"
-> export E2B_API_KEY="your-key"
-> npx -y airgap-mcp setup
-> ```
->
-> In Windows PowerShell:
->
-> ```powershell
-> $env:AIRGAP_SANDBOX_BACKEND = "e2b"
-> $env:E2B_API_KEY = "your-key"
-> npx -y airgap-mcp setup
-> ```
->
-> Use the short name from [Supported providers](#supported-providers) and the key name from the [backend reference](docs/reference.md#sandbox-backends). Version 0.4.0 uses GMI AgentBox if you don't set `AIRGAP_SANDBOX_BACKEND`, and it needs `GMI_MAAS_API_KEY` to verify pull requests.
 
 ### Use it in scripts
 
@@ -418,12 +399,10 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: dhruvil-codes/airgap@v0.4.0
-        with:
-          maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}
+      - uses: dhruvil-codes/airgap@v0.4.1
 ```
 
-Version 0.4.0 of the action needs the `maas-api-key` secret. It becomes optional in the next release. [All action options](docs/github-action.md)
+No secrets are required for the default setup: the action runs Docker on the runner and checks PR text with local rules. Pass `maas-api-key` for model-based prompt-injection checks, or `agentbox-api-key` / `e2b-api-key` for a cloud microVM. [All action options](docs/github-action.md)
 
 ## Security
 
@@ -447,7 +426,7 @@ Yes. airgap is open source and never charges you. Docker, Podman and Apple conta
 
 Not to run code with Docker, Podman or Apple container, and not for the built-in scanners. A cloud provider needs its own key.
 
-You need a GMI key for only two things: using GMI AgentBox, and the AI code review (`airgap_audit_repo`). Version 0.4.0 also needs one to verify pull requests. The next release removes that.
+You need a GMI key for only two things: using GMI AgentBox, and the AI code review (`airgap_audit_repo`). `GMI_MAAS_API_KEY` is optional for model-based prompt-injection checks.
 
 ### Which provider should I pick?
 

@@ -21,7 +21,7 @@ npx -y airgap-mcp setup --help
 ```
 
 - Node.js must be version 18 or newer. If the user has no Node.js, see [Without Node.js](#without-nodejs).
-- If the help text lists `--provider`, follow Step 3A. If it does not, the user has version 0.4.0 or older, so follow Step 3B.
+- If the help text does not list `--provider`, the user has an older cached binary (0.4.0 or earlier); run `npx -y airgap-mcp@latest setup --help` or update airgap before continuing.
 
 ## Step 2: Ask where code should run
 
@@ -37,13 +37,13 @@ Ask one question: "Where should airgap run your code?" Offer these choices:
 | Daytona | `daytona` | `DAYTONA_API_KEY` from https://app.daytona.io/dashboard/keys |
 | E2B | `e2b` | `E2B_API_KEY` from https://e2b.dev/dashboard?tab=keys |
 | GMI AgentBox | `agentbox` | `GMI_AGENTBOX_API_KEY`, a compute key from https://console.gmicloud.ai |
-| InstaBox (newer than 0.4.0 only) | `instabox` | `INSTABOX_API_KEY` from https://instabox.sh with the `machines:write` and `machines:delete` scopes. Being signed in to the InstaBox CLI is not enough. |
+| InstaBox | `instabox` | `INSTABOX_API_KEY` from https://instabox.sh with the `machines:write` and `machines:delete` scopes. Being signed in to the InstaBox CLI is not enough. |
 | Runloop | `runloop` | `RUNLOOP_API_KEY` from https://platform.runloop.ai |
 | Vercel Sandbox | `vercel` | `VERCEL_TOKEN` from https://vercel.com/account/tokens, plus `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID` |
 
 If they have no preference and `docker version` shows a running server, suggest Docker. Tell them that containers share the computer's kernel and that a cloud provider is more separate. Cloud providers bill the user's own account.
 
-## Step 3A: Run setup
+## Step 3: Run setup
 
 Setup configures Antigravity, Claude Code, Codex, Cursor, Factory, Gemini CLI, OpenCode and VS Code. If the user is in Cline, Windsurf or another MCP client, skip to [Other MCP clients](#other-mcp-clients) instead, then go to Step 4.
 
@@ -71,44 +71,12 @@ Setup finds the installed editors. To choose one, add its flag: `--antigravity`,
 
 Now go to Step 4.
 
-## Step 3B: Run setup on version 0.4.0
-
-Setup configures Antigravity, Claude Code, Codex, Cursor, Factory, Gemini CLI, OpenCode and VS Code. If the user is in Cline, Windsurf or another MCP client, skip to [Other MCP clients](#other-mcp-clients) instead, then go to Step 4.
-
-For Docker, run this after the user agrees:
-
-```sh
-npx -y airgap-mcp setup --local --yes
-```
-
-For any other provider except InstaBox, ask the user to put their own values into these lines and run them in their own terminal.
-
-macOS or Linux:
-
-```sh
-export AIRGAP_SANDBOX_BACKEND="e2b"
-export E2B_API_KEY="their-key"
-npx -y airgap-mcp setup
-```
-
-Windows PowerShell:
-
-```powershell
-$env:AIRGAP_SANDBOX_BACKEND = "e2b"
-$env:E2B_API_KEY = "their-key"
-npx -y airgap-mcp setup
-```
-
-Use the provider name and key name from the table in Step 2. For `podman` and `apple`, leave out the key line. For `ssh`, set `AIRGAP_SSH_HOST` to `user@host` instead of a key. Version 0.4.0 does not check the key and uses GMI AgentBox if `AIRGAP_SANDBOX_BACKEND` is missing. It also needs `GMI_MAAS_API_KEY` to verify pull requests.
-
 ## Step 4: Restart and test
 
 1. Ask the user to restart their editor or agent. New MCP tools usually do not appear until they do. Tell them to come back and say "continue the airgap setup".
 2. Call `airgap_config_check`. You want `sandbox_ready: true`. If it is `false`, do what `next_step` says when that field is present. Otherwise run `npx -y airgap-mcp doctor --offline`.
 3. Call `airgap_sandbox_run` with `{"command": "echo hello"}`. On a cloud provider this starts a short run on the user's account.
 4. Show the user the output, the exit code and the provider that ran it.
-
-On version 0.4.0, `doctor` reads only the terminal's environment, not the settings setup saved. If the two disagree, trust `airgap_config_check`.
 
 Then tell them they can say things like "use airgap to run the tests" or "use airgap to verify this pull request".
 
