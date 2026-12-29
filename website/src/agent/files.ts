@@ -366,7 +366,7 @@ export function ardCatalog() {
         `${O}/.well-known/agent-card.json`,
         "A2A agent that answers questions about airgap from its docs.",
         ["answer-airgap-questions", "route-to-airgap-tool", "install-and-setup"],
-        ["which airgap tool tests a local patch", "what does airgap send to GMI Cloud"],
+        ["which airgap tool tests a local patch", "what does airgap send to cloud providers"],
       ),
       entry(
         "airgap-website-api",
@@ -397,7 +397,7 @@ export function sandboxServerCard() {
     $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
     name: SITE.registryName,
     title: "airgap",
-    description: "Free MCP server: your coding agent's installs, builds and tests run on a selected backend, including GMI AgentBox microVMs.",
+    description: "Free MCP server: your coding agent's installs, builds and tests run in the sandbox backend you choose.",
     websiteUrl: O,
     icons: [
       { src: `${O}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
@@ -410,7 +410,11 @@ export function sandboxServerCard() {
         transports: { stdio: { command: "airgap", args: ["--mcp"] }, streamableHttp: "airgap serve --port 8080 (self-hosted, POST /mcp)" },
         install: Object.fromEntries(INSTALL_COMMANDS.map((i) => [i.platform, i.command])),
         tools: TOOLS.map((t) => ({ name: t.name, description: t.summary })),
-        credentials: ["GMI_AGENTBOX_API_KEY", "GMI_MAAS_API_KEY", "GITHUB_TOKEN (optional)"],
+        credentials: [
+          "Selected provider key (e.g. E2B_API_KEY, DAYTONA_API_KEY, INSTABOX_API_KEY, GMI_AGENTBOX_API_KEY; none for local Docker, Podman or Apple container)",
+          "GMI_MAAS_API_KEY (optional for model-based injection scans; required for airgap_audit_repo)",
+          "GITHUB_TOKEN (optional)",
+        ],
       },
     },
   };

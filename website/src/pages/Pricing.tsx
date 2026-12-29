@@ -24,8 +24,9 @@ const SECTIONS: DocSection[] = [
           Local security tools ({c("airgap_audit_supply")}, local heuristics in {c("airgap_scan_injection")}, and{" "}
           {c("airgap_redact_secrets")}) and the optional local Docker container trial mode (
           {c("AIRGAP_SANDBOX_BACKEND=docker")}) cost <strong>$0</strong> with no cloud API keys. When you run cloud
-          microVMs, your provider bills compute to your own GMI Cloud AgentBox v2 or E2B account. Provider plan fees,
-          model usage and taxes are separate.
+          sandboxes, the provider you choose (such as E2B, Daytona, Blaxel, InstaBox, Runloop, Vercel Sandbox or GMI
+          Cloud AgentBox) bills compute directly to your own account. Provider plan fees, model usage and taxes are
+          separate.
         </p>
         <Cmd>{`npx -y airgap-mcp setup --yes`}</Cmd>
       </>
@@ -165,8 +166,8 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          Install airgap, test local secret redaction and manifest auditing immediately with zero keys, or add an E2B or
-          GMI Cloud key when you want disposable remote microVMs.
+          Install airgap, test local secret redaction and manifest auditing immediately with zero keys, or add a key for
+          any supported cloud provider when you want disposable remote microVMs.
         </p>
         <Cmd>{`# Install and register with Claude Code, Cursor, VS Code, or Factory Droid\nnpx -y airgap-mcp setup --yes\n\n# Check installed tools and active backend\nnpx -y airgap-mcp doctor --offline`}</Cmd>
         <p>

@@ -63,11 +63,12 @@ const SECTIONS: DocSection[] = [
       <>
         <p>
           The {c("airgap")} binary has no telemetry and does not contact this website. It talks only to the providers you
-          configure: GMI Cloud AgentBox for sandboxes, GMI MaaS for inference, and GitHub when you verify a pull request.
+          configure: the sandbox backend you choose, GMI MaaS when model inference is enabled, OSV when advisory lookups
+          are enabled, and GitHub when you verify a pull request.
         </p>
         <p>
           Only what you or your agent pass in a tool call leaves your machine: the files, the command, and text sent for
-          injection scans or audits. That data is processed by GMI Cloud under your agreement with them. Setup stores
+          injection scans or audits. Remote providers process that data under your agreement with them. Setup stores
           discovered keys only in user-level editor configs, never in workspace files.
         </p>
       </>

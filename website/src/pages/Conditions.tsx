@@ -10,12 +10,13 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          When a tool call runs in a sandbox, the files and commands in that call are sent to GMI Cloud and executed on
-          its infrastructure. Text sent for injection scans or repo audits is sent to GMI MaaS for inference.
+          When a tool call runs on a cloud backend, the files and commands in that call are sent to the sandbox provider
+          you selected and executed on its infrastructure. Text sent for model-based injection scans or repo audits is
+          sent to GMI MaaS for inference.
         </p>
         <p>
-          Do not send files you are not allowed to share with GMI Cloud. airgap only uploads what is passed explicitly in a
-          call, but it cannot decide for you what is safe to pass.
+          Do not send files you are not allowed to share with your selected provider. airgap only uploads what is passed
+          explicitly in a call, but it cannot decide for you what is safe to pass.
         </p>
       </>
     ),
@@ -37,13 +38,15 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          You supply your own GMI keys. Use a compute-scoped {c("GMI_AGENTBOX_API_KEY")} for sandboxes and a separate{" "}
+          You supply your own provider credentials (none are required for local Docker, Podman or Apple container). When
+          using GMI Cloud, use a compute-scoped {c("GMI_AGENTBOX_API_KEY")} for sandboxes and a separate{" "}
           {c("GMI_MAAS_API_KEY")} for inference where you can. Setup writes keys only to user-level editor configs, never
           to workspace files.
         </p>
         <p>
-          Sandbox time and inference are billed to your GMI account. airgap caps concurrency at four sandbox jobs and four
-          inference requests, and commands at 1800 s, but you are responsible for the cost of the work you start.
+          Cloud sandbox time and model inference are billed to your own provider accounts. airgap caps concurrency at
+          four sandbox jobs and four inference requests, and commands at 1800 s, but you are responsible for the cost of
+          the work you start.
         </p>
       </>
     ),
@@ -67,8 +70,8 @@ const SECTIONS: DocSection[] = [
         <p>Use airgap only for work you are authorized to do. Do not use it to:</p>
         <ul>
           <li>attack, scan or exploit systems you do not own or have permission to test;</li>
-          <li>run malware, mine cryptocurrency or abuse GMI Cloud resources;</li>
-          <li>process data in breach of the law or of GMI Cloud's own terms.</li>
+          <li>run malware, mine cryptocurrency or abuse any sandbox or inference provider's resources;</li>
+          <li>process data in breach of the law or of your chosen provider's terms.</li>
         </ul>
         <p>{c("airgap_audit_repo")} is a defensive, static review. It is not a penetration testing tool.</p>
       </>

@@ -245,7 +245,7 @@ export function BentoSection() {
         badge="The problem & the fix"
         title="Your agent runs untrusted code."
         muted="Keep it off your machine."
-        lead="Every install, build and test runs inside a disposable Linux microVM on GMI Cloud, away from your SSH keys and cloud tokens."
+        lead="Every install, build and test runs in the sandbox backend you choose, away from your SSH keys and cloud tokens."
       />
 
       <div className="bento">

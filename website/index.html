@@ -103,12 +103,12 @@
               "https://sagargupta.online/awesome-mcp-servers/?q=airgap"
             ],
             "featureList": [
-              "Disposable remote Linux microVM execution on GMI AgentBox v2",
-              "PR verification checks the title and body for prompt injection via GMI MaaS",
+              "Disposable sandbox execution on 11 selectable backends (Docker, Podman, Apple container, SSH, Blaxel, Daytona, E2B, GMI AgentBox, InstaBox, Runloop, Vercel Sandbox)",
+              "PR verification checks the title and body for prompt injection with local rules and an optional GMI MaaS model scan",
               "Supply-chain manifest auditing for npm, Python, and Cargo",
               "Local secret and API key redaction in terminal logs",
               "Unified git diff and PR patch verification",
-              "Native MCP stdio support for Claude Code, Cursor, VS Code and Factory Droid",
+              "Native MCP stdio support for Claude Code, Cursor, VS Code, Factory Droid, Codex, OpenCode and other MCP clients",
               "Cross-platform npx launcher with automatic binary checksum verification"
             ],
             "downloadUrl": "https://github.com/dhruvil-codes/airgap/releases",
@@ -127,7 +127,7 @@
                 "name": "Is it really air-gapped?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. The name describes the boundary around your machine. GMI sandboxes have outbound internet, and files you send leave your computer. Provider isolation, network policy, account permissions and image trust are still part of the security boundary."
+                  "text": "No. The name describes the boundary around your machine. Sandboxes have outbound internet by default unless you choose a backend that supports network: none or an allowlist, and files sent to remote backends leave your computer. Provider isolation, network policy, account permissions and image trust are still part of the security boundary."
                 }
               },
               {
@@ -143,7 +143,7 @@
                 "name": "Is airgap an offline or self-hosted air-gap tool?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. airgap sends the files and command your agent passes to a fresh cloud microVM on GMI Cloud AgentBox v2 (or E2B), runs it there and deletes the VM. The VM has outbound internet. The name refers to the gap between untrusted code and your own machine."
+                  "text": "No. Outbound network access is open by default, though Docker, Podman and several cloud providers can block or limit egress per run. Model calls and dependency lookups are separate. Hosting the MCP server yourself does not make a cloud backend local."
                 }
               },
               {
@@ -167,7 +167,7 @@
                 "name": "What do I need to run it?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "The airgap binary and a GMI Cloud account. Sandboxes need a compute-scoped AgentBox key; injection scans and repo audits need an inference key. Local scanners and tool discovery work with no credentials at all."
+                  "text": "Local scans and tool discovery need no credentials. Local Docker, Podman and Apple container need only that runtime installed. Cloud backends need a key for the provider you choose. Repository audits need a GMI MaaS key; PR verification uses local rules by default and adds a model scan if a GMI MaaS key is set."
                 }
               },
               {
@@ -175,7 +175,7 @@
                 "name": "Which agents does it work with?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "airgap setup configures Claude Code, Cursor, VS Code and Factory Droid. Any other stdio MCP client, Windsurf included, can use the JSON config. airgap serve exposes the same tools over HTTP for hosted or shared setups."
+                  "text": "airgap setup configures Antigravity, Claude Code, Codex, Cursor, Factory Droid, OpenCode and VS Code. Any other stdio MCP client, such as Cline or Windsurf, can use the JSON config. airgap serve exposes the same tools over HTTP for hosted or shared setups."
                 }
               },
               {
@@ -183,7 +183,7 @@
                 "name": "Is this an official GMI Cloud product?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. airgap is an independent open-source project by Dhruvil Mistry that uses GMI Cloud AgentBox v2 for sandboxes and GMI MaaS for inference."
+                  "text": "No. airgap is an independent open-source project by Dhruvil Mistry. GMI Cloud AgentBox is one of 11 supported sandbox backends, and GMI MaaS is optional for model-based injection scans and used for repository audits."
                 }
               },
               {
@@ -191,7 +191,7 @@
                 "name": "How is airgap different from running Docker on my laptop?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Local Docker shares your host kernel, mounts local sockets or volumes, requires a heavy background daemon (Docker Desktop), and still risks host contamination if a container escapes. airgap executes commands in single-use disposable Linux microVMs on GMI Cloud—zero local Docker required, zero host resource overhead, and the sandbox is destroyed immediately when done."
+                  "text": "You choose. Cloud providers run commands in remote sandboxes with separate kernels and no local Docker required. Local Docker runs containers on your computer with a shared kernel by default. In every mode, airgap uploads an explicit snapshot instead of mounting your working directory and cleans up when the run ends."
                 }
               },
               {
@@ -199,7 +199,7 @@
                 "name": "Does airgap require Docker or local virtual machines installed?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. airgap requires zero local Docker daemons, zero local VMs, and zero local container runtimes. It is a single, zero-dependency native Rust binary (or runnable directly via 'npx -y airgap-mcp')."
+                  "text": "No for cloud backends: airgap is a single native Rust binary (or runnable via 'npx -y airgap-mcp') and needs no local Docker daemon or VM. Local backends require the runtime you pick, such as Docker, Podman or Apple's container CLI."
                 }
               },
               {

@@ -109,7 +109,7 @@ export const SETUP_CLIENTS: SetupClient[] = [
 export const FAQ: { q: string; a: string }[] = [
   {
     q: "Is it really air-gapped?",
-    a: "No. The name describes the boundary around your machine. GMI sandboxes have outbound internet, and files you send leave your computer. Provider isolation, network policy, account permissions and image trust are still part of the security boundary.",
+    a: "No. The name describes the boundary around your machine. Sandboxes have outbound internet by default unless you choose a backend that supports network: none or an allowlist, and files sent to remote backends leave your computer. Provider isolation, network policy, account permissions and image trust are still part of the security boundary.",
   },
   {
     q: "What leaves my machine?",
@@ -117,7 +117,7 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "Is airgap an offline or self-hosted air-gap tool?",
-    a: "GMI AgentBox allows outbound traffic. Local Docker and Podman can disable networking for a command. Model calls and dependency lookups are separate. Hosting the MCP server yourself does not make a cloud backend local.",
+    a: "No. Outbound network access is open by default, though Docker, Podman and several cloud providers can block or limit egress per run. Model calls and dependency lookups are separate. Hosting the MCP server yourself does not make a cloud backend local.",
   },
   {
     q: "Is airgap related to Airgap Networks or Zscaler?",
@@ -129,15 +129,15 @@ export const FAQ: { q: string; a: string }[] = [
   },
   {
     q: "What do I need to run it?",
-    a: "Local scans and tool discovery need no credentials. AgentBox needs a compute key. PR verification and repository audits also need a GMI MaaS key. Local Docker and Podman need a running engine.",
+    a: "Local scans and tool discovery need no credentials. Local Docker, Podman and Apple container need only that runtime installed. Cloud backends need a key for the provider you choose. Repository audits need a GMI MaaS key; PR verification uses local rules by default and adds a model scan if a GMI MaaS key is set.",
   },
   {
     q: "Which agents does it work with?",
-    a: "airgap setup configures Claude Code, Cursor, VS Code and Factory Droid. Any other stdio MCP client, Windsurf included, can use the JSON config. airgap serve exposes the same tools over HTTP for hosted or shared setups.",
+    a: "airgap setup configures Antigravity, Claude Code, Codex, Cursor, Factory Droid, OpenCode and VS Code. Any other stdio MCP client, such as Cline or Windsurf, can use the JSON config. airgap serve exposes the same tools over HTTP for hosted or shared setups.",
   },
   {
     q: "Is this an official GMI Cloud product?",
-    a: "No. airgap is an independent open-source project by Dhruvil Mistry that uses GMI Cloud AgentBox v2 for sandboxes and GMI MaaS for inference.",
+    a: "No. airgap is an independent open-source project by Dhruvil Mistry. GMI Cloud AgentBox is one of 11 supported sandbox backends, and GMI MaaS is optional for model-based injection scans and used for repository audits.",
   },
   {
     q: "How is airgap different from running Docker on my laptop?",

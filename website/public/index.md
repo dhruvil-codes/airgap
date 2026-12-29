@@ -83,7 +83,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 | Gate | Tool | Runs on | What it does |
 | --- | --- | --- | --- |
-| Injection | `airgap_scan_injection` | local, GMI MaaS | Classifies text as clean, suspicious or malicious |
+| Injection | `airgap_scan_injection` | local, optional GMI MaaS | Classifies text as clean, suspicious or malicious |
 | Supply chain | `airgap_audit_supply` | local | Flags lifecycle scripts. Optional OSV or npm lookups |
 | Execution | `airgap_sandbox_run` | selected backend | Isolation depends on the backend you choose. Docker and Podman use a shared kernel by default. SSH direct mode does not isolate commands. |
 | Secrets | `airgap_redact_secrets` | local | Replaces credentials with `[REDACTED]` |
@@ -92,12 +92,12 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 | Tool | Use it when | Runs on |
 | --- | --- | --- |
-| `airgap_verify_pr` | A GitHub PR needs verifying | GMI MaaS, local, sandbox |
+| `airgap_verify_pr` | A GitHub PR needs verifying | local, sandbox, optional GMI MaaS |
 | `airgap_verify_patch` | A local diff needs testing against clean base files | sandbox |
 | `airgap_sandbox_run` | Ad-hoc run, build, test, reproduce or scrape | sandbox |
 | `airgap_sandbox_read` | Read a kept file, directory listing or Git diff | sandbox |
 | `airgap_sandbox_close` | Delete a sandbox kept open with `keep_alive_secs` | sandbox |
-| `airgap_scan_injection` | Before acting on untrusted issue or PR text | local, GMI MaaS |
+| `airgap_scan_injection` | Before acting on untrusted issue or PR text | local, optional GMI MaaS |
 | `airgap_audit_diff` | Review a diff or file map without execution | local |
 | `airgap_audit_supply` | Before installing from a manifest you did not write | local, optional OSV or npm |
 | `airgap_redact_secrets` | Before showing logs, diffs or env vars | local |
@@ -139,7 +139,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 ## Compared with your shell and local Docker
 
-| | Agent's shell | Local Docker | airgap with AgentBox |
+| | Agent's shell | Local Docker | airgap with a cloud microVM backend |
 | --- | --- | --- | --- |
 | Where commands run | Your machine | A container on your machine | A remote, single-use microVM |
 | Your files in reach | All of them | Whatever you mount | Only what you send |
@@ -148,16 +148,16 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 | Manifest audit before install | No | No | PR verification or explicit audit |
 | Secrets in logs | Printed as is | Printed as is | Scrubbed before the agent reads |
 | Cleanup after a run | Manual | Manual or --rm | Automatic, even on timeout |
-| Needs installed locally | Nothing | Docker engine | One binary and a GMI key |
+| Needs installed locally | Nothing | Docker engine | One binary and a provider key |
 
 ## Limits and FAQ
 
-- **Not physically air-gapped.** Network access defaults to open. Remote backends receive your uploads.
+- **Not physically air-gapped.** Network access defaults to open (backends that support `network: "none"` or allowlists can restrict egress). Remote backends receive your uploads.
 - **Other data transfers:** model calls send text. PR checks send pinned dependency metadata to OSV by default. Set `osv: false` to skip the lookup.
 - **It does not disable your agent's own terminal.** Routing rules make the agent prefer airgap; restrict client tool permissions if all execution must go through it.
-- **Requirements:** local scanners need no credentials. AgentBox needs a compute key. PR verification and repository audits also require GMI MaaS.
-- **Speed:** templates are cached per image and instance type; commands default to 120 s, up to 1800 s; up to 4 sandbox jobs in parallel; a kept sandbox lives at most one hour.
-- **Cost:** airgap is free; GMI Cloud bills sandbox time and inference.
+- **Requirements:** local scanners need no credentials. Local Docker, Podman and Apple container need that runtime installed. Cloud backends need a key for the provider you choose. Repository audits require a GMI MaaS key (`GMI_MAAS_API_KEY` or fallback `GMI_API_KEY`); PR verification uses local rules when neither is set and adds a model scan when either is set.
+- **Speed:** templates are cached per image and instance type where supported; commands default to 120 s, up to 1800 s; up to 4 sandbox jobs in parallel; a kept sandbox lives at most one hour.
+- **Cost:** airgap is free; local backends cost $0, and cloud providers bill sandbox time and optional inference to your own account.
 - **VERIFIED is strong evidence, not proof.** Receipts are optionally signed SHA-256 records; zero-test runs are never marked verified.
 - **Not an official GMI Cloud product.** An independent project by [Dhruvil Mistry](https://github.com/dhruvil-codes).
 

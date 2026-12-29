@@ -125,15 +125,16 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         </p>
         <ol>
           <li>
-            <strong>Prompt-injection scan:</strong> Redacts the PR title and body, then sends them to GMI MaaS before any
-            compute starts. Malicious instructions stop the run immediately.
+            <strong>Prompt-injection scan:</strong> Checks the PR title and body with local rules before any compute starts.
+            Without a MaaS key, local rules only warn; they do not block execution. When {c("GMI_MAAS_API_KEY")} or fallback{" "}
+            {c("GMI_API_KEY")} is set, a GMI MaaS model scan also runs and stops the run if it returns {c("malicious")}.
           </li>
           <li>
             <strong>Supply-chain audit:</strong> Inspects changed {c("package.json")}, {c("requirements.txt")}, and{" "}
             {c("Cargo.toml")} files locally for lifecycle hooks and alternate package sources.
           </li>
           <li>
-            <strong>SHA-pinned remote clone:</strong> Launches a disposable GMI AgentBox v2 microVM and shallow-clones the
+            <strong>SHA-pinned sandbox clone:</strong> Launches a disposable sandbox on your configured backend and shallow-clones the
             exact PR head commit SHA (so the branch cannot change mid-run). {c("GITHUB_TOKEN")}, if configured, stays on your
             host and is never forwarded as a sandbox environment variable.
           </li>
@@ -179,9 +180,10 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           A run with zero tests is never marked verified.
         </p>
         <p>
-          <strong>Credentials and caveats:</strong> {c("airgap_verify_pr")} requires both a compute-scoped{" "}
-          {c("GMI_AGENTBOX_API_KEY")} and an inference {c("GMI_MAAS_API_KEY")} (plus optional {c("GITHUB_TOKEN")} for private
-          repos or higher GitHub rate limits). Remember that hostile tests can forge stdout or exit codes, and receipts are
+          <strong>Credentials and caveats:</strong> {c("airgap_verify_pr")} requires a configured sandbox backend (local
+          Docker/Podman/Apple container with no key, or a cloud provider key such as {c("E2B_API_KEY")} or{" "}
+          {c("GMI_AGENTBOX_API_KEY")}). {c("GMI_MAAS_API_KEY")} is optional for model-based prompt-injection checks, and{" "}
+          {c("GITHUB_TOKEN")} is optional for private repos or higher GitHub rate limits. Remember that hostile tests can forge stdout or exit codes, and receipts are
           optionally signed SHA-256 integrity records rather than provider-signed attestations. See{" "}
           <a href={at(guidePath("supply-chain-hardening"))}>Blocking malicious install scripts</a> and{" "}
           <a href={at("/docs#tools")}>the full tool reference</a>.
@@ -296,7 +298,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <p>
           <strong>Short answer:</strong> Use {c("airgap_sandbox_run")} for any ad-hoc test run, build, bug reproduction, or
           script you do not want executing on your laptop. airgap uploads only the files you pass into {c("/workspace")}{" "}
-          inside a fresh Linux microVM on GMI AgentBox v2, runs the command, scrubs secrets from stdout and stderr, and
+          inside a fresh sandbox on your configured backend, runs the command, scrubs secrets from stdout and stderr, and
           deletes the sandbox on exit.
         </p>
         <Prompt>use airgap and run the tests</Prompt>
@@ -343,8 +345,9 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
           ]}
         />
         <p>
-          <strong>Credentials and concurrency:</strong> {c("airgap_sandbox_run")} needs only {c("GMI_AGENTBOX_API_KEY")}. Up
-          to 4 sandbox jobs run in parallel per server process. For why a remote microVM isolates better than local Docker,
+          <strong>Credentials and concurrency:</strong> {c("airgap_sandbox_run")} needs only the credentials for your chosen
+          sandbox backend (no key for local Docker, Podman or Apple container). Up to 4 sandbox jobs run in parallel per
+          server process. For why a remote microVM isolates better than local Docker,
           read <a href={at(guidePath("docker-vs-microvm"))}>microVM vs container</a>.
         </p>
       </>
@@ -525,7 +528,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
       <>
         <p>
           <strong>Short answer:</strong> {c("airgap_audit_repo")} runs a defensive, static security review of a repository
-          snapshot across six structured phases using a disposable GMI AgentBox microVM and GMI MaaS. Every reported finding
+          snapshot across six structured phases using your configured sandbox backend and GMI MaaS. Every reported finding
           must quote an exact file path and line from your snapshot; unmatched quotes are automatically downgraded to
           rejected hypotheses.
         </p>
@@ -576,7 +579,7 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
             ["Exploitation", "Never runs generated exploits, never generates attack scripts, never probes external targets"],
             ["Pre-upload scrubbing", "Audit source is heuristically scrubbed for secrets before upload and inference"],
             ["Quote verification", "confirmed_vulnerabilities means the exact file/line quote matched — not runtime exploitability"],
-            ["Credentials required", "Both GMI_AGENTBOX_API_KEY and GMI_MAAS_API_KEY"],
+            ["Credentials required", "A configured sandbox backend plus GMI_MAAS_API_KEY"],
             ["Size budget", "Snapshot up to 2000 files / 8 MiB; serialized inference envelope must fit 2 MiB"],
           ]}
         />
@@ -678,17 +681,17 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
 
         <h3>What crosses the boundary with airgap</h3>
         <p>
-          The AgentBox backend receives selected files and commands. A GitHub PR check also sends PR text
-          for classification and, by default, pinned dependency metadata to OSV. A plain{" "}
-          {c("airgap_sandbox_run")} does not perform those PR checks. A kept sandbox can retain files between calls.
-          See <a href={at(guidePath("can-coding-agents-read-env-files"))}>what the workspace study measured</a>.
+          A cloud sandbox backend receives your selected files and commands. A GitHub PR check also sends PR text
+          for model classification when {c("GMI_MAAS_API_KEY")} or fallback {c("GMI_API_KEY")} is set, and by default sends pinned dependency metadata
+          to OSV. A plain {c("airgap_sandbox_run")} does not perform those PR checks. A kept sandbox can retain files
+          between calls. See <a href={at(guidePath("can-coding-agents-read-env-files"))}>what the workspace study measured</a>.
         </p>
 
         <h3>Honest boundaries: what airgap is not</h3>
         <p>
-          airgap is not a physically air-gapped or offline environment. GMI sandboxes have outbound internet access (needed
-          for {c("npm")}, {c("pip")}, {c("cargo")}, and cloning GitHub PRs), and the files you explicitly pass leave your
-          machine. Provider isolation, network egress policy, account authorization, and base image trust remain part of the
+          airgap is not a physically air-gapped or offline environment. Sandboxes have outbound internet access by default
+          (needed for {c("npm")}, {c("pip")}, {c("cargo")}, and cloning GitHub PRs) unless you select a backend and pass{" "}
+          {c('network: "none"')} or an allowlist, and the files you explicitly pass to remote backends leave your machine. Provider isolation, network egress policy, account authorization, and base image trust remain part of the
           security boundary. Its {c("docker")} backend ({c("AIRGAP_SANDBOX_BACKEND=docker")}) shares your kernel like any
           local container. Kata and raw Firecracker are not selectable airgap backends. Check the{" "}
           <a href={at("/api/v1/backends")}>backend list</a> before choosing a deployment.
