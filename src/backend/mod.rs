@@ -28,7 +28,7 @@ pub const MAX_STREAM_BYTES: usize = 1024 * 1024;
 
 const AGENTBOX_IN_ORCHESTRATOR: &str = "GMI AgentBox sandbox steps run in gmi::agentbox";
 
-pub(crate) const NO_BACKEND: &str = "no sandbox backend is selected, and airgap does not guess when no provider key, or more than one, is set. Set AIRGAP_SANDBOX_BACKEND to docker, podman or apple (this computer), ssh (your own server), or agentbox, e2b, daytona, runloop, blaxel, vercel or instabox with that provider's API key. `npx -y airgap-mcp setup --local` selects Docker";
+pub(crate) const NO_BACKEND: &str = "no sandbox backend is selected, and airgap does not guess when no provider key, or more than one, is set. Run `npx -y airgap-mcp setup --provider <name>` in your own terminal, where <name> is docker, podman or apple (this computer), ssh (your own server), or agentbox, e2b, daytona, runloop, blaxel, vercel or instabox (cloud, with your API key). Or set AIRGAP_SANDBOX_BACKEND and that provider's key in this MCP server's env";
 
 /// A provider sandbox. Do not derive Debug: `token` is a credential.
 #[derive(Clone)]

@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env,
     fs::{self, OpenOptions},
     io::{self, IsTerminal, Write},
@@ -10,7 +10,10 @@ use anstream::{eprintln, println};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Map, Value};
 
-use crate::config::Config;
+use crate::{
+    config::{Backend, Config},
+    provider,
+};
 
 const BEGIN: &str = "<!-- airgap:begin -->";
 const END: &str = "<!-- airgap:end -->";
@@ -68,7 +71,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
 
 pub const STAR_LINE: &str = "⭐ Star airgap: github.com/dhruvil-codes/airgap";
 
-pub const HELP: &str = "Usage: airgap init|setup [--yes|-y] [--local] [--yolo-safe] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--codex] [--gemini] [--opencode] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nWithout editor flags, detect editors; prepare the default five if none are detected.\nSelected editors receive workspace configuration and user configuration where supported\n(Cursor, Claude Code, Factory Droid, Antigravity, Codex CLI, Gemini CLI, OpenCode).\nClaude Code is registered in ~/.claude.json only, and OpenCode in ~/.config/opencode/opencode.json.\nA keyless project file (.mcp.json or opencode.json) would override user-scope keys, so setup creates\none only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--local needs no API key: it checks that `docker version` reaches a daemon, then sets\nAIRGAP_SANDBOX_BACKEND=docker and writes no cloud keys. Containers share this machine's kernel.\n--yolo-safe is a preset that turns on hooks, the secret-file deny list, PostToolUse secret redaction\nand honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI)\nand prints every protection and file changed. Cannot be combined with --no-hook, --no-honeypot or --rules-only.\nHooks are installed by default (opt out with --no-hook; bypass a session with AIRGAP_HOOK_ALLOW=1):\n- Claude Code: ~/.claude/settings.json (PreToolUse + PostToolUse)\n- Factory Droid: ~/.factory/hooks.json (PreToolUse + PostToolUse)\n- Cursor: ~/.cursor/hooks.json (beforeShellExecution + beforeReadFile)\n- Codex CLI: ~/.codex/hooks.json (PreToolUse + PostToolUse)\n- Gemini CLI: ~/.gemini/settings.json (BeforeTool + AfterTool)\nHooks block host installs, builds, tests, canary reads and secret-file reads (.env, ~/.aws, ~/.ssh,\n*.pem, *.key and more; AIRGAP_HOOK_ALLOW_SECRET_READS=1 allows them), and redact honeytokens and\nhigh-confidence secrets from tool results. --claude-hook still selects Claude Code and its hooks.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap setup [--provider <name>] [--yes|-y] [--skip-check] [--local] [--yolo-safe] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--codex] [--gemini] [--opencode] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nIn a terminal, setup asks where commands should run, asks for that provider's key without showing it,\nchecks that the key works and then updates your editors.\n--provider <name> picks the provider: docker, podman or apple (this computer), ssh (your own server),\nor agentbox, blaxel, daytona, e2b, instabox, runloop or vercel (cloud, with your own API key).\n--yes asks nothing: the key must already be in the environment or saved by an earlier setup.\n--skip-check saves the provider without connecting to it first.\n`airgap init` does the same as `airgap setup`.\n\nWithout editor flags, detect editors; prepare the default five if none are detected.\nSelected editors receive workspace configuration and user configuration where supported\n(Cursor, Claude Code, Factory Droid, Antigravity, Codex CLI, Gemini CLI, OpenCode).\nClaude Code is registered in ~/.claude.json only, and OpenCode in ~/.config/opencode/opencode.json.\nA keyless project file (.mcp.json or opencode.json) would override user-scope keys, so setup creates\none only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--local is the same as --provider docker and needs no API key: it checks that `docker version` reaches a daemon, then sets\nAIRGAP_SANDBOX_BACKEND=docker and writes no cloud keys. Containers share this machine's kernel.\n--yolo-safe is a preset that turns on hooks, the secret-file deny list, PostToolUse secret redaction\nand honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI)\nand prints every protection and file changed. Cannot be combined with --no-hook, --no-honeypot or --rules-only.\nHooks are installed by default (opt out with --no-hook; bypass a session with AIRGAP_HOOK_ALLOW=1):\n- Claude Code: ~/.claude/settings.json (PreToolUse + PostToolUse)\n- Factory Droid: ~/.factory/hooks.json (PreToolUse + PostToolUse)\n- Cursor: ~/.cursor/hooks.json (beforeShellExecution + beforeReadFile)\n- Codex CLI: ~/.codex/hooks.json (PreToolUse + PostToolUse)\n- Gemini CLI: ~/.gemini/settings.json (BeforeTool + AfterTool)\nHooks block host installs, builds, tests, canary reads and secret-file reads (.env, ~/.aws, ~/.ssh,\n*.pem, *.key and more; AIRGAP_HOOK_ALLOW_SECRET_READS=1 allows them), and redact honeytokens and\nhigh-confidence secrets from tool results. --claude-hook still selects Claude Code and its hooks.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -119,6 +122,10 @@ pub struct Options {
     pub yolo_safe: bool,
     /// Configure the keyless Docker backend (`--local`).
     pub local: bool,
+    /// Provider named with `--provider`.
+    pub provider: Option<Backend>,
+    /// Save the provider without connecting to it first.
+    pub skip_check: bool,
     pub editors: BTreeSet<Editor>,
 }
 
@@ -133,6 +140,8 @@ impl Default for Options {
             honeypot: true,
             yolo_safe: false,
             local: false,
+            provider: None,
+            skip_check: false,
             editors: BTreeSet::new(),
         }
     }
@@ -142,8 +151,18 @@ impl Options {
     pub fn parse(args: &[String]) -> Result<Self> {
         let mut options = Self::default();
         let mut explicit_hook = false;
-        for arg in args {
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            if let Some(name) = arg.strip_prefix("--provider=") {
+                options.provider = Some(provider::parse(name)?);
+                continue;
+            }
             match arg.as_str() {
+                "--provider" => {
+                    let name = args.next().map_or("", String::as_str);
+                    options.provider = Some(provider::parse(name)?);
+                }
+                "--skip-check" => options.skip_check = true,
                 "--yes" | "-y" => options.yes = true,
                 "--rules-only" => options.rules_only = true,
                 "--project" => options.project = true,
@@ -186,6 +205,17 @@ impl Options {
         ensure!(
             !(options.rules_only && explicit_hook),
             "--claude-hook cannot be combined with --rules-only"
+        );
+        if options.provider == Some(Backend::Docker) {
+            options.local = true;
+        }
+        ensure!(
+            !options.local || matches!(options.provider, None | Some(Backend::Docker)),
+            "--local selects Docker, so it cannot be combined with another --provider"
+        );
+        ensure!(
+            !(options.rules_only && options.provider.is_some()),
+            "--provider cannot be combined with --rules-only"
         );
         ensure!(
             !(options.rules_only && options.local),
@@ -1328,49 +1358,144 @@ pub fn configured_paths(workspace: &Path, home: Option<&Path>) -> Vec<(&'static 
         .collect()
 }
 
+/// The airgap server entry in an editor config, or none when the file is missing or unreadable.
+fn server_entry(path: &Path, editor: Editor, section: &str) -> Option<Value> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    let data = fs::read(path).ok()?;
+    let body = text(&data).ok()?;
+    let document: Value = if editor == Editor::Codex {
+        toml::from_str(body).ok()?
+    } else {
+        serde_json::from_str(body).ok()?
+    };
+    let servers = if editor == Editor::OpenCode {
+        document.get("mcp")?.get("servers")?
+    } else {
+        document.get(section)?
+    };
+    servers.get("airgap").cloned()
+}
+
 fn registers_airgap(path: &Path, editor: Editor, section: &str) -> bool {
-    (|| {
-        let metadata = fs::symlink_metadata(path).ok()?;
-        if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
-            return None;
+    server_entry(path, editor, section).is_some_and(|entry| {
+        let command = &entry["command"];
+        command
+            .as_str()
+            .or_else(|| command.get(0)?.as_str())
+            .is_some_and(|command| !command.is_empty())
+    })
+}
+
+/// Settings airgap finds in each user-level editor config, as `(editor, environment)`.
+pub fn saved_environments(home: &Path) -> Vec<(&'static str, BTreeMap<String, String>)> {
+    let mut found = Vec::new();
+    for editor in [
+        Editor::Claude,
+        Editor::Cursor,
+        Editor::Factory,
+        Editor::Antigravity,
+        Editor::Codex,
+        Editor::Gemini,
+        Editor::OpenCode,
+    ] {
+        for (path, section, is_user) in config_paths(home, Some(home), editor) {
+            if !is_user {
+                continue;
+            }
+            let Some(entry) = server_entry(&path, editor, section) else {
+                continue;
+            };
+            let name = if editor == Editor::OpenCode {
+                "environment"
+            } else {
+                "env"
+            };
+            let values: BTreeMap<String, String> = entry
+                .get(name)
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+                // An editor expands references such as ${E2B_API_KEY}; airgap would send the text itself.
+                .filter(|(_, value)| {
+                    !value.trim().is_empty() && !value.contains("${") && !value.contains("{env:")
+                })
+                .collect();
+            if crate::config::selects_provider(&values) {
+                found.push((editor.display_name(), values));
+            }
         }
-        let data = fs::read(path).ok()?;
-        let body = text(&data).ok()?;
-        match editor {
-            Editor::Codex => {
-                let table: toml::Table = toml::from_str(body).ok()?;
-                table
-                    .get("mcp_servers")?
-                    .get("airgap")?
-                    .get("command")?
-                    .as_str()
-                    .filter(|s| !s.is_empty())?;
-            }
-            Editor::OpenCode => {
-                let value: Value = serde_json::from_str(body).ok()?;
-                value
-                    .get("mcp")?
-                    .get("servers")?
-                    .get("airgap")?
-                    .get("command")?
-                    .as_array()?
-                    .first()?
-                    .as_str()
-                    .filter(|s| !s.is_empty())?;
-            }
-            _ => {
-                let value: Value = serde_json::from_str(body).ok()?;
-                value
-                    .get(section)?
-                    .get("airgap")?
-                    .get("command")?
-                    .as_str()
-                    .filter(|s| !s.is_empty())?;
+    }
+    found
+}
+
+/// Config for a command the user runs in a terminal: the environment, or the provider an
+/// earlier setup saved when the environment names none. Returns the editor it came from.
+pub fn discover_for_cli() -> Result<(Config, Option<&'static str>)> {
+    let mut environment: BTreeMap<String, String> = env::vars().collect();
+    let mut source = None;
+    if !crate::config::selects_provider(&environment) {
+        if let Some((editor, saved)) = home_dir()
+            .map(|home| saved_environments(&home))
+            .and_then(|saved| saved.into_iter().next())
+        {
+            source = Some(editor);
+            for (key, value) in saved {
+                environment.entry(key).or_insert(value);
             }
         }
-        Some(())
-    })()
-    .is_some()
+    }
+    Ok((Config::load(&env::current_dir()?, environment)?, source))
+}
+
+/// The settings to reuse for `backend`: from an editor that already uses it, else from any
+/// that holds its key.
+fn saved_for(
+    backend: Backend,
+    saved: &[(&'static str, BTreeMap<String, String>)],
+) -> BTreeMap<String, String> {
+    let Some(field) = provider::find(backend).and_then(|provider| provider.fields.first()) else {
+        return BTreeMap::new();
+    };
+    let mut holders = saved
+        .iter()
+        .map(|(_, values)| values)
+        .filter(|values| values.contains_key(field.env));
+    let named = |values: &&BTreeMap<String, String>| {
+        values
+            .get("AIRGAP_SANDBOX_BACKEND")
+            .and_then(|name| Backend::parse(name).ok())
+            == Some(backend)
+    };
+    holders
+        .clone()
+        .find(named)
+        .or_else(|| holders.next())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The same setup without `--yes`, for the user to run in a terminal that can ask for a key.
+fn rerun_command(backend: Backend, args: &[String]) -> String {
+    let mut command = format!("npx -y airgap-mcp setup --provider {}", backend.name());
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--provider" => {
+                args.next();
+            }
+            "--yes" | "-y" => {}
+            other if other.starts_with("--provider=") => {}
+            other => {
+                command.push(' ');
+                command.push_str(other);
+            }
+        }
+    }
+    command
 }
 
 pub fn run(args: &[String]) -> Result<()> {
@@ -1378,14 +1503,15 @@ pub fn run(args: &[String]) -> Result<()> {
         print!("{HELP}");
         return Ok(());
     }
-    let options = Options::parse(args)?;
+    let mut options = Options::parse(args)?;
     let workspace = env::current_dir()?;
     let home = home_dir();
     if !options.yes {
         ensure!(
             io::stdin().is_terminal(),
-            "non-interactive setup requires --yes"
+            "non-interactive setup requires --yes, with --provider <name> to choose where commands run"
         );
+        println!("{}", crate::banner("setup"));
         if options.rules_only {
             println!(
                 "Install workspace routing rules in {}? [Y/n]",
@@ -1410,19 +1536,49 @@ pub fn run(args: &[String]) -> Result<()> {
             return Ok(());
         }
     }
+    let saved = home.as_deref().map(saved_environments).unwrap_or_default();
     let config = if options.rules_only {
         Config::from_values(Default::default())?
-    } else if options.local {
-        crate::local::ensure_runtime()?;
-        crate::local::config()?
     } else {
-        Config::discover()?
+        let mut choice = options.provider;
+        if choice.is_none() && !options.local && !options.yes {
+            let mut current = Config::discover()?.backend;
+            if current == Backend::Unset {
+                current = saved
+                    .first()
+                    .and_then(|(_, values)| Config::from_values(values.clone()).ok())
+                    .map_or(Backend::Unset, |config| config.backend);
+            }
+            choice = provider::choose(current)?;
+            options.local = choice == Some(Backend::Docker);
+        }
+        options.provider = choice;
+        match choice.and_then(provider::find) {
+            _ if options.local => {
+                if !options.skip_check {
+                    crate::local::ensure_runtime()?;
+                }
+                crate::local::config()?
+            }
+            Some(provider) => provider::connect(
+                provider,
+                &workspace,
+                &env::vars().collect(),
+                &saved_for(provider.backend, &saved),
+                !options.yes,
+                options.skip_check,
+                &rerun_command(provider.backend, args),
+            )?,
+            None => Config::discover()?,
+        }
     };
     let command = env::current_exe()?
         .into_os_string()
         .into_string()
         .map_err(|_| anyhow::anyhow!("executable path is not UTF-8"))?;
-    println!("{}", crate::banner("setup"));
+    if options.yes {
+        println!("{}", crate::banner("setup"));
+    }
     let mut written = apply(&workspace, home.as_deref(), &options, &config, &command)?;
     if options.honeypot && !options.rules_only {
         written.extend(ensure_honeypot(home.as_deref())?);
@@ -1437,7 +1593,14 @@ pub fn run(args: &[String]) -> Result<()> {
         eprintln!("\n  \x1b[33m[!]\x1b[0m {}", crate::local::CAVEAT);
     } else if !options.rules_only {
         if let Err(error) = config.compute_ready() {
-            eprintln!("\n  \x1b[33m[!]\x1b[0m Sandboxes are not ready: {error}. Then rerun setup. Existing editor credentials were preserved.");
+            match saved.first().filter(|_| config.backend == Backend::Unset) {
+                Some((editor, values)) => {
+                    let name = Config::from_values(values.clone())
+                        .map_or("none", |config| config.backend.name());
+                    eprintln!("\n  Kept the provider already saved for {editor}: {name}. To use it in your other editors too, run `npx -y airgap-mcp setup --provider {name}`.");
+                }
+                None => eprintln!("\n  \x1b[33m[!]\x1b[0m Sandboxes are not ready: {error}. Existing editor credentials were preserved."),
+            }
         } else {
             eprintln!("\n  \x1b[90mCredentials are stored in editor configs. Keep those files out of version control; Unix config files are private to your user.\x1b[0m");
         }
@@ -1449,6 +1612,12 @@ pub fn run(args: &[String]) -> Result<()> {
     } else {
         options.editors.clone()
     };
+    if active_editors.contains(&Editor::VsCode) {
+        if let Some(provider) = provider::find(config.backend).filter(|provider| provider.cloud) {
+            let names: Vec<_> = provider.fields.iter().map(|field| field.env).collect();
+            eprintln!("\n  \x1b[33m[!]\x1b[0m VS Code only has project settings, and setup never saves keys in a project. Set {} in the environment that starts VS Code.", names.join(", "));
+        }
+    }
     let hook_clients: Vec<&'static str> = if options.claude_hook && home.is_some() {
         active_editors
             .iter()
@@ -1476,7 +1645,11 @@ pub fn run(args: &[String]) -> Result<()> {
             println!("  Honeytokens on: a token in an upload or sandbox output stops the run. See airgap honeypot status; rerun setup with --no-honeypot to skip.");
         }
     }
-    println!("\n  Reload your client and approve the MCP server if prompted. Routing rules guide the agent; client tool permissions remain authoritative.\n");
+    println!("\n  Next: restart your editor or agent and approve the airgap server if it asks.");
+    if config.compute_ready().is_ok() && !options.rules_only {
+        println!("  Then try: \"Use airgap to run echo hello in a fresh sandbox.\"");
+    }
+    println!("  Routing rules guide the agent; client tool permissions remain authoritative.\n");
     star_prompt_once(home.as_deref());
     Ok(())
 }

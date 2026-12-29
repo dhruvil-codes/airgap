@@ -152,6 +152,14 @@ fn is_set(values: &BTreeMap<String, String>, name: &str) -> bool {
         .is_some_and(|value| !value.trim().is_empty())
 }
 
+/// True when `values` names a backend or holds any provider's key.
+pub(crate) fn selects_provider(values: &BTreeMap<String, String>) -> bool {
+    is_set(values, "AIRGAP_SANDBOX_BACKEND")
+        || PROVIDER_KEYS
+            .iter()
+            .any(|(_, keys)| keys.iter().any(|key| is_set(values, key)))
+}
+
 /// The one provider whose key is present. `Unset` when there is none, or several: choosing
 /// between them would send code and spend to a provider nobody named.
 fn infer_backend(values: &BTreeMap<String, String>) -> Backend {

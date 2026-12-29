@@ -191,6 +191,153 @@ fn setup_without_keys_succeeds_with_warning_and_preserves_rules() {
     assert!(!cwd.path().join(".cursor").exists());
 }
 
+fn is_empty(dir: &std::path::Path) -> bool {
+    fs::read_dir(dir).unwrap().next().is_none()
+}
+
+#[test]
+fn setup_with_a_missing_key_says_what_to_run_and_changes_nothing() {
+    for (provider, key, url) in [
+        ("instabox", "INSTABOX_API_KEY", "https://instabox.sh"),
+        ("vercel", "VERCEL_PROJECT_ID", "https://vercel.com"),
+        ("ssh", "AIRGAP_SSH_HOST", "your own terminal"),
+    ] {
+        let cwd = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let output = command(cwd.path(), home.path())
+            .args(["setup", "--provider", provider, "--yes", "--claude"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{provider}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        let rerun = format!("npx -y airgap-mcp setup --provider {provider} --claude\n");
+        for expected in [key, url, "No files were changed", &rerun] {
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+        assert!(is_empty(cwd.path()) && is_empty(home.path()), "{provider}");
+    }
+}
+
+#[test]
+fn setup_rejects_an_unknown_or_conflicting_provider() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    for (args, message) in [
+        (&["--provider", "aws"][..], "must be one of"),
+        (&["--provider"], "must be one of"),
+        (&["--provider="], "must be one of"),
+        (&["--provider=e2b", "--local"], "--local selects Docker"),
+        (&["--provider=e2b", "--rules-only"], "--rules-only"),
+    ] {
+        let output = command(cwd.path(), home.path())
+            .args(["setup", "--yes"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(message), "{args:?}: {error}");
+    }
+    assert!(is_empty(cwd.path()) && is_empty(home.path()));
+}
+
+#[test]
+fn setup_saves_no_key_when_the_provider_does_not_answer() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let output = command(cwd.path(), home.path())
+        .args(["setup", "--provider", "e2b", "--yes", "--claude"])
+        .env("E2B_API_KEY", "synthetic-e2b")
+        .env("E2B_API_URL", "https://127.0.0.1:1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    for expected in [
+        "could not connect to E2B",
+        "No files were changed",
+        "--skip-check",
+    ] {
+        assert!(error.contains(expected), "{expected}: {error}");
+    }
+    assert!(!error.contains("synthetic-e2b"));
+    assert!(is_empty(cwd.path()) && is_empty(home.path()));
+}
+
+#[test]
+fn a_saved_provider_is_reused_by_later_setup_and_doctor() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str], key: Option<&str>| {
+        let mut command = command(cwd.path(), home.path());
+        if let Some(key) = key {
+            command.env("RUNLOOP_API_KEY", key);
+        }
+        let output = command.args(args).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!text.contains("synthetic-runloop"), "{text}");
+        (output.status.success(), text)
+    };
+    let setup = ["setup", "--provider", "runloop", "--skip-check", "--yes"];
+    let (ok, text) = run(
+        &[&setup[..], &["--claude"]].concat(),
+        Some("synthetic-runloop"),
+    );
+    assert!(ok, "{text}");
+    assert!(text.contains("Provider: Runloop (not checked)"), "{text}");
+
+    let (ok, text) = run(&[&setup[..], &["--codex", "--opencode"]].concat(), None);
+    assert!(ok, "{text}");
+    assert!(text.contains("you saved before"), "{text}");
+    for file in [
+        ".claude.json",
+        ".codex/config.toml",
+        ".config/opencode/opencode.json",
+    ] {
+        let saved = fs::read_to_string(home.path().join(file)).unwrap();
+        assert!(saved.contains("synthetic-runloop"), "{file}");
+    }
+    for editor in ["Claude Code", "Codex", "OpenCode"] {
+        let saved = airgap::setup::saved_environments(home.path());
+        let (_, values) = saved.iter().find(|(name, _)| *name == editor).unwrap();
+        assert_eq!(values["AIRGAP_SANDBOX_BACKEND"], "runloop");
+        assert_eq!(values["RUNLOOP_API_KEY"], "synthetic-runloop");
+    }
+
+    let (ok, text) = run(&["setup", "--yes", "--cursor"], None);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("Kept the provider already saved for Claude Code: runloop"),
+        "{text}"
+    );
+
+    fs::write(
+        home.path().join(".claude.json"),
+        r#"{"mcpServers":{"airgap":{"command":"airgap","env":{"AIRGAP_SANDBOX_BACKEND":"ssh","AIRGAP_SSH_HOST":"box"}}}}"#,
+    )
+    .unwrap();
+    let (_, text) = run(&["doctor", "--offline"], None);
+    assert!(
+        text.contains("ssh (saved in Claude Code settings)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn editor_placeholders_are_not_mistaken_for_saved_keys() {
+    let home = tempfile::tempdir().unwrap();
+    fs::write(
+        home.path().join(".claude.json"),
+        r#"{"mcpServers":{"airgap":{"command":"airgap","env":{"E2B_API_KEY":"${E2B_API_KEY}"}}}}"#,
+    )
+    .unwrap();
+    assert!(airgap::setup::saved_environments(home.path()).is_empty());
+}
+
 #[test]
 fn hook_denies_host_installs_and_passes_other_commands() {
     let cwd = tempfile::tempdir().unwrap();

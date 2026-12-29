@@ -205,7 +205,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         );
     }
     let files = &snapshot.files;
-    let config = Config::discover()?;
+    let (config, _) = crate::setup::discover_for_cli()?;
     config
         .compute_ready()
         .map_err(|error| anyhow::anyhow!("{error}; run airgap doctor to check"))?;

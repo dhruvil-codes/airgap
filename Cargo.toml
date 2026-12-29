@@ -46,6 +46,7 @@ toml = "1.2"
 ignore = "0.4.25"
 same-file = "1"
 ed25519-dalek = "3"
+rpassword = "8"
 
 [dev-dependencies]
 wiremock = "0.6"
