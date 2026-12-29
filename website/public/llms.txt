@@ -96,7 +96,7 @@ Then ask in plain words: "use airgap to verify acme/api#142", "use airgap and ru
 ## Credentials
 
 - `GMI_AGENTBOX_API_KEY`: compute-scoped key for AgentBox sandboxes (`airgap_sandbox_run`, `airgap_sandbox_close`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_audit_repo`).
-- `GMI_MAAS_API_KEY`: optional inference key for the model scan in `airgap_scan_injection` and `airgap_verify_pr`, and required for `airgap_audit_repo`. Without it, `airgap_verify_pr` checks PR text with local rules and reports a warning; `airgap_scan_injection` runs local heuristics and returns `model_scanned: false`, never `clean`.
+- `GMI_MAAS_API_KEY`: optional inference key for the model scan in `airgap_scan_injection` and `airgap_verify_pr`, and required for `airgap_audit_repo`. When neither `GMI_MAAS_API_KEY` nor fallback `GMI_API_KEY` is set, `airgap_verify_pr` checks PR text with local rules and reports a warning; `airgap_scan_injection` runs local heuristics and returns `model_scanned: false`, never `clean`.
 - Set `AIRGAP_SANDBOX_BACKEND` to select a [backend](https://www.useairgap.dev/api/v1/backends). No provider is preselected: if unset and exactly one provider key is present, airgap uses that provider; otherwise it starts nothing and lists the choices. Docker and Podman share the host kernel by default. SSH direct mode provides no isolation.
 - `GMI_API_KEY`: fallback when a dedicated key is missing. `GITHUB_TOKEN`: optional, for private repos and rate limits.
 - `airgap_audit_diff`, `airgap_audit_supply` with default options, `airgap_redact_secrets`, `airgap_configure`, `airgap_config_check` and tool discovery need no credentials and make no network calls.
