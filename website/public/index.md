@@ -1,7 +1,7 @@
 ---
 title: airgap
 description: Run coding agent commands on a selected backend. Verify PRs, check dependencies and redact logs with dedicated MCP tools.
-version: 0.4.0
+version: 0.4.1
 license: MIT OR Apache-2.0
 repository: https://github.com/dhruvil-codes/airgap
 url: https://www.useairgap.dev/
@@ -104,6 +104,13 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 | `airgap_audit_repo` | Defensive security review (six static phases) | sandbox, GMI MaaS |
 | `airgap_configure` | Change default model or request timeout | local |
 | `airgap_config_check` | Check the version, backend, which keys are set and honeytoken status | local |
+
+## What's new in 0.4.1
+
+- **`airgap setup` connects any of the 11 providers.** It lists them in a terminal, masks API keys as you paste them, verifies the key before changing editor configs, and works with `--provider <name>` and `--skip-check`.
+- **Agent-led setup.** Paste one prompt from the homepage or follow `/agent-setup.md` (`llms-install.md`) to let your coding agent walk through setup; `airgap_config_check` now returns `next_step` when no sandbox is ready.
+- **No preselected provider and optional MaaS for PR checks.** If `AIRGAP_SANDBOX_BACKEND` is unset, airgap uses the single provider key present or stops and lists the choices. `airgap_verify_pr`, `airgap verify-pr` and the GitHub Action fall back to local prompt-injection rules without `GMI_MAAS_API_KEY`.
+- **InstaBox backend.** `AIRGAP_SANDBOX_BACKEND=instabox` runs commands in InstaBox Firecracker microVMs with kept sandboxes, network policies and two-phase network lock.
 
 ## What's new in 0.4.0
 

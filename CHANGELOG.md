@@ -4,6 +4,14 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-29
+
+`airgap setup` now connects any of the 11 sandbox providers, checks the key before writing editor configs, and works through a copy-paste prompt for your AI agent. No provider is preselected by default, PR verification no longer requires a GMI MaaS key, and InstaBox joins the supported cloud backends.
+
+### Upgrading from 0.4.0
+
+- If you rely on AgentBox and also have another provider's key in your environment, such as `VERCEL_TOKEN`, set `AIRGAP_SANDBOX_BACKEND=agentbox`. User-level editor configs written by `airgap setup` already have it. VS Code has only project settings, so set it there yourself.
+
 ### Added
 
 - Optional InstaBox backend: `AIRGAP_SANDBOX_BACKEND=instabox` with `INSTABOX_API_KEY` (optional `AIRGAP_INSTABOX_TEMPLATE`, `INSTABOX_API_URL`). It runs commands in InstaBox Firecracker microVMs and supports kept sandboxes, `"none"`, domain and CIDR allowlists, the two-phase network lock, cost estimates, `airgap doctor` and `X-InstaBox-API-Key` in `airgap serve`. Tested against a mocked InstaBox API and in one live run.
@@ -19,9 +27,10 @@ Changes are recorded here before each release.
 - `airgap setup --yes --provider <name>` changes no files when a key is missing or the provider rejects it, and prints the command for the user to run.
 - `airgap setup` writes the chosen backend to project configs too, and keeps an existing one when you have not chosen.
 
-### Upgrading from 0.4.0
+### Fixed
 
-- If you rely on AgentBox and also have another provider's key in your environment, such as `VERCEL_TOKEN`, set `AIRGAP_SANDBOX_BACKEND=agentbox`. User-level editor configs written by `airgap setup` already have it. VS Code has only project settings, so set it there yourself.
+- `airgap_verify_patch` compares hunks against the base file so unchanged lines do not trigger false positives while still catching prompt-injection patterns split across existing and added lines.
+- Reusing a saved provider across editors preserves saved backend options (including `AIRGAP_DOCKER_RUNTIME` for SSH setups) and redacts overlapping provider keys in error output.
 
 ## [0.4.0] - 2026-12-20
 

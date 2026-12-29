@@ -35,8 +35,6 @@ Then it checks that the provider accepts the key, or that the local engine or se
 
 With `--yes`, setup asks nothing. With `--yes --provider <name>`, if a value is missing or the check fails, it prints what to do, changes no files and returns a nonzero exit code. Without `--provider`, `--yes` still configures your editors when no provider is ready, and prints a warning.
 
-`--provider` and `--skip-check` are not in version 0.4.0.
-
 ## Files and schemas
 
 | Selection | Workspace | User |

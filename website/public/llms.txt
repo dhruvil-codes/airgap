@@ -1,6 +1,6 @@
 # airgap
 
-> airgap (airgap-mcp) is an open-source Model Context Protocol (MCP) server for coding agents, written in Rust (v0.4.0, MIT OR Apache-2.0). `airgap_verify_pr` checks PR text and changed manifests before execution. `airgap_sandbox_run` runs commands without those PR checks. You choose the sandbox backend with `AIRGAP_SANDBOX_BACKEND`. Sandbox providers such as E2B run the commands; they are not the MCP server. The software has no seat fee. Providers may charge for compute and inference. Independent project, unrelated to Airgap Networks or Zscaler.
+> airgap (airgap-mcp) is an open-source Model Context Protocol (MCP) server for coding agents, written in Rust (v0.4.1, MIT OR Apache-2.0). `airgap_verify_pr` checks PR text and changed manifests before execution. `airgap_sandbox_run` runs commands without those PR checks. You choose the sandbox backend with `AIRGAP_SANDBOX_BACKEND`. Sandbox providers such as E2B run the commands; they are not the MCP server. The software has no seat fee. Providers may charge for compute and inference. Independent project, unrelated to Airgap Networks or Zscaler.
 
 Website: https://www.useairgap.dev · Source: https://github.com/dhruvil-codes/airgap · MCP Registry name: `dev.useairgap/airgap` (also listed as `io.github.dhruvil-codes/airgap`) · npm: `airgap-mcp` · Directory: https://mcpservers.org/servers/dhruvil-codes/airgap · Maintainer: Dhruvil Mistry (https://github.com/dhruvil-codes) · Price: free; GMI Cloud bills sandbox time and inference to the user's own account.
 
@@ -96,8 +96,8 @@ Then ask in plain words: "use airgap to verify acme/api#142", "use airgap and ru
 ## Credentials
 
 - `GMI_AGENTBOX_API_KEY`: compute-scoped key for AgentBox sandboxes (`airgap_sandbox_run`, `airgap_sandbox_close`, `airgap_verify_patch`, `airgap_verify_pr`, `airgap_audit_repo`).
-- `GMI_MAAS_API_KEY`: inference key for the model scan in `airgap_scan_injection` and `airgap_verify_pr`, and for `airgap_audit_repo`. Without it, `airgap_scan_injection` still runs local heuristics and returns `model_scanned: false`, never `clean`.
-- Set `AIRGAP_SANDBOX_BACKEND` to select a [backend](https://www.useairgap.dev/api/v1/backends). Set it even if you have only one provider key: airgap 0.4.0 uses `agentbox` when it is unset, and later versions ask you to choose. Docker and Podman share the host kernel by default. SSH direct mode provides no isolation.
+- `GMI_MAAS_API_KEY`: optional inference key for the model scan in `airgap_scan_injection` and `airgap_verify_pr`, and required for `airgap_audit_repo`. Without it, `airgap_verify_pr` checks PR text with local rules and reports a warning; `airgap_scan_injection` runs local heuristics and returns `model_scanned: false`, never `clean`.
+- Set `AIRGAP_SANDBOX_BACKEND` to select a [backend](https://www.useairgap.dev/api/v1/backends). No provider is preselected: if unset and exactly one provider key is present, airgap uses that provider; otherwise it starts nothing and lists the choices. Docker and Podman share the host kernel by default. SSH direct mode provides no isolation.
 - `GMI_API_KEY`: fallback when a dedicated key is missing. `GITHUB_TOKEN`: optional, for private repos and rate limits.
 - `airgap_audit_diff`, `airgap_audit_supply` with default options, `airgap_redact_secrets`, `airgap_configure`, `airgap_config_check` and tool discovery need no credentials and make no network calls.
 - Setup stores discovered keys only in user-level editor configs, never in workspace files. No cloud calls happen on startup. The binary has no telemetry.
@@ -137,6 +137,14 @@ Then ask in plain words: "use airgap to verify acme/api#142", "use airgap and ru
 - Output: `max_output_chars` 1000..1000000, default 20000. Longer output keeps the head, the tail and error or test-summary lines, and the result sets `output_compacted`.
 - Defaults: region `us-central-iowa16`, model `deepseek-ai/DeepSeek-V4.1-Flash` (configurable).
 - Receipts are optionally signed SHA-256 integrity records, not provider attestations or proof of execution.
+
+## What's new in 0.4.1
+
+- `airgap setup` connects any of the 11 providers, masks keys, checks credentials before writing editor configs, and adds `--provider <name>` and `--skip-check`.
+- Agent-led setup via `/agent-setup.md` (`llms-install.md`) and `next_step` in `airgap_config_check`.
+- No provider is preselected when `AIRGAP_SANDBOX_BACKEND` is unset, and `airgap_verify_pr` / `airgap verify-pr` / the GitHub Action no longer require `GMI_MAAS_API_KEY`.
+- Optional InstaBox backend (`AIRGAP_SANDBOX_BACKEND=instabox`) with Firecracker microVMs, kept sandboxes, network policies and two-phase network lock.
+- Base-aware hunk checking in `airgap_verify_patch` and saved-option preservation (including `AIRGAP_DOCKER_RUNTIME`) across editor setups.
 
 ## What's new in 0.4.0
 

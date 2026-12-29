@@ -16,13 +16,12 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: dhruvil-codes/airgap@v0.4.0
+      - uses: dhruvil-codes/airgap@v0.4.1
         with:
-          maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}
           sarif: true
 ```
 
-Store the GMI MaaS key as a repository secret. v0.4.0 requires it, even when Docker supplies compute, and stops before tests run without it. In later versions the key is optional: without it the PR text is checked with local rules only, and the result says so.
+No API key is required for the default setup: the action runs Docker on the runner and checks PR text with local prompt-injection rules. Pass `maas-api-key` as a repository secret if you also want the GMI MaaS model scan.
 
 Use the example after the matching release assets are public. Pin a reviewed commit SHA in production.
 
@@ -39,7 +38,7 @@ The Docker mode starts containers with no host mounts, all capabilities dropped 
 To use a microVM, store the key as a repository secret and pass it:
 
 ```yaml
-      - uses: dhruvil-codes/airgap@v0.4.0
+      - uses: dhruvil-codes/airgap@v0.4.1
         with:
           agentbox-api-key: ${{ secrets.GMI_AGENTBOX_API_KEY }}
           maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}
@@ -56,7 +55,7 @@ To use a microVM, store the key as a repository secret and pass it:
 | --- | --- | --- |
 | `agentbox-api-key` | none | GMI AgentBox key (compute scope) |
 | `e2b-api-key` | none | E2B key, used when no AgentBox key is set |
-| `maas-api-key` | none | GMI MaaS key for the PR model scan. Required by v0.4.0, optional later |
+| `maas-api-key` | none | Optional GMI MaaS key for the PR model scan; without it, PR text is checked with local rules only |
 | `github-token` | `github.token` | token used to post or update the PR comment |
 | `comment` | `true` | post or update the result comment |
 | `test-command` | detected | command to run instead of the detected test suite |

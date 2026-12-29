@@ -26,7 +26,7 @@ export const DEFAULT_BACKEND = "none";
 export const SITE = {
   name: "airgap",
   origin: "https://www.useairgap.dev",
-  version: "0.4.0",
+  version: "0.4.1",
   license: "MIT OR Apache-2.0",
   repo: "https://github.com/dhruvil-codes/airgap",
   author: { name: "Dhruvil Mistry", url: "https://github.com/dhruvil-codes" },
@@ -336,7 +336,7 @@ export const FAQ = [
   { q: "What do I need to run it?", a: "Local scanners need only the binary. Docker and Podman need a running engine. Cloud sandboxes need provider credentials. PR verification and repository audits also need a GMI MaaS key." },
   { q: "How much does it cost?", a: "airgap is free, open-source software with no subscription. Docker and Podman on your computer cost nothing extra. If you choose a cloud provider such as E2B, it bills you for compute. GMI MaaS inference is separate. See https://www.useairgap.dev/pricing." },
   { q: "Can a sandbox stay open between calls?", a: "Yes. Pass keep_alive_secs to airgap_sandbox_run and reuse the returned sandbox_id, so installed packages and files carry over. Close it with airgap_sandbox_close; otherwise it is deleted when idle, one hour after start, or on server shutdown." },
-  { q: "Which sandbox backends are supported?", a: `Set AIRGAP_SANDBOX_BACKEND to ${BACKENDS.map(b => b.id).join(", ")}. You choose one; airgap 0.4.0 uses agentbox if you do not. Docker and Podman share a kernel by default. SSH direct mode does not isolate commands.` },
+  { q: "Which sandbox backends are supported?", a: `Set AIRGAP_SANDBOX_BACKEND to ${BACKENDS.map(b => b.id).join(", ")}. No provider is preselected: if unset and exactly one provider key is present, airgap uses that provider; otherwise it starts nothing and lists the choices. Docker and Podman share a kernel by default. SSH direct mode does not isolate commands.` },
   { q: "What are honeytokens?", a: "airgap setup writes a random token to ~/.airgap/honeytokens and a decoy ~/.airgap/canary.env (skip with --no-honeypot). If the token shows up in an upload or command, the call stops before anything is sent; if it shows up in sandbox output, the output is suppressed, the sandbox is deleted and the call returns a tripwire error. Manage them with airgap honeypot status, rotate, add or init." },
   { q: "What do the setup hooks do?", a: "airgap setup installs client hooks by default (skip with --no-hook; AIRGAP_HOOK_ALLOW=1 disables them for a session). In Claude Code they block host installs, builds and tests and canary reads, and replace tool results that carry a honeytoken. In Factory Droid they guard Execute and Read and block results that carry a honeytoken." },
   { q: "Is airgap an official GMI Cloud product?", a: "No. airgap is an independent open-source project by Dhruvil Mistry that uses GMI Cloud AgentBox v2 for sandboxes and GMI MaaS for inference." },
