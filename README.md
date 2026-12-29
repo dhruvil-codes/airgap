@@ -9,6 +9,7 @@
 [![npm version](https://img.shields.io/npm/v/airgap-mcp?label=npm&color=f26b3a)](https://www.npmjs.com/package/airgap-mcp)
 [![CI status](https://img.shields.io/github/actions/workflow/status/dhruvil-codes/airgap/ci.yml?branch=main&label=CI)](https://github.com/dhruvil-codes/airgap/actions/workflows/ci.yml)
 [![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-555)](#license)
+[![Greptile: The War on Bugs](https://www.greptile.com/badge.svg)](https://www.greptile.com/?utm_source=oss_badge&utm_medium=readme&utm_campaign=greptile_for_open_source)
 
 [Quickstart](#quickstart) · [Providers](#supported-providers) · [Free options](#what-you-can-use-for-free) · [Editors](#supported-editors) · [Tools](#tools) · [Security](#security) · [FAQ](#faq) · [Docs](https://www.useairgap.dev/docs)
 
