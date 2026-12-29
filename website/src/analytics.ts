@@ -32,7 +32,7 @@ export function track(event: Intent) {
 }
 
 const choices = {
-  install_method: ["npx", "sh", "ps", "cargo"],
+  install_method: ["npx", "sh", "ps", "cargo", "agent_prompt"],
   setup_client: ["claude", "cursor", "vscode", "droid", "codex", "gemini", "opencode", "mcp"],
 };
 

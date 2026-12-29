@@ -1,10 +1,13 @@
 # Editor setup and diagnostics
 
-`airgap setup` and `airgap init` are aliases. They configure an installed binary and add workspace instructions. They do not call GMI or create compute resources.
+`airgap setup` and `airgap init` are aliases. They connect a sandbox provider, configure your editors and add workspace instructions. When you choose a provider, setup sends it one request to check the key. It never creates a sandbox.
 
 ## Commands
 
 ```sh
+airgap setup
+airgap setup --provider e2b
+airgap setup --provider docker --yes
 airgap setup --yes
 airgap init --cursor --yes
 airgap setup --claude --yes
@@ -17,6 +20,22 @@ airgap doctor --offline --verbose
 ```
 
 Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interactive runs must pass `--yes`; the installers do this automatically. Editor flags can be combined. Without flags, detection checks workspace/user editor directories and executable names on PATH. If nothing is detected, all five integrations are prepared, including in a clean directory. Factory Droid is detected from a `.factory` directory or `droid` on PATH; `--droid` is an alias for `--factory`.
+
+## Providers
+
+In a terminal, `airgap setup` lists the providers. `--provider <name>` skips the list. The names are `docker`, `podman`, `apple`, `ssh`, `agentbox`, `blaxel`, `daytona`, `e2b`, `instabox`, `runloop` and `vercel`. `--local` is the same as `--provider docker`.
+
+Setup looks for the key in this order:
+
+1. The process environment, or a trusted `.env` file.
+2. The key an earlier setup saved in your user-level editor settings.
+3. A prompt in the terminal. The key is masked as you type.
+
+Then it checks that the provider accepts the key, or that the local engine or server answers. It writes files only after that check passes. In a terminal, you can enter a rejected key again, up to three times in total. `--skip-check` saves the settings without connecting, for example when you are offline.
+
+With `--yes`, setup asks nothing. If a value is missing or the check fails, it prints what to do, changes no files and returns a nonzero exit code.
+
+`--provider` and `--skip-check` are not in version 0.4.0.
 
 ## Files and schemas
 
@@ -87,11 +106,11 @@ All files are preflighted before writes. Malformed JSON, invalid object shapes, 
 
 ## Credentials
 
-`Config::discover()` resolves process environment and trusted `.env` / `cloudvet.env` files in the current directory and four parents. Process values win. Provider base URLs are accepted only from the process environment. Dedicated compute and inference keys fall back to `GMI_API_KEY`.
+`Config::discover()`, which the MCP server uses, resolves process environment and trusted `.env` / `cloudvet.env` files in the current directory and four parents. Process values win. Provider base URLs are accepted only from the process environment. Dedicated compute and inference keys fall back to `GMI_API_KEY`. In a terminal, `airgap doctor`, `airgap exec` and `airgap replay` also read the settings setup saved for your editors when the environment does not select a provider.
 
-Discovered AgentBox, MaaS, E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox keys are stored in plaintext only in user-level editor configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.factory/mcp.json`) are not a place to store credentials. Setup only removes a fixed list of key names. To remove a stored key, delete it from those user-level files. Check the selected backend after switching providers. VS Code has no user-level file in setup, so supply keys through the process environment or a `.env` file. Setup prints paths and statuses, never key values. Unix config files written by setup use mode 0600; Windows files inherit directory ACLs. Review diffs before committing. Setup does not stage files or modify ignore rules. Only run it in a trusted workspace.
+Discovered AgentBox, MaaS, E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox keys are stored in plaintext only in user-level editor configs (`~/.claude.json`, `~/.cursor/mcp.json`, `~/.factory/mcp.json`, `~/.gemini/config/mcp_config.json`). Workspace files (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.factory/mcp.json`) are not a place to store credentials. Setup only removes a fixed list of key names. To remove a stored key, delete it from those user-level files. Check the selected backend after switching providers. VS Code has no user-level file in setup, and setup warns you about it, so supply keys through the process environment or a `.env` file. Setup prints paths and statuses, never key values. Unix config files written by setup use mode 0600; Windows files inherit directory ACLs. Review diffs before committing. Setup does not stage files or modify ignore rules. Only run it in a trusted workspace.
 
-Non-default model, region, instance type and provider URLs are carried into editor configuration. Setup writes `AIRGAP_SANDBOX_BACKEND` when you have chosen a backend. If you have not, it says so and keeps any backend already in the file. Missing keys produce a warning; set them and rerun setup when available. Local redaction and manifest scanning need no keys.
+Non-default model, region, instance type and provider URLs are carried into editor configuration. Setup writes `AIRGAP_SANDBOX_BACKEND` when you have chosen a backend. If you have not, it says so and keeps any backend already in the file. If you choose no provider, setup prints a warning and still configures the editors. Local redaction and manifest scanning need no keys.
 
 ## Routing instructions
 
@@ -103,7 +122,7 @@ Rules cannot disable other tools, approve a server or guarantee agent behavior. 
 
 ## Doctor
 
-`airgap doctor` checks the selected backend and, when a MaaS key is set, the MaaS model catalog, with a three-second timeout per request. It looks for editor registrations. Failures return a nonzero exit code without raw provider error bodies or credential values.
+`airgap doctor` checks the selected backend, including one that setup saved in your editor settings, and, when a MaaS key is set, the MaaS model catalog, with a three-second timeout per request. It looks for editor registrations. Failures return a nonzero exit code without raw provider error bodies or credential values.
 
 When every check passes, doctor prints a two-line summary. Failed checks are always printed with a suggested fix. `--verbose` or `-v` lists every check and registered config path. In a terminal, a spinner runs on stderr while the network checks are in flight.
 

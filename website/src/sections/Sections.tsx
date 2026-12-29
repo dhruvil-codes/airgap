@@ -2,8 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Tabs } from "@base-ui/react/tabs";
 import { Accordion } from "@base-ui/react/accordion";
 import { CircleDot, Plus, ShieldCheck } from "lucide-react";
-import { FAQ, INSTALL, ISOLATION_POINTS, SETUP_CLIENTS, type CodeLine, type SetupClient } from "../content";
-import { Code, CopyButton, Reveal, Row, ScrollFloat, SectionHead, cx } from "../lib";
+import { FAQ, INSTALL, ISOLATION_POINTS, SETUP_CLIENTS, SETUP_PROMPT, type CodeLine, type SetupClient } from "../content";
+import { Code, CopyButton, CopyPromptButton, Reveal, Row, ScrollFloat, SectionHead, cx } from "../lib";
 import { BoundaryScene } from "./Scene";
 import { GatesIso } from "./GatesIso";
 import { trackSetupChoice } from "../analytics";
@@ -105,10 +105,11 @@ function SetupSteps({ client }: { client: SetupClient }) {
   const install = INSTALL.find((i) => i.value === os) ?? INSTALL[0];
   const runner = install.value === "npx" ? "npx -y airgap-mcp" : "airgap";
   const installCommand = install.value === "npx" ? `${runner} --version` : install.command;
-  const register = client.flag ? `${runner} setup ${client.flag} --yes` : null;
+  const register = client.flag ? `${runner} setup ${client.flag}` : null;
   const rulesCommand = `${runner} setup --rules-only --yes`;
   const doctor = `${runner} doctor --offline`;
-  const all = [installCommand, register, doctor].filter(Boolean).join("\n");
+  // Pasted together, the next line would answer setup's questions, so this copy asks none.
+  const all = [installCommand, register && `${register} --yes`, doctor].filter(Boolean).join("\n");
 
   return (
     <div className="setup-steps-wrap">
@@ -159,7 +160,7 @@ function SetupSteps({ client }: { client: SetupClient }) {
                   Add rules for your agent with <code>{rulesCommand}</code>.
                 </>
               ) : (
-                "Does not call GMI or create compute."
+                "It never starts a sandbox."
               )}
             </>
           }
@@ -177,11 +178,11 @@ function SetupSteps({ client }: { client: SetupClient }) {
         </Step>
         <Step
           n="03"
-          title="Check keys and connectivity"
+          title="Check your provider"
           desc={
             <>
-              AgentBox uses <code>GMI_AGENTBOX_API_KEY</code>. PR verification also needs <code>GMI_MAAS_API_KEY</code>.
-              Local scanners need neither. This check skips the billable execution probe.
+              A cloud provider needs its own API key. For Docker on your computer, add <code>--local</code> to the setup
+              command instead. This check skips the test that can cost money.
             </>
           }
         >
@@ -216,10 +217,22 @@ export function SetupSection() {
       <SectionHead
         id="setup-title"
         badge="Setup"
-        title="One command per client."
-        muted="Then ask in plain words."
-        lead="Pick your agent. Every command has its own copy button, or copy them all at once."
+        title="Paste one prompt."
+        muted="Your agent does the rest."
+        lead="Prefer to do it yourself? The commands for each editor are below."
       />
+      <Reveal className="agent-setup">
+        <div className="agent-setup-text">
+          <h3>Let your agent set it up</h3>
+          <p>
+            Works in Claude Code, Cursor, Codex and any agent that can open links and run commands. It asks where your
+            code should run. If you need an API key, you type it into your own terminal, not the chat.
+          </p>
+          <CopyPromptButton />
+        </div>
+        <p className="agent-setup-prompt">{SETUP_PROMPT}</p>
+      </Reveal>
+      <p className="setup-or">Or do it yourself</p>
       <Reveal>
         <Tabs.Root
           key={flash ? `flash-${flash}` : "setup"}

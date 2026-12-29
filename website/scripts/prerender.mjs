@@ -334,11 +334,16 @@ for (const name of ["README.md", "CHANGELOG.md", "SECURITY.md"]) {
   if (name !== "README.md") addChunks(`${O}/${name}`, name.replace(".md", ""), md);
 }
 
+const agentSetup = await readFile(join(repo, "llms-install.md"), "utf8");
+await write("agent-setup.md", agentSetup);
+docs.push({ path: "/agent-setup.md", title: "Set up airgap: instructions for AI agents", md: agentSetup, source: "llms-install.md" });
+addChunks(`${O}/agent-setup.md`, "Set up airgap: instructions for AI agents", agentSetup);
+
 // ---------- Discovery documents, corpus, sitemap ----------
 for (const [rel, body] of Object.entries(agentFiles())) await write(rel, JSON.stringify(body, null, 2) + "\n");
 await write("agent/corpus.json", JSON.stringify({ generated: today, chunks }) + "\n");
 
-const docDate = (d) => sourceDate([d.path.startsWith("/docs/") ? `docs${d.path.slice(5)}` : d.path.slice(1)]);
+const docDate = (d) => sourceDate([d.source ?? (d.path.startsWith("/docs/") ? `docs${d.path.slice(5)}` : d.path.slice(1))]);
 const pageUrls = PAGES.map((p) => ({ loc: p.path === "/" ? `${O}/` : `${O}${p.path}`, lastmod: pageDate(p), priority: p.path === "/" ? "1.0" : "0.8" }));
 const docUrls = docs.map((d) => ({ loc: `${O}${d.path}`, lastmod: docDate(d), priority: "0.6" }));
 const llmsDate = sourceDate(["website/public/llms.txt"]);

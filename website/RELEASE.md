@@ -14,6 +14,6 @@ In PostHog project settings, authorize `https://www.useairgap.dev`. After deploy
 
 After deployment, check the production page and PostHog live events with a real navigation and a successful copy. Check the three reports against those events. If needed, remove the two variables and redeploy to disable capture. Do not interpret copies as installs.
 
-`setup_option_selected` records explicit method or client choices. Successful command copies carry `install_method` (`npx`, `sh`, `ps`, `cargo`, `cli` or `unspecified`) and `setup_client` (an allowlisted flag, `multiple` or `unspecified`). A copied standalone setup command cannot identify the original installer.
+`setup_option_selected` records explicit method or client choices. Successful command copies carry `install_method` (`npx`, `sh`, `ps`, `cargo`, `agent_prompt`, `cli` or `unspecified`) and `setup_client` (an allowlisted flag, `multiple` or `unspecified`). A copied standalone setup command cannot identify the original installer.
 
 For guide conversion, use a same-session funnel from `$pageview` with `page_type=guide` to `quickstart_started` with `page_type=guide`, then optionally to `install_command_copied`. Break down by the first step's `$pathname`. Count direct copies from a guide separately, since readers can skip setup. Missing event definitions are not evidence of zero conversions.

@@ -483,6 +483,21 @@ await test("Markdown twins have frontmatter and balanced code fences", async () 
     assert.equal((md.match(/^```/gm) ?? []).length % 2, 0, `${page.markdown}: unbalanced fences`);
   }
 });
+await test("the setup prompt is shown everywhere and leads to a guide an agent can follow", async () => {
+  const guide = await readDist("/agent-setup.md");
+  assert.equal(guide, await readFile(join(site, "..", "llms-install.md"), "utf8"));
+  const { backends } = knowledge;
+  for (const { id } of backends) assert.ok(guide.includes(`| \`${id}\` |`), id);
+  assert.match(guide, /airgap_config_check/);
+  assert.match(guide, /Never ask for an API key in the chat/);
+  // The website copy has no neighbors to resolve a relative link against.
+  assert.doesNotMatch(guide, /\]\((?!https:|#)/);
+  const prompt = /```text\n(Set up airgap for me\..+)\n```/.exec(await readDist("/index.md"))?.[1];
+  assert.ok(prompt?.includes(`${O}/agent-setup.md`));
+  for (const file of ["README.md", "npm/README.md"]) assert.ok((await readFile(join(site, "..", file), "utf8")).includes(prompt), file);
+  for (const page of ["/index.html", "/docs/index.html", "/guides/agent-install/index.html"]) assert.ok((await readDist(page)).includes(prompt), page);
+  assert.ok((await readDist("/llms.txt")).includes(`${O}/agent-setup.md`));
+});
 await test("llms.txt is well-formed and every link resolves", async () => {
   const llms = await readDist("/llms.txt");
   assert.match(llms, /^# airgap\n\n> /);

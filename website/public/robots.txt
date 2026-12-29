@@ -30,7 +30,7 @@ Sitemap: https://www.useairgap.dev/sitemap.xml
 # Machine-readable resources for AI agents:
 #   https://www.useairgap.dev/llms.txt
 #   https://www.useairgap.dev/llms-full.txt
-#   https://www.useairgap.dev/guides/agent-install.md (copy-paste install prompt for coding agents)
+#   https://www.useairgap.dev/agent-setup.md (step-by-step setup guide for AI agents)
 #   https://www.useairgap.dev/index.md (every page has a .md twin)
 #   https://www.useairgap.dev/openapi.json
 #   https://www.useairgap.dev/.well-known/mcp.json

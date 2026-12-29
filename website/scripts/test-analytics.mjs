@@ -169,6 +169,12 @@ test("anonymous referral, UUIDv7 session, scroll depth, proxy host and intent", 
     assert.equal(props.setup_client, "cursor");
   }
 
+  const beforePrompt = requests.length;
+  trackInstallCopy("prompt-never for my agent", [{ command: "prompt-never for my agent", value: "agent_prompt" }]);
+  assert.equal(requests.length, beforePrompt + 1);
+  assert.equal(requests.at(-1).data.properties.install_method, "agent_prompt");
+  assert.equal(requests.at(-1).data.properties.setup_client, "unspecified");
+
   window.location = new URL("https://www.useairgap.dev/docs?private=never#never");
   for (const req of requests) {
     assert.equal(req.url, "/events/us");
