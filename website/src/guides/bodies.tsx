@@ -125,8 +125,9 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         </p>
         <ol>
           <li>
-            <strong>Prompt-injection scan:</strong> Checks the PR title and body with local rules (and an optional GMI MaaS
-            model scan when {c("GMI_MAAS_API_KEY")} or fallback {c("GMI_API_KEY")} is set) before any compute starts. Malicious instructions stop the run immediately.
+            <strong>Prompt-injection scan:</strong> Checks the PR title and body with local rules before any compute starts.
+            Without a MaaS key, local rules only warn; they do not block execution. When {c("GMI_MAAS_API_KEY")} or fallback{" "}
+            {c("GMI_API_KEY")} is set, a GMI MaaS model scan also runs and stops the run if it returns {c("malicious")}.
           </li>
           <li>
             <strong>Supply-chain audit:</strong> Inspects changed {c("package.json")}, {c("requirements.txt")}, and{" "}
