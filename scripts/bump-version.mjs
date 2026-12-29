@@ -146,24 +146,6 @@ export const VERSION_TARGETS = [
     ],
   },
   {
-    file: "website/src/guides/install-prompt.ts",
-    rules: [
-      {
-        label: "install prompt --version check",
-        pattern: new RegExp(`("airgap )(${VER_PAT})(" or newer)`),
-      },
-    ],
-  },
-  {
-    file: "website/src/guides/bodies.tsx",
-    rules: [
-      {
-        label: "guide body minimum version",
-        pattern: new RegExp(`(installs airgap )(${VER_PAT})( or newer)`),
-      },
-    ],
-  },
-  {
     file: "website/public/index.md",
     rules: [
       {
@@ -178,10 +160,6 @@ export const VERSION_TARGETS = [
       {
         label: "summary version",
         pattern: new RegExp(`(\\(v)(${VER_PAT})(, MIT OR Apache-2\\.0\\))`),
-      },
-      {
-        label: "agent-install version",
-        pattern: new RegExp(`(installs airgap )(${VER_PAT})(\\+)`),
       },
     ],
   },
