@@ -9,6 +9,7 @@ pub mod gmi;
 pub mod honeypot;
 pub mod hook;
 pub mod local;
+pub mod neon;
 pub mod network;
 pub mod policy;
 pub mod provider;

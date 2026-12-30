@@ -21,7 +21,7 @@ fn main() -> anyhow::Result<()> {
         Some("verify-receipt") => return airgap::receipt::run(&args[1..]),
         Some("audit-log") => return airgap::audit_log::run(&args[1..]),
         Some("usage") => return airgap::audit_log::usage(&args[1..]),
-        Some("exec") => std::process::exit(exec::run(&args[1..])?),
+        Some(name @ ("run" | "exec")) => std::process::exit(exec::run(&args[1..], name == "run")?),
         Some("replay") => std::process::exit(airgap::replay::run(&args[1..])?),
         Some("scan") => std::process::exit(airgap::scan::run(&args[1..])?),
         Some("selftest") => std::process::exit(airgap::selftest::run(&args[1..])?),

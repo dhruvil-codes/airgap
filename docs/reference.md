@@ -84,7 +84,7 @@ Adding an MCP server does not disable an agent's other terminal tools. Configure
 | Tool | Inputs | Behavior |
 | --- | --- | --- |
 | `airgap_verify_pr` | `pr_url` or `repo` and `pr_number`; optional `test_command`, `build_command`, `build_first`, `image`, `timeout_secs`, `max_output_chars`, `fail_on_supply_risk`, `allow_install_scripts`, `network`, `lock_network_for_tests`, `osv` | Scans PR text with local rules, and with MaaS when a MaaS key is set (`warnings` says when it is not), checks manifests and added lines, then builds and tests the pinned head SHA if the gates pass. OSV receives pinned package names, ecosystems and versions by default. Pass `osv: false` to skip it. Check `warnings` for incomplete lookups. |
-| `airgap_sandbox_run` | `command`; one optional source from `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `max_output_chars`, `keep_alive_secs`, `sandbox_id`, `network`, `setup_command`, `lock_network_after_setup`, `repeat`, `seed`, `include_binary`, `replay` | Reuses a ready template, uploads an in-memory tar.gz, executes remotely and redacts output. Returns execution evidence and a bounded snapshot manifest. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). `network` sets the egress policy where the backend enforces it; `setup_command` with `lock_network_after_setup: true` runs setup under `network` and then locks egress to `"none"` before running `command`. `repeat` (2 to 5) runs the command that many times in the same sandbox, lists each run in `runs` and sets `flaky` when they disagree; `seed` is exported as `AIRGAP_SEED` and `PYTHONHASHSEED`. `replay: true` returns a `replay_token` (agv1_) recording the run's inputs and snapshot digest for the [`airgap replay`](#terminal-airgap-replay) CLI; a secret-looking command, source or image never gets a token. |
+| `airgap_sandbox_run` | `command`; one optional source from `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `max_output_chars`, `keep_alive_secs`, `sandbox_id`, `network`, `setup_command`, `lock_network_after_setup`, `repeat`, `seed`, `include_binary`, `replay`, `database` | Reuses a ready template, uploads an in-memory tar.gz, executes remotely and redacts output. Returns execution evidence and a bounded snapshot manifest. With `keep_alive_secs` the sandbox stays open for later calls that pass its `sandbox_id`; see [kept sandboxes](#kept-sandboxes). `network` sets the egress policy where the backend enforces it; `setup_command` with `lock_network_after_setup: true` runs setup under `network` and then locks egress to `"none"` before running `command`. `repeat` (2 to 5) runs the command that many times in the same sandbox, lists each run in `runs` and sets `flaky` when they disagree; `seed` is exported as `AIRGAP_SEED` and `PYTHONHASHSEED`. `replay: true` returns a `replay_token` (agv1_) recording the run's inputs and snapshot digest for the [`airgap replay`](#terminal-airgap-replay) CLI; a secret-looking command, source or image never gets a token. `database: "neon"` gives a new sandbox its own [temporary Postgres database](#temporary-neon-database). |
 | `airgap_sandbox_read` | `sandbox_id`; optional `mode` (`"file"`, `"list"`, `"diff"`), `path`, `max_bytes`, `max_entries`, `timeout_secs` | Reads a regular file (UTF-8 or base64 for binary), lists directory entries or returns a unified `git diff` plus untracked paths from a kept sandbox under `/workspace`. Enforces path checks, byte caps (1024 to 524288, default 131072), entry caps (1 to 2000, default 500), honeytoken screening and secret redaction. |
 | `airgap_sandbox_close` | `sandbox_id` | Deletes a sandbox kept open by `airgap_sandbox_run`. Returns `closed: true`. |
 | `airgap_verify_patch` | `diff`, `test_command`; exactly one of `files`, `dir`, `git_ref`; optional `image`, `timeout_secs`, `max_output_chars`, `repeat`, `seed`, `prove_fix` | Applies a diff to the selected base snapshot using `git apply --check` and `git apply`, then runs tests (`repeat` times when set; disagreeing runs are `flaky` and never verified). With `prove_fix: true` the tests also run first with only the patch's test files applied, and `verdict` reports `PROVEN_FIX`, `VACUOUS_PASS`, `STILL_FAILING`, `REGRESSION`, `PATCH_NOT_APPLIED` or `INCONCLUSIVE`. Returns execution evidence, the bounded snapshot manifest and a SHA-256 receipt, signed when `AIRGAP_RECEIPT_KEY` is set. |
@@ -125,6 +125,19 @@ Patch verification requires a clean base snapshot because a diff alone cannot re
 
 Repository audit uses six phases: recon, control inventory, candidate identification, skeptical verification, consolidation, and reporting. It never runs generated exploits, generates attack scripts, or probes external targets. The compatibility field `confirmed_vulnerabilities` contains model source-review judgments whose exact file/line quotes matched the snapshot. It does **not** establish runtime exploitability. Unmatched quotes become rejected hypotheses. This is a defensive workflow inspired by staged reviews; it is not a certified implementation of a Cloudflare methodology. Reports are returned through MCP; the server does not write a local REPORT.md.
 
+## Terminal: `airgap run`
+
+Newer than 0.4.1. The short way to run a command on your project:
+
+```sh
+airgap run npm test
+airgap run "npm ci && npm test"
+airgap run --neon "npm ci && npm test"
+airgap run --image golang:1.24 go test ./...
+```
+
+`airgap run` takes the same options as [`airgap exec`](#terminal-airgap-exec), with two differences. It uploads the current folder, as `--dir .` does, unless you pass `--file`, `--dir` or `--git-ref`. The command starts at the first word that is not an option, so `--` is not needed. Put options before the command. Quote the command to keep `&&` and pipes for the sandbox. In your home folder it stops and asks for `--dir`. `--neon` adds a [temporary database](#temporary-neon-database). Add `--dry-run` to see which files would be sent.
+
 ## Terminal: `airgap exec`
 
 Preview the input locally before choosing a backend. No credentials, upload, provider calls or command execution are required:
@@ -143,7 +156,7 @@ Compare `snapshot_sha256` with the digest on the actual run. It covers the selec
 airgap exec --file package.json --file src/index.js -- "npm ci && npm test"
 ```
 
-Runs one command with `sh -c` in the workspace of the selected backend. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C requests cleanup before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
+Runs one command with `sh -c` in the workspace of the selected backend. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C requests cleanup before exiting. The hooks allow `airgap run`, `airgap exec` and their `npx airgap-mcp` forms, and still check anything chained after the quoted command.
 
 ### Binary fixtures and warm commands
 
@@ -210,6 +223,8 @@ The loader searches the current directory and four parents. In each directory it
 | `AIRGAP_INSTABOX_TEMPLATE` | `agent-browser`. InstaBox template, or a snapshot ID (`sn_...`), every sandbox starts from. Workspace `.env` files cannot set it |
 | `INSTABOX_API_URL` | `https://api.instabox.sh`. Workspace `.env` files cannot set it |
 | `AIRGAP_OSV_API_URL` | `https://api.osv.dev`. Base URL for OSV advisories, on by default for PR verification and opt-in for `airgap_audit_supply` |
+| `NEON_API_KEY` | Optional. Creates [temporary databases](#temporary-neon-database) in your Neon account instead of Claimable Neon. Does not select a sandbox backend |
+| `NEON_ORG_ID` | Neon organization for those databases, needed with a personal API key. Workspace `.env` files cannot set it |
 | `AIRGAP_RECEIPT_KEY` | Optional 32-byte ed25519 key, hex or base64, read from the process environment only. Signs every new receipt |
 | `AIRGAP_AUDIT_LOG` | On by default. `0`, `false`, `off` or `no` stops writing `~/.airgap/audit.jsonl`. Read from the process environment only |
 | `AIRGAP_MONTHLY_BUDGET_USD` | Optional cap on estimated paid cloud sandbox spend per UTC month. The lower of this and the policy `monthly_budget_usd` applies |
@@ -220,6 +235,30 @@ Provider overrides require HTTPS without URL credentials, queries, or fragments.
 
 At most four sandbox jobs and four inference requests run concurrently. Saturated requests fail with a retry message. Snapshots allow 2000 files and 8 MiB total path/content bytes. Discovered files have a separate 1 MiB per-file limit. Paths must be relative, without traversal, Windows drive prefixes, control characters, or `.git` metadata. Text scanner input is capped at 2 MiB. The serialized inference envelope must also fit 2 MiB; large audit snapshots may need to be reduced to relevant files. The server uploads local files only when the caller supplies them or selects `dir` or `git_ref`.
 
+### Temporary Neon database
+
+Pass `database: "neon"` to `airgap_sandbox_run`, or `--neon` to `airgap run` or `airgap exec`, and the new sandbox gets its own empty Postgres database. `setup_command` and `command` read it from `DATABASE_URL`:
+
+```json
+{
+  "dir": ".",
+  "setup_command": "npm ci && npm run migrate",
+  "command": "npm test",
+  "database": "neon"
+}
+```
+
+| `NEON_API_KEY` | Where the database lives | Limits |
+| --- | --- | --- |
+| Not set | An anonymous [Claimable Neon](https://neon.com/docs/reference/claimable-neon) project. No signup or key | 100 MB of storage, 1 GB of transfer. Neon removes it after 72 hours if airgap could not |
+| Set | A separate project named `airgap-sandbox-...` in your Neon account | Your Neon plan, which also bills it. Set `NEON_ORG_ID` for a personal API key |
+
+- The database starts empty. airgap never branches from or connects to an existing database. A Neon branch would copy its data and, by default, its passwords.
+- Only the connection string enters the sandbox. `NEON_API_KEY` and the Claimable Neon identity stay in the airgap process.
+- The database is deleted with the sandbox: after a single run, or when a [kept sandbox](#kept-sandboxes) is closed or expires. If a delete fails, the warning names the Neon project. If the airgap process is killed, a project in your own account stays until you delete it in the Neon console.
+- It needs `network: "open"`, and cannot be combined with `lock_network_after_setup`, `replay` or `sandbox_id`. A kept sandbox keeps the database it started with.
+- Neon passwords and API keys in the output are redacted.
+- In `airgap serve`, callers who must bring their own keys or who switch to another sandbox backend get Claimable Neon. Everyone else uses the operator's Neon account when `NEON_API_KEY` is set on the server.
 ### Sandbox backends
 
 `AIRGAP_SANDBOX_BACKEND` picks where `airgap_sandbox_run`, `airgap_verify_patch`, `airgap_verify_pr`, kept sandboxes and `airgap exec` run. The tools, limits, redaction and cleanup are the same on every backend; only the provider calls differ. `airgap doctor` checks the selected backend.

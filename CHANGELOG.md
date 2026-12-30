@@ -4,6 +4,18 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+### Added
+
+- `airgap run "npm ci && npm test"` runs a command on the current folder. It is `airgap exec --dir . --` in fewer words, and it refuses to upload your home folder unless you name it with `--dir`.
+- `airgap setup cursor` and `airgap setup codex e2b`: editor and provider names work without dashes. The flags still work.
+- `npm i -g airgap-mcp` also installs the command as `airgap`.
+- Temporary Neon databases: `database: "neon"` on `airgap_sandbox_run`, or `airgap run --neon`, gives a new sandbox its own empty Postgres database in `DATABASE_URL` and deletes it with the sandbox. It uses an anonymous Claimable Neon project, or a separate project in your account when `NEON_API_KEY` is set.
+- Neon passwords and API keys are redacted from output.
+
+### Fixed
+
+- The agent hooks blocked `npx -y airgap-mcp exec -- "npm ci && npm test"` as if it ran on your computer. They now allow it, also after `cd folder &&`.
+
 ## [0.4.1] - 2026-12-29
 
 `airgap setup` now connects any of the 11 sandbox providers, checks the key before writing editor configs, and works through a copy-paste prompt for your AI agent. No provider is preselected by default, PR verification no longer requires a GMI MaaS key, and InstaBox joins the supported cloud backends.

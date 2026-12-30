@@ -661,6 +661,32 @@ fn invalid_server_shapes_are_rejected_without_discarding_values() {
     assert!(Options::parse(&["--unknown".into()]).is_err());
 }
 
+#[test]
+fn every_editor_and_provider_has_a_plain_name() {
+    for (name, editor) in [
+        ("cursor", Editor::Cursor),
+        ("claude", Editor::Claude),
+        ("vscode", Editor::VsCode),
+        ("antigravity", Editor::Antigravity),
+        ("factory", Editor::Factory),
+        ("droid", Editor::Factory),
+        ("codex", Editor::Codex),
+        ("gemini", Editor::Gemini),
+        ("opencode", Editor::OpenCode),
+    ] {
+        for arg in [name.to_owned(), format!("--{name}")] {
+            let parsed = Options::parse(std::slice::from_ref(&arg)).unwrap();
+            assert_eq!(parsed.editors, [editor].into(), "{arg}");
+        }
+        for backend in airgap::config::Backend::ALL {
+            let parsed = Options::parse(&[name.into(), backend.name().into()]).unwrap();
+            assert_eq!(parsed.editors, [editor].into());
+            assert_eq!(parsed.provider, Some(backend));
+        }
+    }
+    assert!(Options::parse(&["docker".into()]).unwrap().local);
+}
+
 #[cfg(unix)]
 #[test]
 fn credential_files_are_private_and_symlinks_are_refused() {

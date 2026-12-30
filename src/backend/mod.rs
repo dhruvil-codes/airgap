@@ -15,11 +15,14 @@ pub mod runloop;
 pub mod ssh;
 pub mod vercel;
 
+use std::sync::Arc;
+
 use anyhow::{bail, ensure, Result};
 use reqwest::Client;
 
 use crate::{
     config::{Backend, Config},
+    neon::Database,
     network::NetworkPolicy,
 };
 
@@ -37,6 +40,8 @@ pub struct SandboxHandle {
     pub token: Option<String>,
     /// Optional per-sandbox runtime or toolbox proxy URL returned at creation or readiness.
     pub endpoint: Option<String>,
+    /// Temporary database deleted together with this sandbox.
+    pub database: Option<Arc<Database>>,
 }
 
 impl SandboxHandle {
@@ -45,6 +50,7 @@ impl SandboxHandle {
             id: id.into(),
             token: None,
             endpoint: None,
+            database: None,
         }
     }
 }

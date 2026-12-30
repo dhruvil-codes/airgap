@@ -17,7 +17,7 @@ use crate::{
     tools::secrets,
 };
 
-pub const HELP: &str = "Usage: airgap hook claude|droid|cursor|codex|gemini [--only-with-key]\n\nAgent hook for Claude Code (claude), Factory Droid (droid), Cursor (cursor), Codex CLI (codex) or\nGemini CLI (gemini). Reads the hook event JSON on stdin and answers in that client's format.\nBefore a tool runs (PreToolUse; Cursor beforeShellExecution and beforeReadFile; Gemini BeforeTool):\n- denies shell commands that install dependencies, build, or run tests on the host, telling the\n  agent to use airgap_sandbox_run instead;\n- denies reads of the airgap canary and honeytokens files and any input that contains a honeytoken;\n- denies reads of secret files: .env and .env.* (not .env.example, .env.sample, .env.template),\n  ~/.aws, ~/.ssh (not *.pub), *.pem, *.key, *.p12, *.pfx, *.tfstate, *.tfvars, ~/.netrc,\n  ~/.npmrc, ~/.pypirc, ~/.git-credentials, ~/.docker/config.json, ~/.kube/config and gcloud\n  credentials, through file tools and through shell commands such as cat, head, cp or base64.\nAfter a tool runs (PostToolUse; Gemini AfterTool): when the result contains a honeytoken, blocks\nit and replaces it with a redaction notice; when it contains a high-confidence secret (private\nkey, AWS key ID, GitHub, OpenAI or Slack token, JWT, URL password), replaces those values with\n[REDACTED]. Droid also gets continue: false for a honeytoken.\nOther events get no decision and pass through unchanged.\n--only-with-key: let host installs, builds and tests through unless a sandbox backend is configured\n(a cloud provider key, or AIRGAP_SANDBOX_BACKEND set to docker, podman, apple or ssh). Honeytoken and secret checks always run.\nSet AIRGAP_HOOK_ALLOW=1 in the agent's environment to disable the hook for a session, or\nAIRGAP_HOOK_ALLOW_SECRET_READS=1 to turn off only the secret-file and secret-output checks.\nairgap setup installs it for the clients it configures unless run with --no-hook.\n";
+pub const HELP: &str = "Usage: airgap hook claude|droid|cursor|codex|gemini [--only-with-key]\n\nAgent hook for Claude Code (claude), Factory Droid (droid), Cursor (cursor), Codex CLI (codex) or\nGemini CLI (gemini). Reads the hook event JSON on stdin and answers in that client's format.\nBefore a tool runs (PreToolUse; Cursor beforeShellExecution and beforeReadFile; Gemini BeforeTool):\n- denies shell commands that install dependencies, build, or run tests on the host, telling the\n  agent to use airgap_sandbox_run instead;\n- denies reads of the airgap canary and honeytokens files and any input that contains a honeytoken;\n- denies reads of secret files: .env and .env.* (not .env.example, .env.sample, .env.template),\n  ~/.aws, ~/.ssh (not *.pub), *.pem, *.key, *.p12, *.pfx, *.tfstate, *.tfvars, ~/.netrc,\n  ~/.npmrc, ~/.pypirc, ~/.git-credentials, ~/.docker/config.json, ~/.kube/config and gcloud\n  credentials, through file tools and through shell commands such as cat, head, cp or base64.\nAfter a tool runs (PostToolUse; Gemini AfterTool): when the result contains a honeytoken, blocks\nit and replaces it with a redaction notice; when it contains a high-confidence secret (private\nkey, AWS key ID, GitHub, OpenAI, Slack or Neon token, JWT, URL password), replaces those values with\n[REDACTED]. Droid also gets continue: false for a honeytoken.\nOther events get no decision and pass through unchanged.\n--only-with-key: let host installs, builds and tests through unless a sandbox backend is configured\n(a cloud provider key, or AIRGAP_SANDBOX_BACKEND set to docker, podman, apple or ssh). Honeytoken and secret checks always run.\nSet AIRGAP_HOOK_ALLOW=1 in the agent's environment to disable the hook for a session, or\nAIRGAP_HOOK_ALLOW_SECRET_READS=1 to turn off only the secret-file and secret-output checks.\nairgap setup installs it for the clients it configures unless run with --no-hook.\n";
 
 /// The agent whose hook protocol to speak.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,7 +224,7 @@ fn decide(
     let command = event.get("tool_input")?.get("command")?.as_str()?;
     let label = blocked(command)?;
     Some(Outcome::Deny(format!(
-        "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Use an appropriately isolated backend with the airgap_sandbox_run MCP tool instead, airgap_verify_pr for a GitHub pull request, or `airgap exec --file <path> -- '<command>'` from the terminal. If the user explicitly wants this command on the host, ask them to restart {} with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check.",
+        "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Use an appropriately isolated backend with the airgap_sandbox_run MCP tool instead, airgap_verify_pr for a GitHub pull request, or `airgap run '<command>'` from the terminal (`npx -y airgap-mcp run '<command>'` if airgap is not on PATH). If the user explicitly wants this command on the host, ask them to restart {} with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check.",
         client.name()
     )))
 }
@@ -451,21 +451,26 @@ fn redact_tokens(value: &Value, tokens: &Honeytokens) -> Value {
         other => other.clone(),
     }
 }
+const SEPARATORS: [char; 9] = ['\n', ';', '|', '&', '`', '(', ')', '{', '}'];
+
 /// The `program subcommand` label of the first segment that installs, builds or tests.
 pub fn blocked(command: &str) -> Option<String> {
-    if let Some(local) = after_airgap_exec(command) {
-        return blocked(local);
+    let mut rest = command;
+    loop {
+        rest = after_airgap_run(rest).unwrap_or(rest);
+        let (segment, next) = rest
+            .split_once(SEPARATORS)
+            .map_or((rest, None), |(segment, next)| (segment, Some(next)));
+        let words: Vec<String> = segment
+            .split_whitespace()
+            .map(|word| word.trim_matches(['"', '\'']).to_string())
+            .filter(|word| !word.is_empty())
+            .collect();
+        if let Some(label) = classify(&words) {
+            return Some(label);
+        }
+        rest = next?;
     }
-    command
-        .split(['\n', ';', '|', '&', '`', '(', ')', '{', '}'])
-        .find_map(|segment| {
-            let words: Vec<String> = segment
-                .split_whitespace()
-                .map(|word| word.trim_matches(['"', '\'']).to_string())
-                .filter(|word| !word.is_empty())
-                .collect();
-            classify(&words)
-        })
 }
 
 fn classify(words: &[String]) -> Option<String> {
@@ -634,23 +639,42 @@ fn code_script(script: &str) -> bool {
     })
 }
 
-/// For `airgap exec [options] -- <command>`, the part of `command` that still runs on this
-/// machine: everything after a quoted remote command, or after the first shell separator.
-fn after_airgap_exec(command: &str) -> Option<&str> {
-    let command = command.trim_start();
+/// For `airgap run|exec ... <command>`, directly or through npx, the part of `command` that still
+/// runs on this machine: everything from the first shell separator outside quotes.
+fn after_airgap_run(command: &str) -> Option<&str> {
     let mut words = command.split_whitespace();
-    if program(words.next()?) != "airgap" || words.next() != Some("exec") {
+    let mut tool = program(words.next()?);
+    if tool == "npx" {
+        let package = words.find(|word| !matches!(*word, "-y" | "--yes"))?;
+        if !matches!(package, "airgap-mcp" | "airgap-mcp@latest") {
+            return None;
+        }
+        tool = "airgap-mcp".into();
+    }
+    if !matches!(tool.as_str(), "airgap" | "airgap-mcp")
+        || !matches!(words.next(), Some("run" | "exec"))
+    {
         return None;
     }
-    let remote = command[command.find(" -- ")? + 4..].trim_start();
-    match remote.chars().next() {
-        Some(quote @ ('"' | '\'')) => Some(&remote[remote[1..].find(quote)? + 2..]),
-        _ => Some(
-            remote
-                .find(['\n', ';', '|', '&', '`', '(', ')', '{', '}'])
-                .map_or("", |at| &remote[at..]),
-        ),
+    let mut quote = None;
+    let mut chars = command.trim_start().char_indices();
+    while let Some((at, c)) = chars.next() {
+        match quote {
+            _ if c == '\\' && quote != Some('\'') => {
+                chars.next();
+            }
+            Some(open) if c == open => quote = None,
+            // The host shell runs substitutions inside double quotes before airgap starts.
+            Some('"') if c == '`' || command.trim_start()[at..].starts_with("$(") => {
+                return Some(&command.trim_start()[at..]);
+            }
+            Some(_) => {}
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            None if SEPARATORS.contains(&c) => return Some(&command.trim_start()[at..]),
+            None => {}
+        }
     }
+    quote.is_none().then_some("")
 }
 
 fn program(word: &str) -> String {
@@ -723,6 +747,20 @@ mod tests {
                 "airgap exec --file a -- \"cargo test\" | cargo build",
                 "cargo build",
             ),
+            ("airgap run npm ci && npm test", "npm test"),
+            ("airgap run 'npm test'; npm install", "npm install"),
+            (
+                "airgap run --neon \"npm test\" | cargo build",
+                "cargo build",
+            ),
+            ("airgap run \"echo \\\"\" ; npm install", "npm install"),
+            ("airgap run \"unclosed; npm install", "npm install"),
+            ("airgap run \"echo $(npm test)\"", "npm test"),
+            ("airgap run \"echo `npm test`\"", "npm test"),
+            ("airgap exec -- \"echo $(npm install)\"", "npm install"),
+            ("npx -y airgap-mcp run ls && npm test", "npm test"),
+            ("npx -p evil airgap-mcp run 'ls; npm test'", "npm test"),
+            ("airgap setup '; npm test'", "npm test"),
         ] {
             assert_eq!(blocked(command).as_deref(), Some(label), "{command}");
         }
@@ -755,6 +793,14 @@ mod tests {
             "airgap exec --file package.json -- 'npm ci && npm test'",
             "airgap.exe exec --timeout 300 -- \"cargo build && cargo test\"",
             "airgap exec --help",
+            "airgap run npm test",
+            "airgap run 'echo $(npm test)'",
+            "airgap run \"echo \\$(npm test)\"",
+            "airgap run \"echo $(date)\"",
+            "airgap run --neon \"npm ci && npm test\"",
+            "npx -y airgap-mcp run \"npm ci && npm test\"",
+            "npx airgap-mcp@latest exec --dir . -- \"npm ci && npm test\"",
+            "cd web && airgap run \"npm ci && npm test\"",
             "",
         ] {
             assert_eq!(blocked(command), None, "{command}");

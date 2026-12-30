@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     gmi::agentbox::{AgentBox, ExecutionResult, Files, KeptSandbox},
+    neon::DatabaseProvider,
     network::NetworkPolicy,
     receipt::{Outcome, Receipt},
     tools::{
@@ -106,6 +107,13 @@ pub struct SandboxRequest {
     /// closed before starting a sandbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock_network_after_setup: Option<bool>,
+    /// "neon" gives a new sandbox its own empty temporary Postgres database and sets DATABASE_URL
+    /// for `setup_command` and `command`. It is deleted with the sandbox. Uses a separate project
+    /// in the server's Neon account when NEON_API_KEY is set, otherwise an anonymous Claimable
+    /// Neon project (100 MB). Needs network "open"; cannot be combined with `sandbox_id`,
+    /// `replay` or `lock_network_after_setup`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<DatabaseProvider>,
 }
 
 /// Result of `airgap_sandbox_run`; the kept-sandbox fields appear only when the VM stays open.
@@ -310,8 +318,19 @@ async fn run_with(
     let scoped = match (&request.network, &request.sandbox_id) {
         (None, Some(_)) => (*agentbox).clone().with_network(NetworkPolicy::default()),
         (network, _) => (*agentbox).clone().with_requested_network(network.clone()),
-    };
+    }
+    .with_database(request.database.is_some());
     let agentbox = &scoped;
+    if request.database.is_some() {
+        ensure!(
+            request.sandbox_id.is_none(),
+            "database applies only to new sandboxes; a kept sandbox keeps the database it started with"
+        );
+        ensure!(
+            request.lock_network_after_setup != Some(true) && request.replay != Some(true),
+            "database cannot be combined with lock_network_after_setup, which would cut it off, or replay"
+        );
+    }
     let repeat = runs::repeat_count(request.repeat)?;
     let wrapper = (repeat > 1 || request.seed.is_some()).then(|| {
         let mut wrapper = Wrapper::new(&request.command);
@@ -665,6 +684,7 @@ pub async fn verify(
                     replay: None,
                     setup_command: None,
                     lock_network_after_setup: None,
+                    database: None,
                 },
                 default_timeout,
             )
