@@ -645,13 +645,24 @@ impl AgentBox {
         };
         // Creating a project cannot be taken back mid-request, so a cancelled run waits for it
         // here and deletes it with the sandbox.
-        if let (Some(task), Some(sandbox)) = (database_task.take(), sandbox.as_mut()) {
-            match tokio::time::timeout(CLEANUP_TIMEOUT, task).await {
+        if let (Some(mut task), Some(sandbox)) = (database_task.take(), sandbox.as_mut()) {
+            match tokio::time::timeout(CLEANUP_TIMEOUT, &mut task).await {
                 Ok(Ok(Ok(database))) => sandbox.database = Some(Arc::new(database)),
-                Ok(_) => {}
-                Err(_) => eprintln!(
-                    "airgap: a cancelled run may have left a temporary Neon project behind"
-                ),
+                Ok(Ok(Err(error))) => eprintln!("airgap: {error}"),
+                Ok(Err(_)) => eprintln!("airgap: the Neon database worker stopped"),
+                Err(_) => {
+                    eprintln!(
+                        "airgap: a cancelled run may leave a temporary Neon project behind if airgap exits now"
+                    );
+                    let (client, config) = (self.client.clone(), self.config.clone());
+                    tokio::spawn(async move {
+                        if let Ok(Ok(database)) = task.await {
+                            if neon::delete(&client, &config, &database).await.is_err() {
+                                eprintln!("airgap: {}", neon::leftover(&database));
+                            }
+                        }
+                    });
+                }
             }
         }
         let result = result.map(|execution| self.with_note(execution, sandbox.as_ref()));

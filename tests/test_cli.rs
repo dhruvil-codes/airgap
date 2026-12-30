@@ -473,7 +473,7 @@ fn run_sends_the_current_folder_and_needs_no_separator() {
     let home = tempfile::tempdir().unwrap();
     fs::write(cwd.path().join("app.js"), "console.log(1)\n").unwrap();
     fs::write(cwd.path().join("notes.txt"), "saved\n").unwrap();
-    fs::write(cwd.path().join(".env"), "dummy").unwrap();
+    fs::write(cwd.path().join(".env"), "A=1\n").unwrap();
     let run = |dir: &std::path::Path, args: &[&str]| {
         command(dir, home.path())
             .arg("run")

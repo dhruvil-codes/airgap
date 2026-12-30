@@ -335,6 +335,60 @@ async fn cancelling_while_the_database_is_created_still_deletes_it() {
     agent.shutdown().await;
 }
 
+/// Slow on purpose: creation has to outlast the 30-second cleanup window.
+#[tokio::test]
+async fn a_database_created_after_the_cleanup_window_is_still_deleted() {
+    let server = MockServer::start().await;
+    no_templates(&server).await;
+    mount_sandbox(&server).await;
+    mount(
+        &server,
+        "POST",
+        "/v1/oauth2/token",
+        ResponseTemplate::new(200)
+            .set_delay(Duration::from_secs(16))
+            .set_body_json(json!({"access_token":"test-access"})),
+    )
+    .await;
+    claimable(&server, Duration::from_secs(18)).await;
+    claimable_credentials(&server).await;
+    mount(
+        &server,
+        "DELETE",
+        "/v1/projects/claim-1",
+        ResponseTemplate::new(204),
+    )
+    .await;
+    let cancel = CancellationToken::new();
+    let agent = agent(&server, None).with_cancel(cancel.clone());
+    let running = tokio::spawn({
+        let agent = agent.clone();
+        async move { run(&agent, request("npm test"), 10).await.is_err() }
+    });
+    while bodies(
+        &server.received_requests().await.unwrap(),
+        "/v1/agent/identity",
+    ) == 0
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    cancel.cancel();
+    assert!(running.await.unwrap());
+    let deleted = || async {
+        deletions(&server.received_requests().await.unwrap())
+            .contains(&"/v1/projects/claim-1".to_owned())
+    };
+    assert!(!deleted().await, "creation finished inside the window");
+    tokio::time::timeout(Duration::from_secs(40), async {
+        while !deleted().await {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the late database was not deleted");
+    agent.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_kept_sandbox_keeps_its_database_until_it_is_closed() {
     let server = MockServer::start().await;
