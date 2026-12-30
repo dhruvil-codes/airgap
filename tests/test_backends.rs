@@ -1342,6 +1342,7 @@ fn two_phase_request(
         replay: None,
         setup_command: setup_command.map(str::to_owned),
         lock_network_after_setup: lock_network,
+        database: None,
     }
 }
 

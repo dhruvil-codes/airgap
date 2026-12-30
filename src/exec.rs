@@ -39,6 +39,9 @@ command to keep shell operators for the sandbox, e.g. -- \"npm ci && npm test\".
       --include-binary include non-UTF-8 files with --dir or --git-ref (same limits)
                       The CLI skips them by default; airgap_sandbox_run includes them.
       --image IMAGE   container image; default picks Node.js, Python or Rust from the files
+      --database neon give the sandbox its own empty temporary Postgres database in DATABASE_URL,
+                      deleted with the sandbox. Uses the Neon account of NEON_API_KEY when set,
+                      otherwise an anonymous Claimable Neon project; needs open network
       --timeout SECS  command timeout, 1..1800 (default 120)
       --no-echo-token leave the matched honeytoken out of tripwire errors
                       (same as AIRGAP_HONEYTOKEN_NO_ECHO=1)
@@ -58,6 +61,7 @@ pub struct ExecArgs {
     pub include_binary: bool,
     pub dry_run: bool,
     pub session: bool,
+    pub database: bool,
     pub command: String,
 }
 
@@ -73,6 +77,7 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
         include_binary: false,
         dry_run: false,
         session: false,
+        database: false,
         command: String::new(),
     };
     let mut args = args.iter();
@@ -100,6 +105,13 @@ pub fn parse(args: &[String]) -> Result<Option<ExecArgs>> {
                 validate_timeout(parsed.timeout_secs)?;
             }
             "--session" => parsed.session = true,
+            "--database" => {
+                ensure!(
+                    args.next().is_some_and(|name| name == "neon"),
+                    "--database must be neon"
+                );
+                parsed.database = true;
+            }
             "--include-binary" => parsed.include_binary = true,
             "--dry-run" => parsed.dry_run = true,
             "--no-echo-token" => parsed.no_echo_token = true,
@@ -247,8 +259,9 @@ pub fn run(args: &[String]) -> Result<i32> {
     let started = std::time::Instant::now();
     let config = Arc::new(config);
     let outcome = runtime.block_on(async {
-        let agentbox =
-            AgentBox::new(http_client()?, config.clone()).with_honeytokens(Arc::new(honeytokens));
+        let agentbox = AgentBox::new(http_client()?, config.clone())
+            .with_honeytokens(Arc::new(honeytokens))
+            .with_database(parsed.database);
         let execute = async {
             if !parsed.session {
                 return agentbox.run_snapshot(parsed.command, snapshot, Some(image), parsed.timeout_secs).await.map(report);
@@ -375,6 +388,8 @@ mod tests {
             "node:22",
             "--timeout",
             "300",
+            "--database",
+            "neon",
             "--",
             "npm",
             "ci",
@@ -387,6 +402,7 @@ mod tests {
         assert_eq!(parsed.files, ["package.json", "src/a.js"]);
         assert_eq!(parsed.image.as_deref(), Some("node:22"));
         assert_eq!(parsed.timeout_secs, 300);
+        assert!(parsed.database);
         assert_eq!(parsed.command, "npm ci && npm test");
         assert!(parse(&args(&["--help"])).unwrap().is_none());
 
@@ -419,6 +435,8 @@ mod tests {
             &["--file"],
             &["--dir"],
             &["--git-ref"],
+            &["--database"],
+            &["--database", "mysql", "--", "ls"],
             &["--dir", "a", "--dir", "b", "--", "ls"],
             &["--file", "a", "--dir", ".", "--", "ls"],
             &["--file", "a", "--git-ref", "HEAD", "--", "ls"],

@@ -21,6 +21,7 @@ use crate::{
     config::{validate_timeout, Backend, Config},
     gmi::response_json,
     honeypot::Honeytokens,
+    neon,
     network::NetworkPolicy,
     policy::Policy,
     tools::{
@@ -48,6 +49,16 @@ pub use upload::{
 
 const CLEANUP_WARNING: &str =
     "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)";
+
+/// Provider deletion runs under this limit, and so does finishing a cancelled database creation.
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn cleanup_warning(sandbox: Option<&SandboxHandle>) -> String {
+    match sandbox.and_then(|sandbox| sandbox.database.as_deref()) {
+        Some(database) => format!("{CLEANUP_WARNING}; {}", neon::leftover(database)),
+        None => CLEANUP_WARNING.into(),
+    }
+}
 
 /// Phase 1 setup command executed in `/workspace` before the main command, with optional
 /// hypervisor/container-engine network lockdown (`network: "none"`) in between.
@@ -86,6 +97,7 @@ pub struct AgentBox {
     templates: Arc<TemplateCache>,
     background_cleanup: bool,
     network: NetworkPolicy,
+    database: bool,
     request_cancel: Option<CancellationToken>,
     progress: ProgressReporter,
 }
@@ -129,6 +141,7 @@ impl AgentBox {
             templates: Arc::default(),
             background_cleanup: false,
             network,
+            database: false,
             request_cancel: None,
             progress: ProgressReporter::noop(),
         }
@@ -180,6 +193,12 @@ impl AgentBox {
     /// Sets the egress policy for sandboxes this handle starts.
     pub fn with_network(mut self, network: NetworkPolicy) -> Self {
         self.network = network;
+        self
+    }
+
+    /// Gives each sandbox this handle starts from a snapshot its own temporary Neon database.
+    pub fn with_database(mut self, database: bool) -> Self {
+        self.database = database;
         self
     }
 
@@ -266,6 +285,7 @@ impl AgentBox {
             templates: self.templates.clone(),
             background_cleanup: self.background_cleanup,
             network: self.network.clone(),
+            database: self.database,
             request_cancel: self.request_cancel.clone(),
             progress: self.progress.clone(),
         }
@@ -535,7 +555,8 @@ impl AgentBox {
         early: &mut Delivery,
         network_locked: &mut bool,
     ) -> Result<(ExecutionResult, Option<SandboxHandle>)> {
-        let mut sandbox = None;
+        let mut sandbox: Option<SandboxHandle> = None;
+        let mut database_task = None;
         let start = Instant::now();
         let task_seconds = if keep {
             KEPT_LIFETIME_SECS
@@ -553,6 +574,21 @@ impl AgentBox {
                 .await;
             self.wait_ready(&mut id).await?;
             sandbox = Some(id.clone());
+            if self.database {
+                self.report_progress("Creating a temporary Neon database")
+                    .await;
+                let (client, config) = (self.client.clone(), self.config.clone());
+                let created = database_task
+                    .insert(tokio::spawn(
+                        async move { neon::create(&client, &config).await },
+                    ))
+                    .await;
+                database_task = None;
+                let database = Arc::new(created.context("database worker stopped")??);
+                id.database = Some(database.clone());
+                sandbox = Some(id.clone());
+                neon::wait_ready(&self.client, &self.config, &database).await?;
+            }
             self.report_progress(format!("Uploading workspace to {backend_name} sandbox"))
                 .await;
             self.upload(&id, archive).await?;
@@ -607,7 +643,18 @@ impl AgentBox {
             _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
-        let result = result.map(|execution| self.with_note(execution));
+        // Creating a project cannot be taken back mid-request, so a cancelled run waits for it
+        // here and deletes it with the sandbox.
+        if let (Some(task), Some(sandbox)) = (database_task.take(), sandbox.as_mut()) {
+            match tokio::time::timeout(CLEANUP_TIMEOUT, task).await {
+                Ok(Ok(Ok(database))) => sandbox.database = Some(Arc::new(database)),
+                Ok(_) => {}
+                Err(_) => eprintln!(
+                    "airgap: a cancelled run may have left a temporary Neon project behind"
+                ),
+            }
+        }
+        let result = result.map(|execution| self.with_note(execution, sandbox.as_ref()));
         match (keep, result, sandbox) {
             (true, Ok(execution), Some(id)) => Ok((self.priced(execution, start), Some(id))),
             (_, result, sandbox) => {
@@ -709,7 +756,7 @@ impl AgentBox {
             _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
-        let result = result.map(|execution| self.with_note(execution));
+        let result = result.map(|execution| self.with_note(execution, sandbox.as_ref()));
         if sandbox.is_some() {
             self.report_progress(format!("Cleaning up {backend_name} sandbox"))
                 .await;
@@ -718,14 +765,29 @@ impl AgentBox {
             .await
     }
 
-    fn with_note(&self, mut execution: ExecutionResult) -> ExecutionResult {
+    fn with_note(
+        &self,
+        mut execution: ExecutionResult,
+        sandbox: Option<&SandboxHandle>,
+    ) -> ExecutionResult {
         execution.sandbox_note = backend::note(&self.config);
+        if sandbox.is_some_and(|sandbox| sandbox.database.is_some()) {
+            execution.sandbox_note = Some(match execution.sandbox_note {
+                Some(note) => format!("{note}; {}", neon::NOTE),
+                None => neon::NOTE.into(),
+            });
+        }
         execution
     }
 
     /// Starts a sandbox that lives for at most `task_seconds`.
     async fn launch(&self, image: &str, task_seconds: u64) -> Result<SandboxHandle> {
         self.network.validate()?;
+        ensure!(
+            !self.database || self.network.is_open(),
+            "a Neon database needs network \"open\"; this run uses {}",
+            self.network.describe()
+        );
         self.config.policy.check_network(&self.network)?;
         // Before any paid sandbox starts; fails closed when spend cannot be checked.
         crate::audit_log::check_budget(&self.config)?;
@@ -814,26 +876,25 @@ impl AgentBox {
             if let Some(sender) = early.take() {
                 let execution = self.priced(execution.clone(), start);
                 let _ = sender.send(Ok((execution.clone(), network_locked)));
-                let cleanup =
-                    tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
+                let cleanup = tokio::time::timeout(CLEANUP_TIMEOUT, self.cleanup(sandbox)).await;
                 if !matches!(cleanup, Ok(Ok(()))) {
-                    eprintln!("airgap: {CLEANUP_WARNING}");
+                    eprintln!("airgap: {}", cleanup_warning(sandbox));
                 }
                 return Ok(execution);
             }
         }
         // Explicit awaited cleanup, including failures. Drop cannot await network IO.
-        let cleanup = tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
+        let cleanup = tokio::time::timeout(CLEANUP_TIMEOUT, self.cleanup(sandbox)).await;
         let cleanup_failed = !matches!(cleanup, Ok(Ok(())));
         match result {
             Ok(result) => {
                 let mut result = self.priced(result, start);
                 if cleanup_failed {
-                    result.cleanup_warning = Some(CLEANUP_WARNING.into());
+                    result.cleanup_warning = Some(cleanup_warning(sandbox));
                 }
                 Ok(result)
             }
-            Err(error) if cleanup_failed => Err(error.context(CLEANUP_WARNING)),
+            Err(error) if cleanup_failed => Err(error.context(cleanup_warning(sandbox))),
             Err(error) => Err(error),
         }
     }
@@ -881,7 +942,14 @@ impl AgentBox {
         command: &str,
         seconds: u64,
     ) -> Result<ExecutionResult> {
-        self.run_archived(sandbox, "airgap-cmd", workspace_script(command), seconds)
+        let mut script = workspace_script(command);
+        if let Some(database) = &sandbox.database {
+            script = format!(
+                "export DATABASE_URL={}\n{script}",
+                shell_quote(&database.url)
+            );
+        }
+        self.run_archived(sandbox, "airgap-cmd", script, seconds)
             .await
     }
 
@@ -1132,6 +1200,7 @@ impl AgentBox {
             &self.config.instabox_key,
             &self.config.maas_key,
             &self.config.github_token,
+            &self.config.neon_key,
         ]
         .into_iter()
         .flatten()
@@ -1174,15 +1243,25 @@ impl AgentBox {
         )
     }
 
-    /// Deletes only the ephemeral task; the deployment template stays warm for reuse.
+    /// Deletes the ephemeral task and its database; the deployment template stays warm for reuse.
     async fn cleanup(&self, sandbox: Option<&SandboxHandle>) -> Result<()> {
         let Some(sandbox) = sandbox else {
             return Ok(());
         };
-        match self.config.backend {
-            Backend::AgentBox => self.delete(&format!("/tasks/{}", sandbox.id)).await,
-            _ => backend::delete(&self.client, &self.config, sandbox).await,
-        }
+        let delete_sandbox = async {
+            match self.config.backend {
+                Backend::AgentBox => self.delete(&format!("/tasks/{}", sandbox.id)).await,
+                _ => backend::delete(&self.client, &self.config, sandbox).await,
+            }
+        };
+        let delete_database = async {
+            match &sandbox.database {
+                Some(database) => neon::delete(&self.client, &self.config, database).await,
+                None => Ok(()),
+            }
+        };
+        let (sandbox, database) = tokio::join!(delete_sandbox, delete_database);
+        sandbox.and(database)
     }
 
     async fn delete(&self, path: &str) -> Result<()> {

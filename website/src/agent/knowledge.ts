@@ -150,6 +150,7 @@ export const TOOLS: AirgapTool[] = [
         repeat,
         seed,
         replay: { type: "boolean", description: "Request a replay token for an eligible fresh run." },
+        database: { type: "string", enum: ["neon"], description: "Give a new sandbox its own empty temporary Neon Postgres database in DATABASE_URL, deleted with the sandbox. Needs open network." },
         include_binary: { type: "boolean", description: "Include binary files from dir or git_ref. Defaults to true for these sources." },
         files,
         dir,

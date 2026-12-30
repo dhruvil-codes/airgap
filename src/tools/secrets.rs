@@ -23,6 +23,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255})\b",
     r"\b(?:sk-[A-Za-z0-9_-]{16,255}|xox[baprs]-[A-Za-z0-9-]{16,255})\b",
+    r"\b(?:npg|napi)_[A-Za-z0-9]{12,255}\b",
     r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
 ].into_iter().map(|pattern| Regex::new(pattern).expect("static regex")).collect()
 });

@@ -213,6 +213,11 @@ pub struct Config {
     pub ssh_key: Option<String>,
     pub ssh_mode: crate::backend::ssh::SshMode,
     pub osv_api_url: String,
+    /// Creates temporary databases in this Neon account instead of Claimable Neon.
+    pub neon_key: Option<String>,
+    pub neon_org_id: Option<String>,
+    pub neon_api_url: String,
+    pub neon_claim_url: String,
     pub maas_key: Option<String>,
     pub github_token: Option<String>,
     pub agentbox_base_url: String,
@@ -288,6 +293,7 @@ impl Config {
                             | "AIRGAP_SSH_KEY"
                             | "AIRGAP_SSH_MODE"
                             | "AIRGAP_OSV_API_URL"
+                            | "NEON_ORG_ID"
                             | "AIRGAP_HONEYTOKENS_FILE"
                             | "AIRGAP_HONEYTOKEN_NO_ECHO"
                             | "AIRGAP_HOOK_ALLOW"
@@ -445,6 +451,10 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_OSV_API_URL.into())
                 .trim_end_matches('/')
                 .into(),
+            neon_key: get("NEON_API_KEY"),
+            neon_org_id: get("NEON_ORG_ID").map(|org| org.trim().to_owned()),
+            neon_api_url: crate::neon::DEFAULT_NEON_API_URL.into(),
+            neon_claim_url: crate::neon::DEFAULT_NEON_CLAIM_URL.into(),
             maas_key: get("GMI_MAAS_API_KEY").or_else(|| get("GMI_API_KEY")),
             github_token: get("GITHUB_TOKEN").or_else(|| get("GH_TOKEN")),
             agentbox_base_url: get("GMI_AGENTBOX_BASE_URL")

@@ -177,6 +177,7 @@ pub async fn create(
         id: id.into(),
         token: None,
         endpoint,
+        database: None,
     })
 }
 

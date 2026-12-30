@@ -314,6 +314,7 @@ async fn request_box(client: &Client, config: &Config, body: &Value) -> Result<S
         token: None,
         // Read by wait_ready. Returning before the box boots lets a cancelled run delete it.
         endpoint: created["id"].as_str().map(str::to_owned),
+        database: None,
     })
 }
 
@@ -755,6 +756,7 @@ mod tests {
             id: "box".into(),
             token: None,
             endpoint: None,
+            database: None,
         };
         let client = Client::new();
         let job = follow_job(&client, &config, &sandbox, "/job", Instant::now(), 1);

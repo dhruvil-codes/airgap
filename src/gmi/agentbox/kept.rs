@@ -428,7 +428,7 @@ impl AgentBox {
             };
             let result = match (result, info) {
                 (Ok(execution), Some(info)) => {
-                    Ok((this.priced(this.with_note(execution), start), info))
+                    Ok((this.priced(this.with_note(execution, Some(&task_id)), start), info))
                 }
                 (Ok(_), None) => Err(anyhow::anyhow!("sandbox {id} was closed while the command ran")),
                 (Err(error), Some(_)) => Err(anyhow::anyhow!(
@@ -574,9 +574,7 @@ impl AgentBox {
         match tokio::time::timeout(Duration::from_secs(30), this.cleanup(Some(&kept.sandbox))).await
         {
             Ok(Ok(())) => Ok(()),
-            _ => bail!(
-                "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)"
-            ),
+            _ => bail!(super::cleanup_warning(Some(&kept.sandbox))),
         }
     }
 
@@ -648,11 +646,14 @@ impl AgentBox {
         for kept in doomed {
             let this = self.with_config(kept.config.clone());
             deletions.spawn(async move {
-                let _ = tokio::time::timeout(
+                let cleanup = tokio::time::timeout(
                     Duration::from_secs(30),
                     this.cleanup(Some(&kept.sandbox)),
                 )
                 .await;
+                if !matches!(cleanup, Ok(Ok(()))) {
+                    eprintln!("airgap: {}", super::cleanup_warning(Some(&kept.sandbox)));
+                }
             });
         }
         while deletions.join_next().await.is_some() {}
