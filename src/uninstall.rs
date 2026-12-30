@@ -2,7 +2,7 @@
 
 use std::{
     env, fs,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Read},
     path::{Path, PathBuf},
 };
 
@@ -169,7 +169,8 @@ fn strip_codex(text: &str) -> Result<String> {
         kept.clear();
     }
     without_codex_server(&mut expected);
-    let mut actual: toml::Table = toml::from_str(&kept).unwrap_or_default();
+    let mut actual: toml::Table = toml::from_str(&kept)
+        .map_err(|_| anyhow::anyhow!("removing its airgap entry would break the file"))?;
     let still_there = actual
         .get("mcp_servers")
         .is_some_and(|servers| servers.get("airgap").is_some());
@@ -262,6 +263,59 @@ fn home_files(home: &Path) -> Vec<(PathBuf, Strip)> {
     .into()
 }
 
+/// Whether an existing file contains "airgap", read in pieces so its size does not matter.
+fn mentions_airgap(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(false),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(false)
+        }
+        Err(error) => return Err(error),
+    }
+    let mut file = fs::File::open(path)?;
+    let mut buffer = vec![0; 64 * 1024];
+    let mut held = 0;
+    loop {
+        let read = file.read(&mut buffer[held..])?;
+        if read == 0 {
+            return Ok(false);
+        }
+        let end = held + read;
+        if buffer[..end].windows(6).any(|window| window == b"airgap") {
+            return Ok(true);
+        }
+        // The word can span two reads.
+        held = end.min(5);
+        buffer.copy_within(end - held..end, 0);
+    }
+}
+
+fn edit(path: &Path, strip: Strip) -> Result<Option<Change>> {
+    if !mentions_airgap(path)? {
+        return Ok(None);
+    }
+    let Some(before) = setup::read_existing(path)? else {
+        return Ok(None);
+    };
+    let text = setup::text(&before)?;
+    let after = strip(text)?;
+    if after == text {
+        return Ok(None);
+    }
+    Ok(Some(Change {
+        path: path.into(),
+        after: after.into_bytes(),
+        before: Some(before),
+        private: false,
+    }))
+}
+
 /// Finds what to remove without changing anything. `project` limits it to `workspace`.
 pub fn plan(workspace: &Path, home: Option<&Path>, project: bool) -> Plan {
     let mut plan = Plan::default();
@@ -282,25 +336,7 @@ pub fn plan(workspace: &Path, home: Option<&Path>, project: bool) -> Plan {
         }
     }
     for (path, strip) in files {
-        let Ok(bytes) = fs::read(&path) else {
-            continue;
-        };
-        if !bytes.windows(6).any(|window| window == b"airgap") {
-            continue;
-        }
-        let edit = setup::text(&bytes).and_then(|text| {
-            let after = strip(text)?;
-            if after == text {
-                return Ok(None);
-            }
-            Ok(Some(Change {
-                before: setup::read_existing(&path)?,
-                after: after.into_bytes(),
-                path: path.clone(),
-                private: false,
-            }))
-        });
-        match edit {
+        match edit(&path, strip) {
             Ok(edit) => plan.edits.extend(edit),
             Err(error) => plan.manual.push((path, format!("{error:#}"))),
         }
@@ -544,6 +580,43 @@ mod tests {
         // An inline entry cannot be cut out line by line, so it is reported instead.
         assert!(strip_codex("mcp_servers = { airgap = { command = \"x\" } }\n").is_err());
         assert!(strip_codex("[mcp_servers]\nairgap = { command = \"x\" }\n").is_err());
+        // A line inside a string can look like the start of the next table.
+        assert!(strip_codex("[mcp_servers.airgap.env]\nPROMPT = '''\n[other]\n'''\n").is_err());
+    }
+
+    #[test]
+    fn edits_and_the_check_before_writing_share_one_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("AGENTS.md");
+        let installed = setup::merge_rules("# Mine\n").unwrap();
+        fs::write(&path, &installed).unwrap();
+        let plan = Plan {
+            edits: edit(&path, strip_rules).unwrap().into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(plan.edits[0].before.as_deref(), Some(installed.as_bytes()));
+        // A save after the plan was made must win.
+        let saved = installed + "new rule\n";
+        fs::write(&path, &saved).unwrap();
+        assert_eq!(apply(&plan).len(), 1);
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+    }
+
+    #[test]
+    fn large_files_are_scanned_but_never_loaded_to_edit() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("CLAUDE.md");
+        let mut text = "x".repeat(5 * 1024 * 1024);
+        fs::write(&path, &text).unwrap();
+        assert!(edit(&path, strip_rules).unwrap().is_none());
+        // Placed across the boundary between two reads.
+        text.replace_range(64 * 1024 - 3..64 * 1024 + 3, "airgap");
+        fs::write(&path, &text).unwrap();
+        let error = edit(&path, strip_rules).err().unwrap().to_string();
+        assert!(error.contains("4 MiB"), "{error}");
+        assert!(edit(&temp.path().join("missing"), strip_rules)
+            .unwrap()
+            .is_none());
     }
 
     #[test]

@@ -152,6 +152,7 @@ It removes the `airgap` entries, hooks and `mcp__airgap__*` rule from the editor
 - Project files are cleaned in the current folder and your home folder. If you ran setup in other projects, run `airgap uninstall --project` in each one first.
 - A file it cannot edit safely, such as JSON with comments, is listed for you to edit by hand. The program then stays until you fix that file and run the command again, because a leftover hook that points at a missing program can block commands in your editor.
 - `~/.airgap/audit.jsonl` is kept because it is your record of past runs.
+- If you moved the honeytokens with `AIRGAP_HONEYTOKENS_FILE`, delete those files yourself. Uninstall removes only the ones in `~/.airgap`.
 - `permissions.defaultMode` in Claude Code is kept, because airgap cannot tell who set it. If it is `bypassPermissions`, uninstall says so.
 - On Windows a running program cannot delete itself, so uninstall prints the command that deletes it. The user PATH entry stays, because other tools can share that folder.
 - If you installed `airgap-mcp` globally with npm, also run `npm uninstall -g airgap-mcp`. If you used `cargo install`, run `cargo uninstall airgap`.

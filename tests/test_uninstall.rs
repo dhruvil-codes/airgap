@@ -141,6 +141,22 @@ fn unreadable_settings_are_reported_and_left_alone() {
 
 #[cfg(unix)]
 #[test]
+fn a_file_that_cannot_be_read_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join(".claude.json");
+    write(path.clone(), "{\"mcpServers\":{\"airgap\":{}}}");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root can read it anyway.
+    if fs::read(&path).is_err() {
+        let plan = uninstall::plan(home.path(), Some(home.path()), false);
+        assert_eq!(plan.manual.len(), 1);
+        assert_eq!(plan.manual[0].0, path);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn command_removes_itself_last_and_only_when_everything_else_is_gone() {
     use std::process::{Command, Output, Stdio};
     let home = tempfile::tempdir().unwrap();
