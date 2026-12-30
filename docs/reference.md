@@ -125,6 +125,19 @@ Patch verification requires a clean base snapshot because a diff alone cannot re
 
 Repository audit uses six phases: recon, control inventory, candidate identification, skeptical verification, consolidation, and reporting. It never runs generated exploits, generates attack scripts, or probes external targets. The compatibility field `confirmed_vulnerabilities` contains model source-review judgments whose exact file/line quotes matched the snapshot. It does **not** establish runtime exploitability. Unmatched quotes become rejected hypotheses. This is a defensive workflow inspired by staged reviews; it is not a certified implementation of a Cloudflare methodology. Reports are returned through MCP; the server does not write a local REPORT.md.
 
+## Terminal: `airgap run`
+
+Newer than 0.4.1. The short way to run a command on your project:
+
+```sh
+airgap run npm test
+airgap run "npm ci && npm test"
+airgap run --neon "npm ci && npm test"
+airgap run --image golang:1.24 go test ./...
+```
+
+`airgap run` takes the same options as [`airgap exec`](#terminal-airgap-exec), with two differences. It uploads the current folder, as `--dir .` does, unless you pass `--file`, `--dir` or `--git-ref`. The command starts at the first word that is not an option, so `--` is not needed. Put options before the command. Quote the command to keep `&&` and pipes for the sandbox. In your home folder it stops and asks for `--dir`. `--neon` adds a [temporary database](#temporary-neon-database). Add `--dry-run` to see which files would be sent.
+
 ## Terminal: `airgap exec`
 
 Preview the input locally before choosing a backend. No credentials, upload, provider calls or command execution are required:
@@ -143,7 +156,7 @@ Compare `snapshot_sha256` with the digest on the actual run. It covers the selec
 airgap exec --file package.json --file src/index.js -- "npm ci && npm test"
 ```
 
-Runs one command with `sh -c` in the workspace of the selected backend. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C requests cleanup before exiting. The Claude Code hook allows `airgap exec -- '<command>'` and still checks anything chained after the quoted command.
+Runs one command with `sh -c` in the workspace of the selected backend. Each `--file` (`-f`) uploads one UTF-8 regular file, given relative to the current directory, to the same path under `/workspace`. Absolute paths, `..`, directories and symlinks are rejected. Instead of `--file`, `--dir DIR` uploads the files below a directory and `--git-ref REF` uploads the committed tree of a revision in the current repository; both use the same walker, exclusions and limits as the `dir` and `git_ref` tool parameters, and only one of the three can be given. Words after `--` are joined with spaces, so quote the command to keep `&&` and pipes for the sandbox. `--image` sets the container image (default: detected from the files) and `--timeout` the command timeout (1 to 1800 seconds, default 120). Redacted stdout and stderr are printed as they came back, followed by a one-line summary on stderr. The exit code is the command's, or 1 when it was killed or the run failed. Ctrl-C requests cleanup before exiting. The hooks allow `airgap run`, `airgap exec` and their `npx airgap-mcp` forms, and still check anything chained after the quoted command.
 
 ### Binary fixtures and warm commands
 
@@ -224,7 +237,7 @@ At most four sandbox jobs and four inference requests run concurrently. Saturate
 
 ### Temporary Neon database
 
-Pass `database: "neon"` to `airgap_sandbox_run`, or `--database neon` to `airgap exec`, and the new sandbox gets its own empty Postgres database. `setup_command` and `command` read it from `DATABASE_URL`:
+Pass `database: "neon"` to `airgap_sandbox_run`, or `--neon` to `airgap run` or `airgap exec`, and the new sandbox gets its own empty Postgres database. `setup_command` and `command` read it from `DATABASE_URL`:
 
 ```json
 {

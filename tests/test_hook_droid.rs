@@ -52,7 +52,7 @@ fn pre_tool_use_denies_host_installs_builds_and_tests_on_execute() {
         assert_eq!(specific["permissionDecision"], "deny");
         let reason = specific["permissionDecisionReason"].as_str().unwrap();
         assert!(reason.contains("airgap_sandbox_run"), "{reason}");
-        assert!(reason.contains("airgap exec"), "{reason}");
+        assert!(reason.contains("airgap run"), "{reason}");
         assert!(reason.contains("restart Droid"), "{reason}");
         assert!(!reason.contains("Claude Code"), "{reason}");
     }

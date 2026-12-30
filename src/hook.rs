@@ -224,7 +224,7 @@ fn decide(
     let command = event.get("tool_input")?.get("command")?.as_str()?;
     let label = blocked(command)?;
     Some(Outcome::Deny(format!(
-        "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Use an appropriately isolated backend with the airgap_sandbox_run MCP tool instead, airgap_verify_pr for a GitHub pull request, or `airgap exec --file <path> -- '<command>'` from the terminal. If the user explicitly wants this command on the host, ask them to restart {} with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check.",
+        "airgap blocked `{label}` on this machine: it installs dependencies or runs repository code (lifecycle scripts, build scripts, tests). Use an appropriately isolated backend with the airgap_sandbox_run MCP tool instead, airgap_verify_pr for a GitHub pull request, or `airgap run '<command>'` from the terminal (`npx -y airgap-mcp run '<command>'` if airgap is not on PATH). If the user explicitly wants this command on the host, ask them to restart {} with AIRGAP_HOOK_ALLOW=1 or remove the airgap hook. Do not rewrite the command to get around this check.",
         client.name()
     )))
 }
@@ -451,21 +451,26 @@ fn redact_tokens(value: &Value, tokens: &Honeytokens) -> Value {
         other => other.clone(),
     }
 }
+const SEPARATORS: [char; 9] = ['\n', ';', '|', '&', '`', '(', ')', '{', '}'];
+
 /// The `program subcommand` label of the first segment that installs, builds or tests.
 pub fn blocked(command: &str) -> Option<String> {
-    if let Some(local) = after_airgap_exec(command) {
-        return blocked(local);
+    let mut rest = command;
+    loop {
+        rest = after_airgap_run(rest).unwrap_or(rest);
+        let (segment, next) = rest
+            .split_once(SEPARATORS)
+            .map_or((rest, None), |(segment, next)| (segment, Some(next)));
+        let words: Vec<String> = segment
+            .split_whitespace()
+            .map(|word| word.trim_matches(['"', '\'']).to_string())
+            .filter(|word| !word.is_empty())
+            .collect();
+        if let Some(label) = classify(&words) {
+            return Some(label);
+        }
+        rest = next?;
     }
-    command
-        .split(['\n', ';', '|', '&', '`', '(', ')', '{', '}'])
-        .find_map(|segment| {
-            let words: Vec<String> = segment
-                .split_whitespace()
-                .map(|word| word.trim_matches(['"', '\'']).to_string())
-                .filter(|word| !word.is_empty())
-                .collect();
-            classify(&words)
-        })
 }
 
 fn classify(words: &[String]) -> Option<String> {
@@ -634,23 +639,38 @@ fn code_script(script: &str) -> bool {
     })
 }
 
-/// For `airgap exec [options] -- <command>`, the part of `command` that still runs on this
-/// machine: everything after a quoted remote command, or after the first shell separator.
-fn after_airgap_exec(command: &str) -> Option<&str> {
-    let command = command.trim_start();
+/// For `airgap run|exec ... <command>`, directly or through npx, the part of `command` that still
+/// runs on this machine: everything from the first shell separator outside quotes.
+fn after_airgap_run(command: &str) -> Option<&str> {
     let mut words = command.split_whitespace();
-    if program(words.next()?) != "airgap" || words.next() != Some("exec") {
+    let mut tool = program(words.next()?);
+    if tool == "npx" {
+        let package = words.find(|word| !matches!(*word, "-y" | "--yes"))?;
+        if !matches!(package, "airgap-mcp" | "airgap-mcp@latest") {
+            return None;
+        }
+        tool = "airgap-mcp".into();
+    }
+    if !matches!(tool.as_str(), "airgap" | "airgap-mcp")
+        || !matches!(words.next(), Some("run" | "exec"))
+    {
         return None;
     }
-    let remote = command[command.find(" -- ")? + 4..].trim_start();
-    match remote.chars().next() {
-        Some(quote @ ('"' | '\'')) => Some(&remote[remote[1..].find(quote)? + 2..]),
-        _ => Some(
-            remote
-                .find(['\n', ';', '|', '&', '`', '(', ')', '{', '}'])
-                .map_or("", |at| &remote[at..]),
-        ),
+    let mut quote = None;
+    let mut chars = command.trim_start().char_indices();
+    while let Some((at, c)) = chars.next() {
+        match quote {
+            _ if c == '\\' && quote != Some('\'') => {
+                chars.next();
+            }
+            Some(open) if c == open => quote = None,
+            Some(_) => {}
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            None if SEPARATORS.contains(&c) => return Some(&command.trim_start()[at..]),
+            None => {}
+        }
     }
+    quote.is_none().then_some("")
 }
 
 fn program(word: &str) -> String {
@@ -723,6 +743,17 @@ mod tests {
                 "airgap exec --file a -- \"cargo test\" | cargo build",
                 "cargo build",
             ),
+            ("airgap run npm ci && npm test", "npm test"),
+            ("airgap run 'npm test'; npm install", "npm install"),
+            (
+                "airgap run --neon \"npm test\" | cargo build",
+                "cargo build",
+            ),
+            ("airgap run \"echo \\\"\" ; npm install", "npm install"),
+            ("airgap run \"unclosed; npm install", "npm install"),
+            ("npx -y airgap-mcp run ls && npm test", "npm test"),
+            ("npx -p evil airgap-mcp run 'ls; npm test'", "npm test"),
+            ("airgap setup '; npm test'", "npm test"),
         ] {
             assert_eq!(blocked(command).as_deref(), Some(label), "{command}");
         }
@@ -755,6 +786,11 @@ mod tests {
             "airgap exec --file package.json -- 'npm ci && npm test'",
             "airgap.exe exec --timeout 300 -- \"cargo build && cargo test\"",
             "airgap exec --help",
+            "airgap run npm test",
+            "airgap run --neon \"npm ci && npm test\"",
+            "npx -y airgap-mcp run \"npm ci && npm test\"",
+            "npx airgap-mcp@latest exec --dir . -- \"npm ci && npm test\"",
+            "cd web && airgap run \"npm ci && npm test\"",
             "",
         ] {
             assert_eq!(blocked(command), None, "{command}");

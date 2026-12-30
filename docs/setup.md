@@ -19,6 +19,16 @@ airgap doctor --offline
 airgap doctor --offline --verbose
 ```
 
+In versions after 0.4.1, editor and provider names also work without dashes, in any order:
+
+```sh
+airgap setup cursor
+airgap setup codex e2b
+airgap setup claude docker --yes
+```
+
+The names are `antigravity`, `claude`, `codex`, `cursor`, `droid`, `gemini`, `opencode` and `vscode`, plus the [providers](#providers) below. Name several editors to set up all of them, and at most one provider.
+
 Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interactive runs must pass `--yes`; the installers do this automatically. Editor flags can be combined. Without flags, detection checks workspace/user editor directories and executable names on PATH. If nothing is detected, all five integrations are prepared, including in a clean directory. Factory Droid is detected from a `.factory` directory or `droid` on PATH; `--droid` is an alias for `--factory`.
 
 ## Providers

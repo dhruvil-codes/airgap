@@ -58,7 +58,8 @@ test("package metadata satisfies npx and the MCP Registry", () => {
   assert.equal(VERSION, "0.4.1");
   assert.equal(VERSION, pkg.airgapVersion);
   assert.equal(PACKAGE_VERSION, pkg.version);
-  assert.equal(pkg.bin["airgap-mcp"], "bin/airgap-mcp.js");
+  // npx picks the first name when every bin is the same file.
+  assert.deepEqual(Object.entries(pkg.bin), [["airgap-mcp", "bin/airgap-mcp.js"], ["airgap", "bin/airgap-mcp.js"]]);
   assert.equal(pkg.mcpName, "dev.useairgap/airgap");
   assert.match(pkg.name, /mcp/);
   assert.equal(pkg.homepage, "https://www.useairgap.dev");

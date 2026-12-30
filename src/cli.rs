@@ -52,7 +52,8 @@ pub fn help() {
         "Sandboxes",
         "Sandboxes",
         &[
-            ("exec", "Run a command or start a warm session"),
+            ("run", "Run a command on the current folder"),
+            ("exec", "Run a command on only the files you name"),
             ("replay", "Rerun a replay token in a fresh VM"),
             ("verify-pr", "Verify a GitHub pull request and post results"),
         ],
