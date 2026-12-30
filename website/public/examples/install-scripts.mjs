@@ -74,6 +74,11 @@ if [ "$MODE" != cleanup ]; then
   section sudo; grep -E 'execve\\("[^"]*/sudo"' /probe/trace | grep -vc ' = -1 '
   section checksum; grep -oE 'execve\\("[^"]*/(sha256sum|shasum|sha512sum|openssl|gpg|minisign|cosign)".*' /probe/trace | grep -v ' = -1 ' | sed -E 's/^execve\\("[^"]*\\/([a-z0-9]+)".*/\\1/' | sort -u
 fi
+# Added after the install, because some installers skip a shell file that already mentions them.
+if [ "$MODE" = cleanup ]; then
+  printf %s "$OWN" | cat - .bashrc > /probe/rc && cat /probe/rc > .bashrc
+  { printf %s "$OWN" | sed "s#^#.bashrc\\t#"; cat /probe/s0; } > /probe/s && mv /probe/s /probe/s0
+fi
 as_dev "$REMOVE" > /probe/rlog 2>&1; code=$?
 section removeexit; echo $code
 section removelog; tail -8 /probe/rlog
@@ -83,7 +88,18 @@ section leftdirs; LC_ALL=C comm -13 /probe/d0 /probe/d2
 section leftshell; added /probe/s0 /probe/s2
 section lost; added /probe/s2 /probe/s0
 section missing; LC_ALL=C comm -23 <(paths /probe/f0) <(paths /probe/f2)
+section syntax; bash -n .bashrc 2>&1 && bash -n .profile 2>&1
 section end
+`;
+
+// Lines a person might have written about these tools. The cleanup commands must leave them alone.
+const OWN_LINES = `# fnm, bun and nvm notes
+if [ -n "$BUN_INSTALL$NVM_DIR$VOLTA_HOME$SDKMAN_DIR$PNPM_HOME$FNM_PATH" ]; then
+  export MY_TOOLS="$BUN_INSTALL:$NVM_DIR:$VOLTA_HOME:$SDKMAN_DIR"
+fi
+export MY_PATH="$HOME/bin:$HOME/.opencode/bin:$HOME/.local/bin"
+[ -f "$HOME/.local/bin/env" ] && true "$HOME/.local/bin/env"
+[ -f "$HOME/.sdkman/bin/sdkman-init.sh" ] && true
 `;
 
 // Our own commands. They also delete everything you installed with the tool, plus its settings.
@@ -95,29 +111,29 @@ rm -rf ~/.codex
 sed -i.bak '/^# >>> Codex installer >>>$/,/^# <<< Codex installer <<<$/d' ~/.bashrc`,
   opencode: String.raw`~/.opencode/bin/opencode uninstall --force
 rm -rf ~/.opencode ~/.config/opencode ~/.local/share/opencode ~/.local/state/opencode ~/.cache/opencode
-sed -i.bak -e '/^# opencode$/d' -e '/\/\.opencode\/bin/d' ~/.bashrc`,
+sed -i.bak -e '/^# opencode$/d' -e '\|^export PATH=[^:]*/\.opencode/bin:$PATH$|d' ~/.bashrc`,
   bun: String.raw`rm -rf ~/.bun
-sed -i.bak -e '/^# bun$/d' -e '/BUN_INSTALL/d' ~/.bashrc`,
+sed -i.bak -e '/^# bun$/d' -e '\|^export BUN_INSTALL="$HOME/\.bun"$|d' -e '\|^export PATH="$BUN_INSTALL/bin:$PATH"$|d' ~/.bashrc`,
   deno: String.raw`~/.deno/bin/deno clean
 rm -rf ~/.deno`,
   nvm: String.raw`rm -rf ~/.nvm
-sed -i.bak '/NVM_DIR/d' ~/.bashrc`,
+sed -i.bak -e '\|^export NVM_DIR="$HOME/\.nvm"$|d' -e '\|^\[ -s "$NVM_DIR/.*# This loads nvm|d' ~/.bashrc`,
   fnm: String.raw`rm -rf ~/.local/share/fnm
-sed -i.bak '/^# fnm$/,/^fi$/d' ~/.bashrc`,
+sed -i.bak -e '/^# fnm$/d' -e '/^FNM_PATH=/,/^fi$/d' ~/.bashrc`,
   volta: String.raw`rm -rf ~/.volta
-sed -i.bak '/VOLTA_HOME/d' ~/.bashrc ~/.profile`,
+sed -i.bak -e '\|^export VOLTA_HOME="$HOME/\.volta"$|d' -e '\|^export PATH="$VOLTA_HOME/bin:$PATH"$|d' ~/.bashrc ~/.profile`,
   pnpm: String.raw`rm -rf ~/.local/share/pnpm ~/.local/state/pnpm ~/.cache/pnpm ~/.config/pnpm
 sed -i.bak '/^# pnpm$/,/^# pnpm end$/d' ~/.bashrc`,
   uv: String.raw`~/.local/bin/uv cache clean
 rm -rf ~/.local/share/uv ~/.config/uv
 rm -f ~/.local/bin/uv ~/.local/bin/uvx ~/.local/bin/env ~/.local/bin/env.fish ~/.config/fish/conf.d/uv.env.fish
-sed -i.bak '/\.local\/bin\/env"$/d' ~/.bashrc ~/.profile ~/.zshrc
+sed -i.bak '\|^\. "$HOME/\.local/bin/env"$|d' ~/.bashrc ~/.profile ~/.zshrc
 grep -q . ~/.zshrc || rm -f ~/.zshrc ~/.zshrc.bak`,
   pyenv: 'rm -rf ~/.pyenv',
   rust: '~/.cargo/bin/rustup self uninstall -y',
   mise: '~/.local/bin/mise implode --yes --config',
   sdkman: String.raw`rm -rf ~/.sdkman
-sed -i.bak -e '/THIS MUST BE AT THE END OF THE FILE FOR SDKMAN/d' -e '/SDKMAN_DIR/d' -e '/sdkman-init\.sh/d' ~/.bashrc`,
+sed -i.bak -e '/^#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN/d' -e '\|^export SDKMAN_DIR="$HOME/\.sdkman"$|d' -e '\|^\[\[ -s "$HOME/\.sdkman/bin/sdkman-init\.sh" \]\]|d' ~/.bashrc`,
   homebrew: String.raw`NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)"
 sudo rmdir /home/linuxbrew/.linuxbrew /home/linuxbrew`,
   airgap: String.raw`rm -f ~/.local/bin/airgap
@@ -152,7 +168,7 @@ await new Promise((resolve) => dns.bind(53, bridge, resolve));
 
 async function probe(tool, mode, remove) {
   lookups = new Set();
-  const env = { MODE: mode, INSTALL: tool.install, VERSION: tool.version, REMOVE: remove || 'true' };
+  const env = { MODE: mode, INSTALL: tool.install, VERSION: tool.version, REMOVE: remove || 'true', OWN: OWN_LINES };
   const args = ['run', '--rm', '--cap-add', 'SYS_PTRACE', '--dns', bridge, ...Object.entries(env).flatMap(([key, value]) => ['-e', `${key}=${value}`]), 'install-scripts', 'bash', '/probe/probe.sh'];
   const child = spawn('docker', args, { stdio: ['ignore', 'pipe', 'inherit'] });
   const chunks = [];
@@ -226,7 +242,10 @@ for (const tool of TOOLS.filter((tool) => !only.length || only.includes(tool.id)
       shellLines: shellLines(b.leftshell),
       lostFiles: b.missing.map(home),
       lostLines: shellLines(b.lost),
+      shellErrors: b.syntax,
     },
+    cleanupExit: Number(b.removeexit[0]),
+    ...(b.removeexit[0] === '0' ? {} : { cleanupLog: b.removelog }),
     ...(a.exit[0] === '0' && b.exit[0] === '0' ? {} : { log: a.log }),
     ...(a.removeexit[0] === '0' ? {} : { uninstallLog: a.removelog }),
   });

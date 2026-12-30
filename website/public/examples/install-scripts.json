@@ -9,7 +9,7 @@
       "install": "curl -fsSL https://claude.ai/install.sh | bash",
       "version": "2.1.358 (Claude Code)",
       "exit": 0,
-      "seconds": 2.8,
+      "seconds": 2.6,
       "diskKiB": 318880,
       "newFiles": 4,
       "folders": {
@@ -51,15 +51,17 @@
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "codex",
       "install": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
       "version": "codex-cli 0.180.0",
       "exit": 0,
-      "seconds": 6.4,
+      "seconds": 3.8,
       "diskKiB": 504332,
       "newFiles": 54,
       "folders": {
@@ -132,7 +134,7 @@
           "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/licenses",
           "~/.codex/tmp",
           "~/.codex/tmp/arg0-linux",
-          "~/.codex/tmp/arg0-linux/codex-arg0mxoKPu"
+          "~/.codex/tmp/arg0-linux/codex-arg0jt8Gnt"
         ],
         "shellLines": [
           {
@@ -155,15 +157,17 @@
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "opencode",
       "install": "curl -fsSL https://opencode.ai/v2/install | bash",
       "version": "opencode v2.7.0",
       "exit": 0,
-      "seconds": 2.2,
+      "seconds": 2.1,
       "diskKiB": 268304,
       "newFiles": 2,
       "folders": {
@@ -219,21 +223,23 @@
           }
         ]
       },
-      "cleanup": "~/.opencode/bin/opencode uninstall --force\nrm -rf ~/.opencode ~/.config/opencode ~/.local/share/opencode ~/.local/state/opencode ~/.cache/opencode\nsed -i.bak -e '/^# opencode$/d' -e '/\\/\\.opencode\\/bin/d' ~/.bashrc",
+      "cleanup": "~/.opencode/bin/opencode uninstall --force\nrm -rf ~/.opencode ~/.config/opencode ~/.local/share/opencode ~/.local/state/opencode ~/.cache/opencode\nsed -i.bak -e '/^# opencode$/d' -e '\\|^export PATH=[^:]*/\\.opencode/bin:$PATH$|d' ~/.bashrc",
       "cleanupLeft": {
         "files": [],
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "bun",
       "install": "curl -fsSL https://bun.com/install | bash",
       "version": "1.5.0",
       "exit": 0,
-      "seconds": 1.6,
+      "seconds": 1.4,
       "diskKiB": 155484,
       "newFiles": 2,
       "folders": {
@@ -287,21 +293,23 @@
           }
         ]
       },
-      "cleanup": "rm -rf ~/.bun\nsed -i.bak -e '/^# bun$/d' -e '/BUN_INSTALL/d' ~/.bashrc",
+      "cleanup": "rm -rf ~/.bun\nsed -i.bak -e '/^# bun$/d' -e '\\|^export BUN_INSTALL=\"$HOME/\\.bun\"$|d' -e '\\|^export PATH=\"$BUN_INSTALL/bin:$PATH\"$|d' ~/.bashrc",
       "cleanupLeft": {
         "files": [],
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "deno",
       "install": "curl -fsSL https://deno.land/install.sh | sh",
       "version": "deno 2.9.10 (stable, release, x86_64-unknown-linux-gnu) v8 15.8.62.23-rusty typescript 6.0.3",
       "exit": 0,
-      "seconds": 1,
+      "seconds": 1.1,
       "diskKiB": 96788,
       "newFiles": 1,
       "folders": {
@@ -332,15 +340,17 @@
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "nvm",
       "install": "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash",
       "version": "0.42.0",
       "exit": 0,
-      "seconds": 0.8,
+      "seconds": 0.6,
       "diskKiB": 5536,
       "newFiles": 713,
       "folders": {
@@ -393,21 +403,23 @@
           }
         ]
       },
-      "cleanup": "rm -rf ~/.nvm\nsed -i.bak '/NVM_DIR/d' ~/.bashrc",
+      "cleanup": "rm -rf ~/.nvm\nsed -i.bak -e '\\|^export NVM_DIR=\"$HOME/\\.nvm\"$|d' -e '\\|^\\[ -s \"$NVM_DIR/.*# This loads nvm|d' ~/.bashrc",
       "cleanupLeft": {
         "files": [],
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "fnm",
       "install": "curl -fsSL https://fnm.vercel.app/install | bash",
       "version": "fnm 1.39.0",
       "exit": 0,
-      "seconds": 0.3,
+      "seconds": 0.2,
       "diskKiB": 7220,
       "newFiles": 1,
       "folders": {
@@ -489,21 +501,23 @@
           }
         ]
       },
-      "cleanup": "rm -rf ~/.local/share/fnm\nsed -i.bak '/^# fnm$/,/^fi$/d' ~/.bashrc",
+      "cleanup": "rm -rf ~/.local/share/fnm\nsed -i.bak -e '/^# fnm$/d' -e '/^FNM_PATH=/,/^fi$/d' ~/.bashrc",
       "cleanupLeft": {
         "files": [],
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "volta",
       "install": "curl https://get.volta.sh | bash",
       "version": "2.0.2",
       "exit": 0,
-      "seconds": 0.4,
+      "seconds": 0.6,
       "diskKiB": 29988,
       "newFiles": 11,
       "folders": {
@@ -567,21 +581,23 @@
           }
         ]
       },
-      "cleanup": "rm -rf ~/.volta\nsed -i.bak '/VOLTA_HOME/d' ~/.bashrc ~/.profile",
+      "cleanup": "rm -rf ~/.volta\nsed -i.bak -e '\\|^export VOLTA_HOME=\"$HOME/\\.volta\"$|d' -e '\\|^export PATH=\"$VOLTA_HOME/bin:$PATH\"$|d' ~/.bashrc ~/.profile",
       "cleanupLeft": {
         "files": [],
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "pnpm",
       "install": "curl -fsSL https://get.pnpm.io/install.sh | sh -",
       "version": "12.31.0",
       "exit": 0,
-      "seconds": 1.7,
+      "seconds": 1.2,
       "diskKiB": 72048,
       "newFiles": 504,
       "folders": {
@@ -678,15 +694,17 @@
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "uv",
       "install": "curl -LsSf https://astral.sh/uv/install.sh | sh",
       "version": "uv 0.14.0 (x86_64-unknown-linux-gnu)",
       "exit": 0,
-      "seconds": 0.5,
+      "seconds": 0.4,
       "diskKiB": 38324,
       "newFiles": 7,
       "folders": {
@@ -761,22 +779,24 @@
           }
         ]
       },
-      "cleanup": "~/.local/bin/uv cache clean\nrm -rf ~/.local/share/uv ~/.config/uv\nrm -f ~/.local/bin/uv ~/.local/bin/uvx ~/.local/bin/env ~/.local/bin/env.fish ~/.config/fish/conf.d/uv.env.fish\nsed -i.bak '/\\.local\\/bin\\/env\"$/d' ~/.bashrc ~/.profile ~/.zshrc\ngrep -q . ~/.zshrc || rm -f ~/.zshrc ~/.zshrc.bak",
+      "cleanup": "~/.local/bin/uv cache clean\nrm -rf ~/.local/share/uv ~/.config/uv\nrm -f ~/.local/bin/uv ~/.local/bin/uvx ~/.local/bin/env ~/.local/bin/env.fish ~/.config/fish/conf.d/uv.env.fish\nsed -i.bak '\\|^\\. \"$HOME/\\.local/bin/env\"$|d' ~/.bashrc ~/.profile ~/.zshrc\ngrep -q . ~/.zshrc || rm -f ~/.zshrc ~/.zshrc.bak",
       "cleanupLeft": {
         "files": [],
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "pyenv",
       "install": "curl -fsSL https://pyenv.run | bash",
       "version": "pyenv 2.9.1",
       "exit": 0,
-      "seconds": 3.5,
-      "diskKiB": 19804,
+      "seconds": 2.6,
+      "diskKiB": 19800,
       "newFiles": 2057,
       "folders": {
         "~/.pyenv": 2057
@@ -807,8 +827,10 @@
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "rust",
@@ -859,15 +881,17 @@
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "mise",
       "install": "curl https://mise.run | sh",
       "version": "2026.12.21 linux-x64 (2026-12-28)",
       "exit": 0,
-      "seconds": 1.8,
+      "seconds": 1.7,
       "diskKiB": 240720,
       "newFiles": 1,
       "folders": {
@@ -900,15 +924,17 @@
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "sdkman",
       "install": "curl -s \"https://get.sdkman.io\" | bash",
       "version": "5.24.1",
       "exit": 0,
-      "seconds": 1.8,
+      "seconds": 1.5,
       "diskKiB": 5360,
       "newFiles": 34,
       "folders": {
@@ -963,26 +989,28 @@
           }
         ]
       },
-      "cleanup": "rm -rf ~/.sdkman\nsed -i.bak -e '/THIS MUST BE AT THE END OF THE FILE FOR SDKMAN/d' -e '/SDKMAN_DIR/d' -e '/sdkman-init\\.sh/d' ~/.bashrc",
+      "cleanup": "rm -rf ~/.sdkman\nsed -i.bak -e '/^#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN/d' -e '\\|^export SDKMAN_DIR=\"$HOME/\\.sdkman\"$|d' -e '\\|^\\[\\[ -s \"$HOME/\\.sdkman/bin/sdkman-init\\.sh\" \\]\\]|d' ~/.bashrc",
       "cleanupLeft": {
         "files": [],
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "homebrew",
       "install": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
       "version": "Homebrew 7.0.24",
       "exit": 0,
-      "seconds": 25.9,
-      "diskKiB": 286328,
-      "newFiles": 6393,
+      "seconds": 13.4,
+      "diskKiB": 286844,
+      "newFiles": 6381,
       "folders": {
         "~/.cache/Homebrew": 17,
-        "/home/linuxbrew/.linuxbrew": 6376
+        "/home/linuxbrew/.linuxbrew": 6364
       },
       "changedFiles": [],
       "shellLines": [],
@@ -1017,15 +1045,17 @@
         "folders": [],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     },
     {
       "id": "airgap",
       "install": "curl -fsSL https://raw.githubusercontent.com/dhruvil-codes/airgap/main/scripts/install.sh | bash",
       "version": "airgap 0.4.1",
       "exit": 0,
-      "seconds": 1.2,
+      "seconds": 0.7,
       "diskKiB": 21432,
       "newFiles": 16,
       "folders": {
@@ -1136,8 +1166,10 @@
         ],
         "shellLines": [],
         "lostFiles": [],
-        "lostLines": []
-      }
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
     }
   ]
 }

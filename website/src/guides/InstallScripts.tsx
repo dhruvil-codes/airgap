@@ -320,8 +320,8 @@ export function InstallScripts() {
       <h3>Before you remove a tool</h3>
       <p>
         The commands below delete the tool and everything you installed with it. We ran each set on a fresh install. Apart
-        from airgap's, they left no files and no shell lines, and they didn't touch the lines that were there before. On your
-        computer, check these first:
+        from airgap's, they left no files and no shell lines. We also put lines of our own that mention these tools in{" "}
+        {c("~/.bashrc")}, and the commands left them alone. On your computer, check these first:
       </p>
       <ul>
         <li>
@@ -345,7 +345,11 @@ export function InstallScripts() {
         throwaway container, run the script inside it, then leave with {c("exit")}:
       </p>
       <Cmd>{`docker run -it --name try-install debian:bookworm bash -c "apt-get update && apt-get install -y curl ca-certificates git unzip && bash"`}</Cmd>
-      <p>{c("docker diff")} then lists every file that was added (A) or changed (C). The second command deletes the container.</p>
+      <p>
+        {c("docker diff")} then lists the files that were added (A) or changed (C). {c("grep /root")} shows only the home
+        folder, because the full list also has the packages from the first step. Run it without {c("grep")} to see changes
+        elsewhere, such as {c("/usr/local/bin")}. The second command deletes the container.
+      </p>
       <Cmd>{`docker diff try-install | grep /root\ndocker rm try-install`}</Cmd>
       <p>
         A container shares your computer's kernel, so use a virtual machine for a script you think is hostile. airgap can{" "}
