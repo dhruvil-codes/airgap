@@ -201,7 +201,7 @@ All read-only, unauthenticated and CORS-enabled. They answer questions about air
 - [Homepage as Markdown](https://www.useairgap.dev/index.md): the problem, how one call works, gates, tools and comparison with local Docker.
 - [Docs](https://www.useairgap.dev/docs.md): install, register, credentials, doctor, all 12 tools and configuration.
 - [Pricing](https://www.useairgap.dev/pricing.md): Free software. Provider compute, plan fees and inference are separate. Includes examples before credits.
-- [Guides](https://www.useairgap.dev/guides.md): index of all 36 walkthroughs, comparisons and security deep dives below.
+- [Guides](https://www.useairgap.dev/guides.md): index of all 40 walkthroughs, comparisons and security deep dives below.
   - [Install airgap with your agent](https://www.useairgap.dev/guides/agent-install.md): the prompt to paste, what your agent will do and what it changes.
   - [Test a pull request you don't trust, off your machine](https://www.useairgap.dev/guides/verify-pr.md): end-to-end `airgap_verify_pr` pipeline (injection scan, manifest audit, SHA-pinned clone, build, test, redaction, unsigned SHA-256 receipt), parameters, JSON call example and failure modes.
   - [Test a local patch](https://www.useairgap.dev/guides/verify-patch.md): apply an uncommitted unified diff to clean base files with `airgap_verify_patch`, strict Rust/pytest verification gates, limits and receipt format.
@@ -241,6 +241,7 @@ All read-only, unauthenticated and CORS-enabled. They answer questions about air
   - [Do Git worktrees share localhost ports?](https://www.useairgap.dev/guides/git-worktrees-share-ports.md): two worktrees at the same commit in one network namespace, one bind conflict and three HTTP 200 responses. Includes the script and results.
   - [Claude Code sandbox: how to turn it on, and what it still lets through](https://www.useairgap.dev/guides/claude-code-sandbox.md): ten actions in four sandbox setups, the settings that close most gaps, and when to use a container or VM. Includes the script and results.
   - [Free cloud sandboxes for AI coding agents: which limits reset?](https://www.useairgap.dev/guides/free-cloud-sandboxes-ai-agents.md): monthly quotas, trial credits, card checks and a worked example for 600 test runs. Includes the sandbox/free directory.
+  - [What popular install scripts change on your computer](https://www.useairgap.dev/guides/what-install-scripts-change.md): files and shell lines that 16 curl | bash installers add, what uninstalling leaves behind, and tested cleanup commands. Includes the script and results.
 - [Setup guide](https://www.useairgap.dev/docs/setup.md): `airgap setup` flags, files written per client, credentials, routing rules, doctor and installer options.
 - [Tool and configuration reference](https://www.useairgap.dev/docs/reference.md): every tool's inputs and behaviour, images, environment variables, cleanup and receipts.
 - [Hosting with airgap serve](https://www.useairgap.dev/docs/hosting.md): Streamable HTTP, Fly.io and Railway deploys, bearer auth, BYOK headers and client configs.
