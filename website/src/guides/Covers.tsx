@@ -510,6 +510,18 @@ function SandboxStudy() {
   );
 }
 
+function InstallStudy() {
+  return (
+    <>
+      <Flow d="M110 84 H156 Q168 84 168 72 V68 Q168 56 180 56 H200" />
+      <Flow d="M110 84 H156 Q168 84 168 96 V100 Q168 112 180 112 H200" />
+      <Pill x={24} y={84} label="install.sh" tone="accent" anchor="start" />
+      <Pill x={200} y={56} label="~/.local" anchor="start" />
+      <Pill x={200} y={112} label="~/.bashrc" tone="bad" dot anchor="start" />
+    </>
+  );
+}
+
 const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "verify-pr": VerifyPr,
   "verify-patch": VerifyPatch,
@@ -551,6 +563,7 @@ const COVERS: Record<string, (props: { p: string }) => ReactNode> = {
   "git-worktrees-share-ports": PortStudy,
   "claude-code-sandbox": SandboxStudy,
   "free-cloud-sandboxes-ai-agents": Run,
+  "what-install-scripts-change": InstallStudy,
 };
 
 // `idp` keeps gradient and filter ids unique when several covers share a page.

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { LINKS, SETUP_PROMPT, at } from "../content";
 import { Cmd, DocTable, Prompt } from "../pages/DocLayout";
+import { InstallScripts } from "./InstallScripts";
 import { guidePath } from "./meta";
 
 const c = (s: string) => <code>{s}</code>;
@@ -3609,6 +3610,11 @@ airgap doctor`}</Cmd>
         </p>
       </>
     ),
+  },
+  {
+    id: "what-install-scripts-change",
+    title: "What popular install scripts change on your computer",
+    body: <InstallScripts />,
   },
 ];
 

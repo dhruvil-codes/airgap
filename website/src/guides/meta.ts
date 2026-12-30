@@ -15,6 +15,8 @@ export type GuideMeta = {
   metaDescription?: string;
   // Curated topically related guide slugs rendered in "Keep reading" (4 per page for strong internal linking).
   related?: string[];
+  // Skips the cover and install strip, so an interactive table is the first thing under the title.
+  tool?: boolean;
   // Visible FAQ block + matching FAQPage JSON-LD for high-intent guides.
   faq?: GuideFaq[];
   // Date the guide's content last changed (YYYY-MM-DD). Used for the sitemap <lastmod> and the guide's
@@ -670,6 +672,36 @@ export const GUIDE_META: GuideMeta[] = [
       },
     ],
     updated: "2026-12-26",
+  },
+  {
+    slug: "what-install-scripts-change",
+    tool: true,
+    group: "security",
+    title: "What popular install scripts change on your computer",
+    seoTitle: "What 16 Install Scripts Change and How to Undo It",
+    card: "We ran 16 curl | bash installers, listed every change and tested the commands that undo them.",
+    summary: "What the install scripts for Bun, uv, nvm, Rust, Homebrew, Claude Code and ten more tools add to a Linux computer, what stays after you uninstall them, and tested commands that remove the rest.",
+    metaDescription: "We ran 16 curl | bash installers on Linux. See the files and shell lines each one adds, what uninstalling leaves behind, and tested cleanup commands.",
+    related: ["test-untrusted-repo-safely", "stop-npm-postinstall-supply-chain-attacks-coding-agents", "claude-code-sandbox", "can-coding-agents-read-env-files"],
+    faq: [
+      {
+        q: "How do I uninstall something I installed with curl | bash?",
+        a: "Check whether the tool has its own uninstall command first, as Rust, mise and Homebrew do. If it doesn't, delete its program and data folders, then remove the lines it added to your shell files, such as ~/.bashrc or ~/.zshrc.",
+      },
+      {
+        q: "Does deleting ~/.bun remove Bun completely?",
+        a: "Almost. It removes the program, but three lines stay in ~/.bashrc: a comment, BUN_INSTALL and a PATH line. They do no harm, and you can delete them.",
+      },
+      {
+        q: "Is it safe to run curl | bash?",
+        a: "The script can read and change anything your user account can, so it depends on who wrote it. Download the script and read it first, or run it in a container or virtual machine to see what it changes.",
+      },
+      {
+        q: "Do install scripts need sudo?",
+        a: "Most don't. In our test, only Homebrew used sudo. The other 15 installed into the home folder.",
+      },
+    ],
+    updated: "2026-12-30",
   },
 ];
 
