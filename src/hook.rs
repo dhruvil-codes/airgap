@@ -664,6 +664,10 @@ fn after_airgap_run(command: &str) -> Option<&str> {
                 chars.next();
             }
             Some(open) if c == open => quote = None,
+            // The host shell runs substitutions inside double quotes before airgap starts.
+            Some('"') if c == '`' || command.trim_start()[at..].starts_with("$(") => {
+                return Some(&command.trim_start()[at..]);
+            }
             Some(_) => {}
             None if matches!(c, '"' | '\'') => quote = Some(c),
             None if SEPARATORS.contains(&c) => return Some(&command.trim_start()[at..]),
@@ -751,6 +755,9 @@ mod tests {
             ),
             ("airgap run \"echo \\\"\" ; npm install", "npm install"),
             ("airgap run \"unclosed; npm install", "npm install"),
+            ("airgap run \"echo $(npm test)\"", "npm test"),
+            ("airgap run \"echo `npm test`\"", "npm test"),
+            ("airgap exec -- \"echo $(npm install)\"", "npm install"),
             ("npx -y airgap-mcp run ls && npm test", "npm test"),
             ("npx -p evil airgap-mcp run 'ls; npm test'", "npm test"),
             ("airgap setup '; npm test'", "npm test"),
@@ -787,6 +794,9 @@ mod tests {
             "airgap.exe exec --timeout 300 -- \"cargo build && cargo test\"",
             "airgap exec --help",
             "airgap run npm test",
+            "airgap run 'echo $(npm test)'",
+            "airgap run \"echo \\$(npm test)\"",
+            "airgap run \"echo $(date)\"",
             "airgap run --neon \"npm ci && npm test\"",
             "npx -y airgap-mcp run \"npm ci && npm test\"",
             "npx airgap-mcp@latest exec --dir . -- \"npm ci && npm test\"",
