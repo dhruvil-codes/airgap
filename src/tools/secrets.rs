@@ -23,7 +23,7 @@ pub(crate) static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255})\b",
     r"\b(?:sk-[A-Za-z0-9_-]{16,255}|xox[baprs]-[A-Za-z0-9-]{16,255})\b",
-    r"\b(?:npg|napi)_[A-Za-z0-9]{12,255}\b",
+    r"\b(?:npg_[A-Za-z0-9]{12,255}|napi_[A-Za-z0-9]{20,255})\b",
     r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b",
 ].into_iter().map(|pattern| Regex::new(pattern).expect("static regex")).collect()
 });
@@ -129,7 +129,7 @@ pub fn redact(text: &str) -> Redaction {
 }
 
 /// Only formats that are credentials wherever they appear (private keys, AWS key IDs, GitHub,
-/// OpenAI and Slack tokens, JWTs) and URL passwords. Agent hooks use this on every tool result,
+/// OpenAI, Slack and Neon tokens, JWTs) and URL passwords. Agent hooks use this on every tool result,
 /// where flagging `token = getToken()` in source code would hide ordinary output.
 pub fn redact_high_confidence(text: &str) -> Redaction {
     redact_with(text, false, false)
