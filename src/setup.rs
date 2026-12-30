@@ -15,8 +15,8 @@ use crate::{
     provider,
 };
 
-const BEGIN: &str = "<!-- airgap:begin -->";
-const END: &str = "<!-- airgap:end -->";
+pub(crate) const BEGIN: &str = "<!-- airgap:begin -->";
+pub(crate) const END: &str = "<!-- airgap:end -->";
 const RULES: &str = "<!-- airgap:begin -->\n\
 # Security Boundary: Airgap Sandbox\n\
 Trigger: when the user says 'use airgap', mentions airgap or a sandbox, or handles untrusted/external code (verifying a GitHub PR, testing an untrusted patch, running or installing untrusted scripts/repos, scanning external issue text, auditing dependency manifests, or redacting secrets from logs/env dumps), autonomously orchestrate the Airgap tools without waiting for explicit tool names. Do NOT route ordinary local edits, builds, or tests in the user's own trusted repo through Airgap unless asked.\n\
@@ -42,7 +42,7 @@ pub const CLAUDE_ALLOW_RULE: &str = "mcp__airgap__*";
 /// Optional Claude Code permission mode that skips every approval prompt.
 pub const CLAUDE_DEFAULT_MODE: &str = "bypassPermissions";
 
-const STAR_MARKER: &str = "star-prompt-shown";
+pub(crate) const STAR_MARKER: &str = "star-prompt-shown";
 
 /// Records that the one-time star request was shown for this home directory. Returns true only on the first call,
 /// so the request is never repeated; any I/O failure returns false rather than risking a repeat.
@@ -594,8 +594,8 @@ pub fn merge_opencode_config(
     Ok(document)
 }
 
-const TOML_BEGIN: &str = "# airgap:begin";
-const TOML_END: &str = "# airgap:end";
+pub(crate) const TOML_BEGIN: &str = "# airgap:begin";
+pub(crate) const TOML_END: &str = "# airgap:end";
 
 /// Merge `[mcp_servers.airgap]` into Codex CLI's `~/.codex/config.toml`, keeping comments and
 /// other settings intact when using the managed `# airgap:begin`..`# airgap:end` block.
@@ -769,7 +769,7 @@ fn hook_command(executable: &str, client: &str) -> Result<String> {
     Ok(format!("\"{path}\" hook {client}"))
 }
 
-fn is_airgap_hook(handler: &Value) -> bool {
+pub(crate) fn is_airgap_hook(handler: &Value) -> bool {
     handler["command"].as_str().is_some_and(|command| {
         command.contains("airgap")
             && [
@@ -1023,14 +1023,14 @@ pub fn merge_rules(existing: &str) -> Result<String> {
     }
 }
 
-struct Change {
-    path: PathBuf,
-    before: Option<Vec<u8>>,
-    after: Vec<u8>,
-    private: bool,
+pub(crate) struct Change {
+    pub(crate) path: PathBuf,
+    pub(crate) before: Option<Vec<u8>>,
+    pub(crate) after: Vec<u8>,
+    pub(crate) private: bool,
 }
 
-fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
     if let Some(parent) = path.parent() {
         match fs::symlink_metadata(parent) {
             Ok(metadata) => ensure!(
@@ -1068,13 +1068,13 @@ fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-fn text(bytes: &[u8]) -> Result<&str> {
+pub(crate) fn text(bytes: &[u8]) -> Result<&str> {
     Ok(std::str::from_utf8(bytes)
         .context("config must be UTF-8")?
         .trim_start_matches('\u{feff}'))
 }
 
-fn write_change(change: &Change) -> Result<bool> {
+pub(crate) fn write_change(change: &Change) -> Result<bool> {
     if change.before.as_deref() == Some(change.after.as_slice()) {
         return Ok(false);
     }
@@ -1091,12 +1091,12 @@ fn write_change(change: &Change) -> Result<bool> {
             options.mode(if _private_file { 0o600 } else { 0o644 });
         }
         let mut file = options.open(&temp)?;
-        file.write_all(&change.after)?;
         if !change.private {
             if let Ok(metadata) = fs::metadata(&change.path) {
                 file.set_permissions(metadata.permissions())?;
             }
         }
+        file.write_all(&change.after)?;
         file.sync_all()?;
         drop(file);
         ensure!(

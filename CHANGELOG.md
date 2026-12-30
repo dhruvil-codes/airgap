@@ -11,9 +11,11 @@ Changes are recorded here before each release.
 - `npm i -g airgap-mcp` also installs the command as `airgap`.
 - Temporary Neon databases: `database: "neon"` on `airgap_sandbox_run`, or `airgap run --neon`, gives a new sandbox its own empty Postgres database in `DATABASE_URL` and deletes it with the sandbox. It uses an anonymous Claimable Neon project, or a separate project in your account when `NEON_API_KEY` is set.
 - Neon passwords and API keys are redacted from output.
+- `airgap uninstall` removes what setup and the installer added and keeps your other settings. `--dry-run` lists it first and `--project` cleans only the current folder.
 
 ### Fixed
 
+- The Linux and macOS installer created `~/.bash_profile` when it was missing, which made Bash login shells skip `~/.profile`. It now adds its line to the file your shell already reads. Running it again repairs a computer where that happened.
 - The agent hooks blocked `npx -y airgap-mcp exec -- "npm ci && npm test"` as if it ran on your computer. They now allow it, also after `cd folder &&`.
 
 ## [0.4.1] - 2026-12-29

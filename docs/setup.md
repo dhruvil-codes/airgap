@@ -138,6 +138,24 @@ With the AgentBox backend and a compute key, `airgap doctor` can start a billabl
 
 The first time setup completes or doctor passes in an interactive terminal, airgap prints one line asking for a GitHub star and creates `~/.airgap/star-prompt-shown` so it never asks again. It is skipped when output is not a terminal, when `CI` is set, or when `AIRGAP_NO_STAR_PROMPT` is set.
 
+## Uninstall
+
+```sh
+airgap uninstall --dry-run   # list what would be removed
+airgap uninstall             # list it, ask, then remove it
+airgap uninstall --yes       # do not ask
+airgap uninstall --project   # clean only this folder and keep airgap installed
+```
+
+It removes the `airgap` entries, hooks and `mcp__airgap__*` rule from the editor settings listed above, the airgap block from `CLAUDE.md`, `AGENTS.md`, `.cursorrules` and `.github/copilot-instructions.md`, the honeytokens, the installer's PATH line and the program itself. The rest of each file stays. A file is deleted only when nothing else is left in it. API keys saved in the `airgap` entries are deleted with them.
+
+- Project files are cleaned in the current folder and your home folder. If you ran setup in other projects, run `airgap uninstall --project` in each one first.
+- A file it cannot edit safely, such as JSON with comments, is listed for you to edit by hand. The program then stays until you fix that file and run the command again, because a leftover hook that points at a missing program can block commands in your editor.
+- `~/.airgap/audit.jsonl` is kept because it is your record of past runs.
+- `permissions.defaultMode` in Claude Code is kept, because airgap cannot tell who set it. If it is `bypassPermissions`, uninstall says so.
+- On Windows a running program cannot delete itself, so uninstall prints the command that deletes it. The user PATH entry stays, because other tools can share that folder.
+- If you installed `airgap-mcp` globally with npm, also run `npm uninstall -g airgap-mcp`. If you used `cargo install`, run `cargo uninstall airgap`.
+
 ## Installer options
 
 The installers support x86_64 and ARM64 on Linux, macOS and Windows. They require published release assets and checksums. Linux/macOS require Bash, curl, tar and sha256sum or shasum. Windows uses PowerShell and .NET. No Rust or Python runtime is needed.
@@ -146,6 +164,6 @@ The installers support x86_64 and ARM64 on Linux, macOS and Windows. They requir
 - `AIRGAP_INSTALL_DIR` chooses an absolute directory. Defaults use writable `/usr/local/bin`, existing `~/.cargo/bin`, or `~/.local/bin` on Unix; Windows uses `%USERPROFILE%\.cargo\bin`.
 - `AIRGAP_NO_PATH_UPDATE=1` skips shell-profile or Windows user-PATH updates for portable installs. Editor entries still use the absolute executable path.
 
-The shell installer appends PATH to the relevant profile when needed, leaving symlinked profiles untouched. Windows updates user PATH when permitted. A new terminal may be needed to invoke `airgap` by name; editors may need a reload regardless of PATH.
+The shell installer appends PATH to the relevant profile when needed, leaving symlinked profiles untouched. For Bash that is `~/.bashrc` and the file your login shell already reads: `~/.bash_profile`, `~/.bash_login` or `~/.profile`. Windows updates user PATH when permitted. A new terminal may be needed to invoke `airgap` by name; editors may need a reload regardless of PATH.
 
 Checksums are verified before replacement. Invalid checksums and unexpected executable/archive shapes fail. A checksum provides integrity, not a publisher signature. CI artifacts and drafts are not published releases. See [the release process](releasing.md).
