@@ -15,6 +15,7 @@ fn main() -> anyhow::Result<()> {
     }
     match args.first().map(String::as_str) {
         Some("init" | "setup") => return setup::run(&args[1..]),
+        Some("uninstall") => return airgap::uninstall::run(&args[1..]),
         Some("hook") => return hook::run(&args[1..]),
         Some("honeypot") => return airgap::honeypot::run(&args[1..]),
         Some("scrub-transcripts") => return airgap::scrub::run(&args[1..]),

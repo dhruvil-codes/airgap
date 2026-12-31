@@ -24,6 +24,7 @@ pub mod serve;
 pub mod setup;
 pub mod tenant;
 pub mod tools;
+pub mod uninstall;
 
 /// One-column brand mark: a plate on a plate, after the stacked layers in `favicon.svg`.
 pub const MARK: &str = "◈";

@@ -47,7 +47,16 @@ pub fn help() {
         }
     };
     section("Start here · no API key needed", "No key", &QUICK[..3]);
-    section("Setup and diagnostics", "Setup", &QUICK[3..6]);
+    section(
+        "Setup and diagnostics",
+        "Setup",
+        &[
+            QUICK[3],
+            QUICK[4],
+            QUICK[5],
+            ("uninstall", "Remove airgap from this computer"),
+        ],
+    );
     section(
         "Sandboxes",
         "Sandboxes",
