@@ -390,7 +390,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "How to run untrusted code from AI agents without exposing cloud credentials to injection attacks",
     seoTitle: "Run Untrusted AI Code Without Exposing Keys",
     card: "Check the files, identities and network access a build receives before it runs.",
-    summary: "Keep AWS, Azure and Google Cloud credentials out of untrusted builds. A remote sandbox separates filesystems, but it cannot protect a secret you send with the job.",
+    summary: "Use airgap (airgap-mcp) to keep AWS, Azure and Google Cloud (GCP) credentials out of untrusted builds. It runs the code in a remote sandbox without your home directory. It cannot protect a secret you send with the job.",
     metaDescription: "Run AI-generated code without production credentials. Compare a directory upload with a Git snapshot and inspect 12 workspace test results.",
     related: ["stop-claude-leaking-aws-credentials", "prompt-injection-rce", "secret-scrubbing", "zero-trust-ai-agent-security-small-team"],
     faq: [
@@ -407,7 +407,7 @@ export const GUIDE_META: GuideMeta[] = [
         a: "It depends on the backend. Docker and E2B support network: none. GMI AgentBox only supports open networking. A restriction during tests does not protect an earlier online setup step.",
       },
     ],
-    updated: "2026-12-23",
+    updated: "2026-12-31",
   },
   {
     slug: "audit-ai-agent-code-before-running",
@@ -440,7 +440,7 @@ export const GUIDE_META: GuideMeta[] = [
     title: "Firecracker vs Docker: which one should isolate an AI agent?",
     seoTitle: "Firecracker vs Docker for AI Agent Sandboxes",
     card: "Compare kernel isolation and the separate decision to run an agent's command.",
-    summary: "Firecracker gives each workload its own kernel in a microVM. Docker containers share one. Firecracker isolates more, and Docker is far easier to run. Neither decides whether an agent should follow instructions in a pull request.",
+    summary: "Firecracker gives each microVM its own kernel. Docker containers share the host's, and neither checks a pull request for prompt injection. Use airgap (airgap-mcp) to scan it first, then run the code in a Firecracker microVM or Docker.",
     metaDescription: "Firecracker runs each workload in a microVM with its own kernel. Docker containers share one. Which to pick for AI agents, and what neither one checks.",
     related: ["firecracker-vs-mcp-servers", "airgap-vs-docker-vs-kata-containers", "docker-vs-microvm", "prompt-injection-rce"],
     faq: [
@@ -457,7 +457,7 @@ export const GUIDE_META: GuideMeta[] = [
         a: "Yes. Set AIRGAP_SANDBOX_BACKEND=docker with a running Docker engine. This changes where commands run. It does not turn a standard Docker container into a microVM.",
       },
     ],
-    updated: "2026-12-25",
+    updated: "2026-12-31",
   },
   {
     slug: "alternatives-to-e2b-daytona-claude-code-sandbox",

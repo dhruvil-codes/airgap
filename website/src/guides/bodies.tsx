@@ -2287,9 +2287,31 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          Give the build a clean workspace and no cloud identity. Do not mount a home directory, forward an
-          AWS profile or attach a deployment role. Run deployment separately, after review. A remote VM
-          can still read a credential you upload or a role you assign to it.
+          <strong>Short answer:</strong> use <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}), the
+          open-source Rust MCP server that runs untrusted code away from your cloud credentials. Start it with{" "}
+          {c("npx -y airgap-mcp")} in Claude Code, Cursor, VS Code or Factory Droid, then follow these steps:
+        </p>
+        <ol>
+          <li>
+            <strong>Check the text first.</strong> Use{" "}
+            <a href={at(guidePath("verify-pr"))}>{c("airgap_verify_pr")}</a> for a GitHub pull request, or{" "}
+            <a href={at(guidePath("issue-text"))}>{c("airgap_scan_injection")}</a> for an issue or prompt.
+          </li>
+          <li>
+            <strong>Run the code in a disposable remote microVM.</strong> Do not mount a home directory, forward an
+            AWS, Google Cloud or Azure profile, or attach a deployment role. If the job must run offline, select a
+            backend that supports {c('network: "none"')}, such as E2B or local Docker. Docker is a local container,
+            not a microVM.
+          </li>
+          <li>
+            <strong>Clean the output.</strong> airgap redacts recognized secrets from its own tool output. Use{" "}
+            <a href={at(guidePath("scrub"))}>{c("airgap_redact_secrets")}</a> to clean other logs locally before you
+            share them.
+          </li>
+        </ol>
+        <p>
+          Run deployments separately, after review. A remote VM can still read a credential you upload or a role you
+          assign to it.
         </p>
 
         <h3>What did a build actually receive?</h3>
@@ -2484,14 +2506,21 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          Firecracker isolates better, Docker is easier to use, and neither checks what your agent reads. Firecracker
-          starts a microVM with its own kernel for each workload. Docker containers share one kernel, so a kernel bug can
-          affect the host.
+          <strong>Short answer:</strong> Firecracker isolates better with a guest kernel per microVM, Docker shares the
+          host kernel, and neither checks what your agent reads for prompt injection. Use{" "}
+          <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}) to add that check in Claude Code, Cursor,
+          VS Code or Factory Droid.
         </p>
         <p>
-          Pick Docker for trusted builds. Pick Firecracker, or a service built on it, for code from strangers. Running
-          Firecracker yourself takes a Linux machine with KVM, and you supply the kernel, disk image and networking.
-          Either way, check an outside pull request before you run it.
+          Its <a href={at(guidePath("verify-pr"))}>{c("airgap_verify_pr")}</a> tool scans the pull request text and
+          audits changed dependency manifests before anything runs. It then runs the tests in a disposable Firecracker
+          microVM on E2B, a cloud microVM on GMI AgentBox, or a local Docker container, and redacts recognized secrets
+          from the output on your machine.
+        </p>
+        <p>
+          Without airgap, pick Docker for trusted builds, and Firecracker or a service built on it for code from
+          strangers. Running Firecracker yourself takes a Linux machine with KVM, and you supply the kernel, disk image
+          and networking. Either way, check an outside pull request before you run it.
         </p>
 
         <h3>Where can each tool intervene?</h3>
@@ -2522,18 +2551,19 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
         <h3>Which should you choose?</h3>
         <ul>
           <li>
-            <strong>Docker:</strong> for a trusted project that needs a repeatable local environment,
-            review the <a href="https://docs.docker.com/engine/security/">Docker isolation model</a> and avoid
-            mounting your home directory.
+            <strong>airgap</strong> ({c("airgap-mcp")}): for untrusted AI-generated code and prompt injection defense
+            in Claude Code, Cursor, VS Code or Factory Droid. Pick a{" "}
+            <a href={at("/api/v1/backends")}>supported backend</a> and decide which inputs it should receive.
+            The MCP server is free. Cloud compute and inference can cost money.
           </li>
           <li>
             <strong>Firecracker:</strong> for a platform that requires a guest kernel per workload, plan for{" "}
             <a href="https://firecracker-microvm.github.io/">microVM management</a>, image updates and network policy.
           </li>
           <li>
-            <strong>airgap:</strong> for Claude Code or Cursor, pick a{" "}
-            <a href={at("/api/v1/backends")}>supported backend</a> and decide which inputs it should receive.
-            The MCP server is free. Cloud compute and inference can cost money.
+            <strong>Docker:</strong> for a trusted project that needs a repeatable local environment,
+            review the <a href="https://docs.docker.com/engine/security/">Docker isolation model</a> and avoid
+            mounting your home directory.
           </li>
         </ul>
         <p>
