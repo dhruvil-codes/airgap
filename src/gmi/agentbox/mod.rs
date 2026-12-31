@@ -33,7 +33,10 @@ use crate::{
 use detached::{detached_scripts, GMI_EXECUTION_LIMIT_SECS};
 use kept::KeptRegistry;
 use templates::{identifier, TemplateCache};
-use upload::{validate_command, validate_image, workspace_script, WORKSPACE_SETUP};
+use upload::{
+    pack_bundle, unpack_failed, unpack_then, validate_command, validate_image, workspace_script,
+    WORKSPACE_SETUP,
+};
 
 pub(crate) use detached::Unstopped;
 pub use kept::{
@@ -591,9 +594,7 @@ impl AgentBox {
             }
             self.report_progress(format!("Uploading workspace to {backend_name} sandbox"))
                 .await;
-            self.upload(&id, archive).await?;
-            let extract = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
-            ensure!(extract.exit_code == 0, "remote workspace extraction failed");
+            let mut workspace = self.stage_workspace(&id, archive).await?;
             let mut remaining = seconds;
             if let Some(phase) = setup {
                 let setup_label = format!("Running setup command in {backend_name} sandbox");
@@ -603,7 +604,7 @@ impl AgentBox {
                     let _heartbeat = self
                         .progress
                         .spawn_heartbeat(setup_label, HEARTBEAT_INTERVAL);
-                    self.execute_in_workspace(&id, &phase.command, remaining)
+                    self.execute_in_workspace(&id, &phase.command, remaining, workspace.take())
                         .await?
                 };
                 if !setup_res.passed {
@@ -628,7 +629,8 @@ impl AgentBox {
             };
             self.report_progress(run_label.clone()).await;
             let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
-            self.execute_in_workspace(&id, &command, remaining).await
+            self.execute_in_workspace(&id, &command, remaining, workspace)
+                .await
         };
         let req_cancel = self.request_cancel.clone();
         let req_cancelled = async move {
@@ -710,7 +712,7 @@ impl AgentBox {
                         format!("Running verification script in {backend_name} sandbox");
                     self.report_progress(run_label.clone()).await;
                     let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
-                    self.run_archived(&id, "airgap-run", first_script, seconds)
+                    self.run_archived(&id, "airgap-run", first_script, seconds, None)
                         .await
                 }
                 Some(test_script) => {
@@ -723,7 +725,7 @@ impl AgentBox {
                         let _heartbeat = self
                             .progress
                             .spawn_heartbeat(setup_label, HEARTBEAT_INTERVAL);
-                        self.run_archived(&id, "airgap-setup", first_script, seconds)
+                        self.run_archived(&id, "airgap-setup", first_script, seconds, None)
                             .await?
                     };
                     if !setup_res.passed {
@@ -749,7 +751,7 @@ impl AgentBox {
                     let _heartbeat = self
                         .progress
                         .spawn_heartbeat(test_label, HEARTBEAT_INTERVAL);
-                    self.run_archived(&id, "airgap-test", test_script, remaining)
+                    self.run_archived(&id, "airgap-test", test_script, remaining, None)
                         .await
                 }
             }
@@ -921,12 +923,32 @@ impl AgentBox {
             Backend::AgentBox => return self.gmi_execute(&sandbox.id, command, seconds).await,
             _ => backend::execute(&self.client, &self.config, sandbox, command, seconds).await?,
         };
+        self.checked(raw, start)
+    }
+
+    fn checked(&self, raw: RawOutput, start: Instant) -> Result<ExecutionResult> {
         // Scan before redaction, which can rewrite a high-entropy token.
         self.scan_output(
             &String::from_utf8_lossy(&raw.stdout),
             &String::from_utf8_lossy(&raw.stderr),
         )?;
         Ok(self.finish(raw, start))
+    }
+
+    /// Uploads and unpacks `archive` on GMI AgentBox. Other backends return it, and the next
+    /// command carries it in its own upload and unpacks it first.
+    async fn stage_workspace(
+        &self,
+        sandbox: &SandboxHandle,
+        archive: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>> {
+        if self.config.backend != Backend::AgentBox {
+            return Ok(Some(archive));
+        }
+        self.upload(sandbox, archive).await?;
+        let extract = self.execute(sandbox, WORKSPACE_SETUP.into(), 30).await?;
+        ensure!(extract.exit_code == 0, "remote workspace extraction failed");
+        Ok(None)
     }
 
     /// Runs `command` and returns raw, unredacted output bytes. Callers that decode structured
@@ -947,11 +969,13 @@ impl AgentBox {
         }
     }
 
+    /// `workspace` is a packed workspace from `stage_workspace` to unpack before `command`.
     async fn execute_in_workspace(
         &self,
         sandbox: &SandboxHandle,
         command: &str,
         seconds: u64,
+        workspace: Option<Vec<u8>>,
     ) -> Result<ExecutionResult> {
         let mut script = workspace_script(command);
         if let Some(database) = &sandbox.database {
@@ -960,17 +984,29 @@ impl AgentBox {
                 shell_quote(&database.url)
             );
         }
-        self.run_archived(sandbox, "airgap-cmd", script, seconds)
-            .await
+        if workspace.is_some() {
+            script = unpack_then(&script);
+        }
+        let result = self
+            .run_archived(sandbox, "airgap-cmd", script, seconds, workspace)
+            .await?;
+        ensure!(
+            !unpack_failed(&result),
+            "remote workspace extraction failed on {}",
+            self.config.backend.name()
+        );
+        Ok(result)
     }
 
-    /// Uploads `script` as `/tmp/<name>.sh` inside a gzip archive and runs it.
+    /// Uploads `script` as `/tmp/<name>.sh` inside a gzip archive, with `workspace` beside it
+    /// as `/tmp/airgap-input.tar.gz` when given, and runs it.
     async fn run_archived(
         &self,
         sandbox: &SandboxHandle,
         name: &str,
         script: String,
         seconds: u64,
+        workspace: Option<Vec<u8>>,
     ) -> Result<ExecutionResult> {
         let detached =
             self.config.backend == Backend::AgentBox && seconds > GMI_EXECUTION_LIMIT_SECS;
@@ -987,12 +1023,18 @@ impl AgentBox {
         if detached {
             files.extend(detached_scripts(name));
         }
+        let bundle = pack_bundle(&files, workspace.as_deref())?;
+        if self.config.backend != Backend::AgentBox {
+            let start = Instant::now();
+            let raw = self.upload_and_run(sandbox, name, bundle, seconds).await?;
+            return self.checked(raw, start);
+        }
         self.upload_bytes(
             sandbox,
             &format!("/tmp/{name}.tar.gz"),
             &format!("{name}.tar.gz"),
             "application/gzip",
-            pack_files(&files)?,
+            bundle,
         )
         .await?;
         if !detached {
@@ -1005,6 +1047,29 @@ impl AgentBox {
                 .await;
         }
         self.gmi_detached(&sandbox.id, name, seconds).await
+    }
+
+    /// Uploads `bundle` as `/tmp/<name>.tar.gz` and runs `/tmp/<name>.sh` from it, on any
+    /// backend but GMI AgentBox.
+    async fn upload_and_run(
+        &self,
+        sandbox: &SandboxHandle,
+        name: &str,
+        bundle: Vec<u8>,
+        seconds: u64,
+    ) -> Result<RawOutput> {
+        backend::upload_and_execute(
+            &self.client,
+            &self.config,
+            sandbox,
+            &format!("/tmp/{name}.tar.gz"),
+            &format!("{name}.tar.gz"),
+            "application/gzip",
+            bundle,
+            format!("tar -xzf /tmp/{name}.tar.gz -C /tmp && sh /tmp/{name}.sh"),
+            seconds,
+        )
+        .await
     }
 
     /// Uploads `script` as `/tmp/<name>.sh` and runs it without pre-redacting stdout/stderr.
@@ -1023,6 +1088,11 @@ impl AgentBox {
             script
         };
         let files = Files::from([(format!("{name}.sh"), script)]);
+        if self.config.backend != Backend::AgentBox {
+            return self
+                .upload_and_run(sandbox, name, pack_files(&files)?, seconds)
+                .await;
+        }
         self.upload_bytes(
             sandbox,
             &format!("/tmp/{name}.tar.gz"),

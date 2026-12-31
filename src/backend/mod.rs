@@ -220,6 +220,33 @@ pub async fn upload(
     }
 }
 
+/// `upload` followed by `execute`. Docker-compatible engines do both in one CLI call.
+#[allow(clippy::too_many_arguments)]
+pub async fn upload_and_execute(
+    client: &Client,
+    config: &Config,
+    sandbox: &SandboxHandle,
+    remote_path: &str,
+    file_name: &str,
+    mime: &str,
+    bytes: Vec<u8>,
+    command: String,
+    seconds: u64,
+) -> Result<RawOutput> {
+    let engine = match config.backend {
+        Backend::Docker | Backend::Podman => Some(engine(config)?),
+        Backend::Ssh if config.ssh_mode == ssh::SshMode::Docker => Some(ssh::engine(config)?),
+        _ => None,
+    };
+    if let Some(engine) = engine {
+        return engine
+            .upload_and_execute(sandbox, remote_path, bytes, command, seconds)
+            .await;
+    }
+    upload(client, config, sandbox, remote_path, file_name, mime, bytes).await?;
+    execute(client, config, sandbox, command, seconds).await
+}
+
 /// Runs `command` with `sh -c`, killing it after `seconds`.
 pub async fn execute(
     client: &Client,

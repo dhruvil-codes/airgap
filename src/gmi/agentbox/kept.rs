@@ -24,9 +24,7 @@ use crate::{
 
 use super::{
     detached::is_unstopped,
-    upload::{
-        detect_image, validate_command, validate_files, validate_image, Files, WORKSPACE_SETUP,
-    },
+    upload::{detect_image, validate_command, validate_files, validate_image, Files},
     AgentBox, ExecutionResult,
 };
 /// Idle timeout bounds for a sandbox kept open between commands.
@@ -402,19 +400,18 @@ impl AgentBox {
         self.jobs.spawn(async move {
             let start = Instant::now();
             let job = async {
+                let mut workspace = None;
                 if let Some(archive) = archive {
                     this.report_progress(format!("Uploading files to kept sandbox {id}"))
                         .await;
-                    this.upload(&task_id, archive).await?;
-                    let setup = this.execute(&task_id, WORKSPACE_SETUP.into(), 30).await?;
-                    ensure!(setup.exit_code == 0, "remote workspace extraction failed");
+                    workspace = this.stage_workspace(&task_id, archive).await?;
                 }
                 let run_label = format!("Running command in kept sandbox {id}");
                 this.report_progress(run_label.clone()).await;
                 let _heartbeat = this
                     .progress
                     .spawn_heartbeat(run_label, super::HEARTBEAT_INTERVAL);
-                this.execute_in_workspace(&task_id, &command, timeout_seconds)
+                this.execute_in_workspace(&task_id, &command, timeout_seconds, workspace)
                     .await
             };
             let deadline = Duration::from_secs(timeout_seconds + 120);
