@@ -930,7 +930,7 @@ pub const DROID_COMMAND_REGEX: &str = concat!(
     r"node|deno|turbo|nx|lerna|rush|just|task|mise|vite|tsc|next|nuxt|astro|ng|expo|react-scripts|swift|zig|bazel|bazelisk|stack|cabal|mix|flutter|dart|",
     r"pip[0-9.]*|pipx|uv|uvx|poetry|pdm|hatch|rye|pixi|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|",
     r"bash|sh|zsh|dash|ksh|fish|su|pwsh|powershell|cmd|ps1|bat|eval|iex|Invoke-Expression|configure|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|security|gh\s+auth\s+token)\b|",
-    r#"['"]|(?:\./|\.\\)(?:build|install|test|setup|ci|bootstrap)|canary|honeytokens|\.airgap|\.env|\.aws|\.ssh|\.pem|\.key|\.p12|\.pfx|\.tfstate|\.tfvars|hosts\.yml|\.[A-Za-z.]*[*?\[]|netrc|npmrc|pypirc|git-credentials|\.docker|\.kube|gcloud"#,
+    r#"['"]|(?:\./|\.\\)(?:[^\s'"]*[/\\])?(?:build|install|test|spec|e2e|check|compile|coverage|prepare|ci|setup|bootstrap|configure|run[-_]?tests)|canary|honeytokens|\.airgap|\.env|\.aws|\.ssh|\.pem|\.key|\.p12|\.pfx|\.tfstate|\.tfvars|hosts\.yml|\.[A-Za-z.]*[*?\[]|netrc|npmrc|pypirc|git-credentials|\.docker|\.kube|gcloud"#,
 );
 
 /// Add or update the airgap hooks in a Factory Droid `hooks.json` (keyed by event name), in

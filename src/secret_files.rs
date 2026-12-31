@@ -159,6 +159,9 @@ pub fn reason(path: &str, client: &str) -> String {
     ) {
         return format!("airgap blocked reading {path}: this can expose secrets in the session transcript. Ask for a specific non-secret variable or narrow the search to source files. For logs, use airgap_redact_secrets before sharing. If the user explicitly wants this read, ask them to restart {client} with {ALLOW_VAR}=1.");
     }
+    if path == shell::TOO_DEEP {
+        return "airgap blocked this command: the nested commands are too deep to check. Run the inner command without the extra layers.".into();
+    }
     let name = path
         .replace('\\', "/")
         .rsplit('/')
@@ -262,6 +265,9 @@ fn list_reads(commands: &[Command], home: Option<&str>, depth: usize) -> Option<
     let mut piped_path = None;
     let secret = |path: &str| is_secret_path(path, home) || is_dotfile_glob(path);
     for command in commands {
+        if command.depth_exceeded {
+            return Some(shell::TOO_DEEP.into());
+        }
         if let Some(path) = list_reads(&command.nested, home, depth)
             .or_else(|| command.reads.iter().find(|s| secret(s)).cloned())
         {
@@ -343,8 +349,11 @@ fn segment_reads(
     let secret = |path: &str| is_secret_path(path, home) || is_dotfile_glob(path);
     let has = |options: &[&str]| rest.iter().any(|word| options.contains(&word.as_str()));
     match program {
-        _ if shell::is_shell(program) && depth < shell::MAX_NESTING => {
+        _ if shell::is_shell(program) => {
             return shell::inspect_script(command, program, rest, |text| {
+                if depth >= shell::MAX_NESTING {
+                    return Some(shell::TOO_DEEP.into());
+                }
                 list_reads(&shell::parse(text), home, depth + 1)
             });
         }
@@ -498,10 +507,20 @@ fn file_arguments<'a>(program: &str, rest: &'a [String]) -> Vec<&'a str> {
                 || arg.starts_with("--regexp=")
                 || arg.starts_with("-e")
                 || (program == "sed" && arg.starts_with('-') && arg.ends_with('e'))
+                || pattern_file(program, arg).is_some()
         });
+    let searcher = matches!(program, "grep" | "egrep" | "fgrep" | "rg" | "ag");
     let mut args = Vec::new();
     let mut words = rest.iter().map(String::as_str);
     while let Some(word) = words.next() {
+        if let Some(file) = pattern_file(program, word) {
+            args.extend(if file.is_empty() {
+                words.next()
+            } else {
+                Some(file)
+            });
+            continue;
+        }
         match word {
             "--exclude" => {
                 words.next();
@@ -519,9 +538,18 @@ fn file_arguments<'a>(program: &str, rest: &'a [String]) -> Vec<&'a str> {
             "-e" | "--regexp" if patterns => {
                 words.next();
             }
-            "-A" | "-B" | "-C" | "-m" | "-g" | "--glob" if pattern_left => {
-                args.extend(words.next().map(argument_path))
+            // Line counts and limits, such as `-m 1` or `--context=2`, are not paths.
+            _ if searcher && takes_count(word) => {
+                if let Some(value) = words.next().filter(|value| !is_count(value)) {
+                    args.push(argument_path(value));
+                }
             }
+            _ if searcher
+                && word.starts_with('-')
+                && word
+                    .split_once('=')
+                    .is_some_and(|(_, value)| is_count(value)) => {}
+            "-g" | "--glob" if pattern_left => args.extend(words.next().map(argument_path)),
             _ if !word.starts_with('-') && std::mem::take(&mut pattern_left) => {}
             _ => args.push(argument_path(word)),
         }
@@ -537,6 +565,47 @@ fn file_arguments<'a>(program: &str, rest: &'a [String]) -> Vec<&'a str> {
         }
     }
     args
+}
+
+/// The file an option that reads patterns or a program from a file names, such as
+/// `grep --file`, `jq --from-file` or `sed -nf`. Empty when the file is the next word.
+fn pattern_file<'a>(program: &str, word: &'a str) -> Option<&'a str> {
+    // Short options that take a value end a bundle of short options, so `f` after one of them
+    // is part of that value.
+    let (long, valued) = match program {
+        "grep" | "egrep" | "fgrep" => ("--file", Some("ABCDdem")),
+        "rg" => ("--file", Some("ABCEMTdegjmrt")),
+        "sed" => ("--file", Some("el")),
+        "awk" | "gawk" => ("--file", Some("Fev")),
+        "jq" => ("--from-file", Some("L")),
+        // yq's `-f` selects front-matter handling.
+        "yq" => ("--from-file", None),
+        _ => return None,
+    };
+    if let Some(value) = word.strip_prefix(long) {
+        return match value.strip_prefix('=') {
+            Some(file) => Some(file),
+            None => value.is_empty().then_some(""),
+        };
+    }
+    let flags = word
+        .strip_prefix('-')
+        .filter(|flags| !flags.starts_with('-'))?;
+    let valued = valued?;
+    let at = flags.find(|c: char| c == 'f' || valued.contains(c))?;
+    flags[at..].strip_prefix('f')
+}
+
+/// Short options and bundles of a search tool that end in a count: `-m`, `-C`, `-rA`.
+fn takes_count(word: &str) -> bool {
+    matches!(
+        word,
+        "--max-count" | "--context" | "--after-context" | "--before-context"
+    ) || (word.starts_with('-') && !word.starts_with("--") && word.ends_with(['A', 'B', 'C', 'm']))
+}
+
+fn is_count(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn is_dotfile_glob(raw: &str) -> bool {
@@ -773,6 +842,15 @@ mod tests {
             "cat $(echo .env)",
             "jq -f .env",
             "cat \"$(echo .env)\"",
+            "grep --file .env README.md",
+            "grep --file=.env README.md",
+            "grep -rf .env src",
+            "grep -if.env README.md",
+            "rg --file .env src",
+            "jq --from-file .env package.json",
+            "jq -rf .env package.json",
+            "sed -nf .env README.md",
+            "awk --file .env README.md",
         ] {
             assert!(command_reads(command, None).is_some(), "{command}");
             assert!(droid.is_match(command), "{command}");
@@ -785,6 +863,9 @@ mod tests {
             "python3 -c \"open('.env', 'w').close()\"",
             "echo \"$(date)\" > .env",
             "cat .editor*",
+            "grep --file patterns.txt README.md",
+            "jq -rf filter.jq package.json",
+            "jq --from-file filter.jq package.json",
         ] {
             assert_eq!(command_reads(command, None), None, "{command}");
         }
@@ -810,6 +891,12 @@ mod tests {
             "rg --hidden SECRET .",
             "rg -uu -i token",
             "grep -r PASSWORD . --exclude-dir=.git",
+            "rg --hidden -m 1 TOKEN",
+            "rg --hidden --max-count=1 token",
+            "rg --hidden -C 2 secret .",
+            "grep -r -C 2 KEY",
+            "grep -rm 1 password",
+            "grep -r --context 3 api_key",
         ] {
             assert!(command_reads(command, None).is_some(), "{command}");
             assert!(filter.is_match(command), "{command}");
@@ -833,9 +920,35 @@ mod tests {
             "rg --hidden token src",
             "rg --hidden --files",
             "git commit -m 'env; grep -r KEY .'",
+            "rg --hidden -m 1 token src",
+            "grep -r -C 2 KEY src",
         ] {
             assert_eq!(command_reads(command, None), None, "{command}");
         }
+    }
+
+    #[test]
+    fn denies_shell_commands_nested_past_the_inspection_limit() {
+        let nested = format!("echo {}true{}", "$(echo ".repeat(20), ")".repeat(20));
+        assert_eq!(
+            command_reads(&nested, None).as_deref(),
+            Some(shell::TOO_DEEP)
+        );
+        let deep = format!("{}cat README.md", "eval ".repeat(shell::MAX_NESTING + 2));
+        let path = command_reads(&deep, None).expect("deep nesting is denied");
+        assert!(
+            reason(&path, "Droid").contains("too deep to check"),
+            "{path}"
+        );
+        let shallow = "eval ".repeat(shell::MAX_NESTING - 1);
+        assert_eq!(
+            command_reads(&format!("{shallow}cat README.md"), None),
+            None
+        );
+        assert_eq!(
+            command_reads(&format!("{shallow}cat .env"), None).as_deref(),
+            Some(".env")
+        );
     }
 
     #[test]

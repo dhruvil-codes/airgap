@@ -6,6 +6,7 @@
 /// Substitutions nested deeper than this are not read.
 const MAX_DEPTH: usize = 16;
 pub const MAX_NESTING: usize = 8;
+pub const TOO_DEEP: &str = "commands nested too deeply to check";
 
 #[derive(Debug, Default)]
 pub struct Command {
@@ -19,6 +20,16 @@ pub struct Command {
     pub nested: Vec<Command>,
     /// Whether the command before it pipes into it.
     pub piped: bool,
+    pub depth_exceeded: bool,
+}
+
+fn mark_unchecked(commands: &mut Vec<Command>) {
+    if !commands.last().is_some_and(|c| c.depth_exceeded) {
+        commands.push(Command {
+            depth_exceeded: true,
+            ..Command::default()
+        });
+    }
 }
 
 pub fn parse(text: &str) -> Vec<Command> {
@@ -467,6 +478,8 @@ impl<'a> Parser<'a> {
             self.depth += 1;
             commands.append(&mut self.list(true));
             self.depth -= 1;
+        } else {
+            mark_unchecked(commands);
         }
     }
 
@@ -510,6 +523,8 @@ impl<'a> Parser<'a> {
                     text.push_str("$()");
                     if self.depth < MAX_DEPTH {
                         commands.append(&mut Parser::new(&inner, self.depth + 1).list(false));
+                    } else {
+                        mark_unchecked(commands);
                     }
                     return;
                 }

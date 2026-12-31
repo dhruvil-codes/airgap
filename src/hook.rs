@@ -484,7 +484,7 @@ pub fn blocked(command: &str) -> Option<String> {
 
 fn blocked_at(command: &str, depth: usize) -> Option<String> {
     if depth > MAX_NESTING {
-        return None;
+        return Some(shell::TOO_DEEP.into());
     }
     first_blocked(&shell::parse(command), depth)
 }
@@ -492,6 +492,9 @@ fn blocked_at(command: &str, depth: usize) -> Option<String> {
 fn first_blocked(commands: &[Command], depth: usize) -> Option<String> {
     let mut source = None;
     commands.iter().find_map(|command| {
+        if command.depth_exceeded {
+            return Some(shell::TOO_DEEP.into());
+        }
         if !command.piped {
             source = None;
         }
@@ -587,9 +590,10 @@ impl Host<'_> {
             depth: self.depth + 1,
             ..*self
         };
-        (host.depth <= MAX_NESTING)
-            .then(|| host.classify(words))
-            .flatten()
+        if host.depth > MAX_NESTING {
+            return Some(shell::TOO_DEEP.into());
+        }
+        host.classify(words)
     }
 
     fn classify(&self, words: &[String]) -> Option<String> {
@@ -961,7 +965,7 @@ fn asks_for_help(tool: &str, rest: &[String]) -> bool {
     let first = rest.first().map(String::as_str);
     long(0)
         || first == Some("-h")
-        || (first == Some("-v") && matches!(tool, "yarn" | "make" | "mvn" | "mvnw" | "gradle" | "gradlew"))
+        || (first == Some("-v") && matches!(tool, "yarn" | "make" | "mvn" | "mvnw" | "gradle" | "gradlew" | "tsc"))
         // Yarn, pnpm and bun hand an option after a script to the script.
         || (long(1)
             && matches!(
@@ -1191,6 +1195,11 @@ mod tests {
             ("vite build", "vite build"),
             ("composer test", "composer test"),
             ("cargo watch -x test", "cargo watch"),
+            ("./run-tests", "run-tests"),
+            ("./run_tests", "run_tests"),
+            ("./runtests", "runtests"),
+            ("./check", "check"),
+            ("./scripts/coverage", "coverage"),
         ] {
             assert_eq!(blocked(command).as_deref(), Some(label), "{command}");
             assert!(droid.is_match(command), "Droid never asks about {command}");
@@ -1217,6 +1226,7 @@ mod tests {
         }
         for command in [
             "tsc --version",
+            "tsc -v",
             "npx --no-install prettier --check .",
             "npx prettier",
             "docker run -v data:/cache node npm test",
@@ -1226,6 +1236,24 @@ mod tests {
         ] {
             assert_eq!(blocked(command), None, "{command}");
         }
+    }
+
+    #[test]
+    fn denies_commands_nested_past_the_inspection_limit() {
+        for command in [
+            format!("echo {}true{}", "$(echo ".repeat(20), ")".repeat(20)),
+            format!("{}npm install", "eval ".repeat(MAX_NESTING + 2)),
+            format!("{}ls", "eval ".repeat(MAX_NESTING + 2)),
+            format!("{}npm test", "find . -exec ".repeat(MAX_NESTING + 2)),
+        ] {
+            assert!(blocked(&command).is_some(), "{command}");
+        }
+        let shallow = "eval ".repeat(MAX_NESTING - 1);
+        assert_eq!(blocked(&format!("{shallow}ls")), None);
+        assert_eq!(
+            blocked(&format!("{shallow}npm install")).as_deref(),
+            Some("npm install")
+        );
     }
 
     #[test]
