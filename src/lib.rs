@@ -22,6 +22,7 @@ pub mod secret_files;
 pub mod selftest;
 pub mod serve;
 pub mod setup;
+mod shell;
 pub mod tenant;
 pub mod tools;
 pub mod uninstall;

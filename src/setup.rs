@@ -923,7 +923,15 @@ pub fn merge_cursor_hook(mut document: Value, command: &str) -> Result<Value> {
 /// the airgap `PreToolUse` hook: every program the hook can block, nested shells, canary paths,
 /// secret-file names, and common network senders a token could leave through. A broader match only costs a hook
 /// run; the hook itself makes the decision.
-pub const DROID_COMMAND_REGEX: &str = r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|make|gmake|cmake|ninja|gradle|gradlew|mvn|mvnw|rake|node|pip|pip3|uv|poetry|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|bash|sh|zsh|dash|pwsh|powershell|cmd|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b|canary|honeytokens|\.airgap|\.env|\.aws|\.ssh|\.pem|\.key|\.p12|\.pfx|\.tfstate|\.tfvars|netrc|npmrc|pypirc|git-credentials|\.docker|\.kube|gcloud";
+pub const DROID_COMMAND_REGEX: &str = concat!(
+    r"\b(env|printenv|export|declare|set|[ef]?grep)\b|[Ee][Nn][Vv]:|--hidden\b|\B-uuu?\b|",
+    r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|",
+    r"make|gmake|cmake|ctest|ninja|gradle|gradlew|mvn|mvnw|sbt|rake|rspec|phpunit|pest|php|perl|ruby|rails|",
+    r"node|deno|turbo|nx|lerna|rush|just|task|mise|vite|tsc|next|nuxt|astro|ng|expo|react-scripts|swift|zig|bazel|bazelisk|stack|cabal|mix|flutter|dart|",
+    r"pip[0-9.]*|pipx|uv|uvx|poetry|pdm|hatch|rye|pixi|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|",
+    r"bash|sh|zsh|dash|ksh|fish|su|pwsh|powershell|cmd|ps1|bat|eval|iex|Invoke-Expression|configure|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|security|gh\s+auth\s+token)\b|",
+    r#"['"]|(?:\./|\.\\)(?:build|install|test|setup|ci|bootstrap)|canary|honeytokens|\.airgap|\.env|\.aws|\.ssh|\.pem|\.key|\.p12|\.pfx|\.tfstate|\.tfvars|hosts\.yml|\.[A-Za-z.]*[*?\[]|netrc|npmrc|pypirc|git-credentials|\.docker|\.kube|gcloud"#,
+);
 
 /// Add or update the airgap hooks in a Factory Droid `hooks.json` (keyed by event name), in
 /// place, keeping every other hook. `PreToolUse` runs on `Execute` commands that match

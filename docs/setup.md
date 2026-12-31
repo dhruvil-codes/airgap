@@ -73,7 +73,9 @@ Other settings and allow/deny rules are kept. To remove the allow rule later, de
 
 When `airgap setup` configures Claude Code, it adds two entries to `~/.claude/settings.json` unless you pass `--no-hook`: `PreToolUse` with matcher `Bash|PowerShell|Read|Edit|MultiEdit|Grep|Glob|NotebookEdit`, and `PostToolUse` with matcher `*`. Both run `"<airgap path>" hook claude`. `--claude-hook` still selects Claude Code and its hooks. Rerunning setup updates that entry in place; other hooks are kept. Project `.claude/settings.json` files never get the hook, because they may be committed and the command holds a machine-specific path.
 
-The hook reads the tool call from stdin and splits the command at `&&`, `||`, `;`, `|`, newlines and subshells. It skips leading `VAR=value`, `sudo` and `env`, and looks inside `bash -c` / `sh -c`. It denies installs, builds and tests: npm, pnpm, yarn and bun installs and test or build scripts; `npx` test runners; `pip install`, `uv sync`, `poetry install`, `pytest`, `tox`; `cargo build`, `test`, `run`, `check`, `clippy`; `go test`, `build`, `run`; `make`, `cmake`, `gradle`, `mvn`; `dotnet build`, `test`; `bundle install`; `composer install`. The denial reason tells the agent to use `airgap_sandbox_run` or `airgap_verify_pr` and not to rewrite the command. Anything else, and input it cannot parse, gets no decision, so Claude Code's normal permission flow applies.
+The hook reads the tool call from stdin. It denies host installs, builds, tests and commands that run downloaded code, such as `curl ... | sh`. It recognizes wrappers and workspace options such as `timeout 60 npm ci`, `pnpm --dir web test` and `bash -ec 'cargo build'`. It checks shell substitutions even inside double quotes. Text in a commit message or a quoted here-document is data unless a shell runs it.
+
+The denial tells the agent to use `airgap_sandbox_run` or `airgap_verify_pr` instead. For other commands Claude Code's normal permission flow applies.
 
 Set `AIRGAP_HOOK_ALLOW=1` in Claude Code's environment (not in the command) to disable it for a session. To remove it, delete the entries whose command ends in `hook claude` from `hooks.PreToolUse` and `hooks.PostToolUse`. The hook is a guard for well-behaved agents, not a sandbox: a command it does not recognize, or a script that calls a package manager internally, still runs on the host.
 
@@ -81,9 +83,13 @@ PreToolUse also denies reads of `~/.airgap/canary.env` and `~/.airgap/honeytoken
 
 PreToolUse also denies reads of secret files through file tools (`file_path`, `path`, `glob` and similar inputs) and through shell commands that print, copy or upload them (`cat`, `less`, `head`, `tail`, `grep`, `cp`, `base64`, `curl -F file=@...`, `< file`, `Get-Content`, `type` and others): `.env` and `.env.*` except `.env.example`, `.env.sample` and `.env.template`; anything under `.aws/` or `.ssh/` except `*.pub`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.tfstate`, `*.tfvars`; `.netrc`, `.pypirc`, `.git-credentials`, `~/.npmrc`, `~/.docker/config.json`, `~/.kube/config` and gcloud credential files. Searching a credentials directory (`grep -r ~/.aws`) is denied too; listing it is not. The denial tells the agent to ask the user or use `airgap_redact_secrets`. Set `AIRGAP_HOOK_ALLOW_SECRET_READS=1` in the agent's environment to turn this off; it also turns off the secret check below.
 
-PostToolUse also replaces high-confidence secrets in a tool result (private keys, AWS key IDs, GitHub, OpenAI and Slack tokens, JWTs and URL passwords) with `[REDACTED]` through `updatedToolOutput`, keeping the result's shape, and tells Claude why.
+The hook also checks Git history, editors, common inline Python and Node reads, and GitHub CLI's `~/.config/gh/hosts.yml`. It denies full environment dumps and broad searches for credentials, such as `env`, `printenv`, `grep -r KEY .` and `rg --hidden token .`. You can still look up `printenv PATH`, search `grep -r KEY src`, or run `source .env && npm start`.
+
+PostToolUse replaces likely credentials in a tool result with `[REDACTED]` through `updatedToolOutput`, keeping the result's shape. It recognizes private keys, cloud and package registry tokens, webhook URLs, JWTs, URL passwords and likely credentials in assignments and authorization headers. It checks assignments more conservatively than `airgap_redact_secrets` so ordinary source code stays readable. Neither check can catch every secret.
 
 ### Factory Droid hook
+
+After upgrading, rerun `airgap setup droid` to refresh the command filter in `~/.factory/hooks.json`.
 
 When `airgap setup` configures Factory Droid (`--droid`/`--factory`, or `~/.factory` or `droid` is detected), it merges these groups into `~/.factory/hooks.json` unless you pass `--no-hook`. Each runs `"<airgap path>" hook droid`:
 

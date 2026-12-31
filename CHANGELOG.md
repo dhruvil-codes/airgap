@@ -15,6 +15,8 @@ Changes are recorded here before each release.
 
 ### Fixed
 
+- Hooks now distinguish quoted examples from commands, catch more wrapped installs, tests and secret reads, and stop downloaded scripts piped to a shell. Rerun `airgap setup droid` to update Droid's command filter.
+- Hooks and `airgap_redact_secrets` recognize more credentials, including registry tokens and webhook URLs. The redactor leaves common variable references, lockfile integrity hashes and build paths intact.
 - The Linux and macOS installer created `~/.bash_profile` when it was missing, which made Bash login shells skip `~/.profile`. It now adds its line to the file your shell already reads. Running it again repairs a computer where that happened.
 - The agent hooks blocked `npx -y airgap-mcp exec -- "npm ci && npm test"` as if it ran on your computer. They now allow it, also after `cd folder &&`.
 
