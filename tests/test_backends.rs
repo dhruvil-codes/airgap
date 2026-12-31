@@ -531,6 +531,10 @@ async fn daytona_provider(server: &MockServer) {
             if command.contains("fail-run") {
                 ResponseTemplate::new(200)
                     .set_body_json(json!({"exitCode": 3, "result": "daytona failed\n"}))
+            } else if command.contains("broken-archive") {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "exitCode": 1, "result": "tar: invalid gzip\nairgap: workspace extraction failed\n"
+                }))
             } else if setup {
                 ResponseTemplate::new(200).set_body_json(json!({"exitCode": 0, "result": ""}))
             } else {
@@ -605,6 +609,27 @@ async fn daytona_run_polls_readiness_uploads_executes_and_deletes_with_retry() {
 
     let deletes = requests(&server, "DELETE", "/sandbox/daytona-box").await;
     assert_eq!(deletes.len(), 2, "retried once after 503");
+}
+
+#[tokio::test]
+async fn daytona_combined_output_extraction_failure_does_not_keep_the_box() {
+    let server = MockServer::start().await;
+    daytona_provider(&server).await;
+    let sandbox = agentbox(daytona_config(&server));
+    let result = sandbox
+        .start_kept("broken-archive".into(), files(), None, 30, 120)
+        .await;
+    let error = result.expect_err("must not return a kept sandbox");
+    assert!(
+        error.to_string().contains("workspace extraction failed"),
+        "{error}"
+    );
+    assert_eq!(
+        requests(&server, "DELETE", "/sandbox/daytona-box")
+            .await
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]

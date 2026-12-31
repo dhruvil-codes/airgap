@@ -496,13 +496,14 @@ fn upload_then_run(remote_path: &str, command: &str) -> String {
 
 /// The command's output without the upload marker, or the upload error when it is missing.
 fn uploaded(step: &str, mut output: RawOutput) -> Result<RawOutput> {
-    match output.stderr.strip_prefix(UPLOADED.as_bytes()) {
-        Some(rest) => {
-            output.stderr = rest.to_vec();
-            Ok(output)
-        }
-        None => Err(failure(step, &output)),
-    }
+    // SSH and Podman can write diagnostics before the container starts.
+    let start = output
+        .stderr
+        .windows(UPLOADED.len())
+        .position(|bytes| bytes == UPLOADED.as_bytes())
+        .ok_or_else(|| failure(step, &output))?;
+    output.stderr.drain(start..start + UPLOADED.len());
+    Ok(output)
 }
 
 pub(crate) fn strings(args: &[&str]) -> Vec<String> {
@@ -663,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn upload_marker_must_lead_stderr() {
+    fn upload_marker_preserves_engine_diagnostics_and_command_stderr() {
         let output = |stderr: &[u8]| RawOutput {
             exit_code: 1,
             stderr: stderr.to_vec(),
@@ -675,11 +676,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(kept.stderr, b"boom\n");
-        assert!(uploaded(
+        let prefixed = uploaded(
             "docker file upload",
-            output(b"boom\nairgap: upload complete\n")
+            output(b"engine warning\nairgap: upload complete\nboom\nairgap: upload complete\n"),
         )
-        .is_err());
+        .unwrap();
+        assert_eq!(prefixed.exit_code, 1);
+        assert_eq!(
+            prefixed.stderr,
+            b"engine warning\nboom\nairgap: upload complete\n"
+        );
+        assert!(uploaded("docker file upload", output(b"upload failed\n")).is_err());
     }
 
     #[test]

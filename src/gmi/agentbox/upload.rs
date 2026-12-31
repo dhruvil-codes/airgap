@@ -27,7 +27,10 @@ pub(super) fn unpack_then(script: &str) -> String {
 
 /// A command can print the same line, but that only turns its own run into an error.
 pub(super) fn unpack_failed(result: &ExecutionResult) -> bool {
-    result.exit_code != 0 && result.stderr.trim_end().ends_with(UNPACK_FAILED)
+    // Daytona and Blaxel can return both streams in stdout.
+    result.exit_code != 0
+        && (result.stderr.trim_end().ends_with(UNPACK_FAILED)
+            || result.stdout.trim_end().ends_with(UNPACK_FAILED))
 }
 
 pub(super) fn workspace_script(command: &str) -> String {
