@@ -648,7 +648,7 @@ fn verify_pr_help_and_validation_do_not_start_network_work() {
         .args(["verify-pr", "--repo", "owner/repo"])
         .output()
         .unwrap();
-    assert!(!missing.status.success());
+    assert_eq!(missing.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("--pr is required"));
 }
 

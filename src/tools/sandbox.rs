@@ -821,6 +821,11 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
     static ANSI: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]").expect("static regex"));
     let clean = ANSI.replace_all(output, "");
+    // `pnpm run /regex/` and `pnpm -r` prefix each child line with `<dir> <script>: `, which
+    // would hide every line-anchored summary below.
+    static PNPM_PREFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^\S+ [\w.@/-]+(?::[\w.@/-]+)*: ").expect("static regex"));
+    let clean = PNPM_PREFIX.replace_all(&clean, "");
 
     static SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?m)(?:test result: (?:ok|FAILED)\. )?(\d+) passed[;,] (\d+) failed")
@@ -867,11 +872,36 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
         return (Some(passed), Some(failed));
     }
 
-    // Node built-in test runner (`node --test`): `# pass 12` and `# fail 0`.
+    // uvu omits a failed count. Only infer it from a complete, consistent footer.
+    static UVU: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^\s*Total:\s+(\d+)\s+Passed:\s+(\d+)\s+Skipped:\s+(\d+)\s+Duration:\s+[\d.]+m?s\s*$")
+            .expect("static regex")
+    });
+    for counts in UVU.captures_iter(&clean) {
+        let (Ok(total), Ok(p), Ok(skipped)) = (
+            counts[1].parse::<u64>(),
+            counts[2].parse::<u64>(),
+            counts[3].parse::<u64>(),
+        ) else {
+            return (None, None);
+        };
+        let Some(f) = total.checked_sub(p).and_then(|n| n.checked_sub(skipped)) else {
+            return (None, None);
+        };
+        passed = passed.saturating_add(p);
+        failed = failed.saturating_add(f);
+        seen = true;
+    }
+    if seen {
+        return (Some(passed), Some(failed));
+    }
+
+    // Node built-in test runner (`node --test`): `# pass 12` and `# fail 0` from the TAP
+    // reporter, `ℹ pass 12` and `ℹ fail 0` from the spec reporter.
     static NODE_PASS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^#\s+pass\s+(\d+)\s*$").expect("static regex"));
+        LazyLock::new(|| Regex::new(r"(?m)^(?:#|ℹ)\s+pass\s+(\d+)\s*$").expect("static regex"));
     static NODE_FAIL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^#\s+fail\s+(\d+)\s*$").expect("static regex"));
+        LazyLock::new(|| Regex::new(r"(?m)^(?:#|ℹ)\s+fail\s+(\d+)\s*$").expect("static regex"));
     let mut node_pass_seen = false;
     let mut node_fail_seen = false;
     for captures in NODE_PASS.captures_iter(&clean) {
@@ -1805,6 +1835,50 @@ mod tests {
         assert!(script.contains("git apply --check .airgap/patch.diff\n"));
         assert!(script.contains("git apply .airgap/patch.diff\n"));
         assert!(script.contains("exec sh -c 'pytest -k '\"'\"'my test'\"'\"''"));
+    }
+
+    #[test]
+    fn uvu_counts_require_a_complete_consistent_summary() {
+        assert_eq!(
+            test_counts("Total:     33\nPassed:    33\nSkipped:   0\nDuration:  1.91ms\n"),
+            (Some(33), Some(0))
+        );
+        assert_eq!(
+            test_counts("Total: 8\nPassed: 5\nSkipped: 1\nDuration: 1ms\n"),
+            (Some(5), Some(2))
+        );
+        for incomplete in [
+            "Total: 32\nPassed: 32",
+            "Total: 3\nPassed: 4\nSkipped: 0\nDuration: 1ms",
+        ] {
+            assert_eq!(test_counts(incomplete), (None, None));
+        }
+    }
+
+    #[test]
+    fn test_counts_reads_pnpm_prefixed_and_node_spec_summaries() {
+        // `pnpm run /^test:/` and `pnpm -r test` prefix every child line with `<dir> <script>: `.
+        assert_eq!(
+            test_counts(". test:coverage$ bnt\n. test:coverage: # tests 32\n. test:coverage: # pass 32\n. test:coverage: # fail 0\n. test:lint: Found 0 warnings\n"),
+            (Some(32), Some(0))
+        );
+        assert_eq!(
+            test_counts("packages/core test:  Test Files  1 passed (1)\npackages/core test:       Tests  3 passed (3)\npackages/web test:       Tests  1 failed | 4 passed (5)\n"),
+            (Some(7), Some(1))
+        );
+        assert!(reports_failed_tests(
+            ". test:unit: # pass 3\n. test:unit: # fail 2\n"
+        ));
+        // Node 23+ uses the spec reporter by default: `ℹ pass N` / `ℹ fail N`.
+        assert_eq!(
+            test_counts("✔ works (1ms)\nℹ tests 5\nℹ pass 5\nℹ fail 0\n"),
+            (Some(5), Some(0))
+        );
+        // Unprefixed Jest summaries keep their own `Tests:` label.
+        assert_eq!(
+            test_counts("Tests:       2 failed, 10 passed, 12 total\n"),
+            (Some(10), Some(2))
+        );
     }
 
     #[test]

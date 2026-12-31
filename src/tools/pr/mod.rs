@@ -2,6 +2,7 @@ mod script;
 mod targets;
 
 pub use script::build_pr_script;
+use script::Checkout;
 pub use targets::{resolve_test_targets, SourcePairing, TestTargets};
 
 use std::{sync::LazyLock, time::Instant};
@@ -142,7 +143,25 @@ impl PrTarget {
 pub enum PrStatus {
     Verified,
     Failed,
+    /// The command exited 0, but airgap could not confirm that tests ran and passed: no
+    /// recognized test summary, no passing tests, or cut-off output. Not verified.
+    Unconfirmed,
     Blocked,
+}
+
+/// The same command run on the PR's exact base commit in a fresh sandbox after the PR failed.
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+pub struct BaseComparison {
+    pub base_sha: String,
+    /// Judged by the same rules as the PR run: verified, failed or unconfirmed.
+    pub status: PrStatus,
+    pub exit_code: i32,
+    pub tests_passed: Option<u64>,
+    pub tests_failed: Option<u64>,
+    /// True only when the base run failed too. It does not mean the same tests failed.
+    pub base_also_failed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_excerpt: Option<String>,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
@@ -177,6 +196,16 @@ pub struct PrVerifyResult {
     /// True when outbound internet was locked (`network: "none"`) before executing PR tests.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub network_locked_for_tests: bool,
+    /// Why a run was not verified, in one sentence written by airgap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<String>,
+    /// The last error lines of the run (or its last lines when none look like errors),
+    /// redacted and shortened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_excerpt: Option<String>,
+    /// Set when the PR failed and its base commit was run for comparison.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_comparison: Option<BaseComparison>,
     /// Markdown summary with the airgap logo and footer, ready to post on the PR.
     pub pr_comment_markdown: String,
 }
@@ -188,6 +217,7 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
     let verdict = match result.status {
         PrStatus::Verified => "✅ Verified",
         PrStatus::Failed => "❌ Failed",
+        PrStatus::Unconfirmed => "⚠️ Not confirmed",
         PrStatus::Blocked => "🚨 Blocked",
     };
     let short_sha = &result.head_sha[..result.head_sha.len().min(7)];
@@ -247,6 +277,22 @@ pub fn pr_comment_markdown(result: &PrVerifyResult) -> String {
             reason.replace(['\n', '\r'], " ")
         ));
     }
+    if let Some(reason) = &result.failure_reason {
+        out.push_str(&format!(
+            "\n**Reason:** {}\n",
+            reason.replace(['\n', '\r'], " ")
+        ));
+    }
+    if let Some(excerpt) = &result.failure_excerpt {
+        out.push_str(&format!("\n```text\n{excerpt}\n```\n"));
+    }
+    if let Some(base) = &result.base_comparison {
+        out.push_str(&format!(
+            "\n**Base commit `{}`:** {}\n",
+            &base.base_sha[..base.base_sha.len().min(7)],
+            base_summary(base)
+        ));
+    }
     for warning in &result.warnings {
         out.push_str(&format!(
             "\n**Warning:** {}\n",
@@ -278,6 +324,8 @@ struct PrMetadata {
     body: String,
     head_sha: String,
     base_ref: String,
+    /// The exact base commit GitHub reports for the PR, when it is a valid SHA.
+    base_sha: Option<String>,
     language: Option<String>,
     changed_files: Vec<ChangedFile>,
     files_truncated: bool,
@@ -417,10 +465,10 @@ pub async fn verify_pr_with_api_base(
         .filter(|f| !f.removed)
         .map(|f| f.filename.clone())
         .collect();
-    let image = request
-        .image
-        .clone()
-        .unwrap_or_else(|| detect_pr_image(&active_file_names, meta.language.as_deref(), agentbox));
+    let detected_image = detect_pr_image(&active_file_names, meta.language.as_deref(), agentbox);
+    let read_node_version = request.image.is_none()
+        && detected_image == crate::config::DEFAULT_NODE_IMAGE
+        && agentbox.default_node_image() == crate::config::DEFAULT_NODE_IMAGE;
 
     // Step 2: Run prompt-injection classification and manifest supply-chain audit in parallel.
     agentbox
@@ -452,6 +500,7 @@ pub async fn verify_pr_with_api_base(
         _ = agentbox.cancelled() => bail!("caller cancelled PR verification"),
         res = async { tokio::try_join!(injection_fut, supply_fut) } => res?,
     };
+    let mut image = request.image.clone().unwrap_or(detected_image);
 
     if !injection_scan.model_scanned {
         warnings.push(
@@ -524,82 +573,120 @@ pub async fn verify_pr_with_api_base(
             output_compacted: false,
             failure_id: None,
             network_locked_for_tests: false,
+            failure_reason: None,
+            failure_excerpt: None,
+            base_comparison: None,
             pr_comment_markdown: String::new(),
         }));
     }
 
-    // Step 4: Native shallow git checkout + cached install + auto-build + test inside microVM.
-    let (mut execution, network_locked_for_tests) = if request.lock_network_for_tests {
-        let (setup_script, test_script) = script::build_pr_two_phase_scripts(
-            &target,
-            &meta.head_sha,
-            &active_file_names,
-            request.test_command.as_deref(),
-            request.build_command.as_deref(),
-            request.build_first,
-            request.allow_install_scripts,
-            agentbox.cache_base_url(),
-        );
+    if read_node_version {
         agentbox
-            .run_two_phase_scripts(setup_script, test_script, true, image.clone(), timeout)
-            .await?
-    } else {
-        let script = build_pr_script(
-            &target,
-            &meta.head_sha,
-            &active_file_names,
-            request.test_command.as_deref(),
-            request.build_command.as_deref(),
-            request.build_first,
-            request.allow_install_scripts,
-            agentbox.cache_base_url(),
-        );
-        (
-            agentbox.run_script(script, image.clone(), timeout).await?,
-            false,
-        )
-    };
+            .report_progress("Reading the repository's Node.js version")
+            .await;
+        let repo_node = tokio::select! {
+            _ = agentbox.cancelled() => bail!("caller cancelled PR verification"),
+            node = repo_node_image(http, api_base, github_token, &target, &meta.head_sha) => node,
+        };
+        if let Some(node) = repo_node {
+            image = node;
+        }
+    }
 
+    // Step 4: Native shallow git checkout + cached install + auto-build + test inside microVM.
+    let (mut execution, network_locked_for_tests) = run_checkout(
+        agentbox,
+        &request,
+        &target,
+        Checkout::PrHead(&meta.head_sha),
+        &active_file_names,
+        &image,
+        timeout,
+    )
+    .await?;
+
+    let custom_command = request.test_command.is_some();
     let combined = format!("{}\n{}", execution.stdout, execution.stderr);
     let (tests_passed, tests_failed) = sandbox::test_counts(&combined);
-    let verified = if request.test_command.is_some() {
-        // Custom repro/verification commands (e.g. `node -e ...`) may not emit a test runner summary;
-        // still reject failed test counts, OOM kills, or truncated outputs.
-        execution.passed
-            && !execution.stdout_truncated
-            && !execution.stderr_truncated
-            && !tests_failed.is_some_and(|n| n > 0)
-    } else {
-        execution.passed
-            && !execution.stdout_truncated
-            && !execution.stderr_truncated
-            && tests_passed.is_some_and(|n| n > 0)
-            && tests_failed == Some(0)
+    let status = run_status(&execution, tests_passed, tests_failed, custom_command);
+    let verified = status == PrStatus::Verified;
+    let failure_reason = failure_reason(&status, &execution, tests_passed, tests_failed);
+    let failure_excerpt = match status {
+        PrStatus::Failed => failure_excerpt(&execution.stdout, &execution.stderr, true),
+        PrStatus::Unconfirmed => failure_excerpt(&execution.stdout, &execution.stderr, false),
+        _ => None,
     };
-    let status = if verified {
-        PrStatus::Verified
-    } else {
-        PrStatus::Failed
+
+    // Step 5: After a failure, run the same command and image on the exact base commit in a
+    // fresh sandbox, to tell an old failure from one the PR introduced.
+    let mut base_cost = None;
+    let base_sha = meta.base_sha.as_deref().filter(|sha| *sha != meta.head_sha);
+    let base_comparison = match base_sha {
+        Some(base_sha)
+            if status == PrStatus::Failed
+                && !execution.provider_failed
+                && execution.exit_code != HEAD_CHANGED_EXIT =>
+        {
+            ensure!(!agentbox.is_cancelled(), "caller cancelled PR verification");
+            agentbox
+                .report_progress(format!(
+                    "Running the same tests on base commit {}",
+                    &base_sha[..7]
+                ))
+                .await;
+            let base_run = run_checkout(
+                agentbox,
+                &request,
+                &target,
+                Checkout::Base(base_sha),
+                &active_file_names,
+                &image,
+                timeout,
+            )
+            .await;
+            match base_run {
+                Ok((base_run, _)) => {
+                    base_cost = base_run.est_cost_usd;
+                    if let Some(warning) = &base_run.cleanup_warning {
+                        warnings.push(format!("Base sandbox: {warning}"));
+                    }
+                    Some(compare_base(base_sha, &base_run, custom_command))
+                }
+                Err(_) if agentbox.is_cancelled() => bail!("caller cancelled PR verification"),
+                Err(error) => {
+                    warnings.push(format!(
+                        "The base commit {} could not be run for comparison: {error:#}",
+                        &base_sha[..7]
+                    ));
+                    None
+                }
+            }
+        }
+        _ => None,
     };
+
     let duration_ms = started.elapsed().as_millis() as u64;
     let failure_id = sandbox::execution_failure_id(&execution);
-    let receipt = Receipt::from_input_hash(
-        input_hash,
-        &serde_json::json!({
-            "status": status,
-            "head_sha": meta.head_sha,
-            "execution": execution,
-            "tests_passed": tests_passed,
-            "tests_failed": tests_failed,
-        }),
-        duration_ms,
-        None,
-    )?
-    .with_outcome(Outcome {
-        failure_id: failure_id.clone(),
-        ..Default::default()
-    })?
-    .with_cost(execution.est_cost_usd)?;
+    let cost = match (execution.est_cost_usd, base_cost) {
+        (Some(pr), Some(base)) => Some(pr + base),
+        (pr, base) => pr.or(base),
+    };
+    let mut evidence = serde_json::json!({
+        "status": status,
+        "head_sha": meta.head_sha,
+        "execution": execution,
+        "tests_passed": tests_passed,
+        "tests_failed": tests_failed,
+    });
+    if let Some(base) = &base_comparison {
+        evidence["base_comparison"] = serde_json::to_value(base)?;
+    }
+    let receipt = Receipt::from_input_hash(input_hash, &evidence, duration_ms, None)?
+        .with_outcome(Outcome {
+            failure_id: failure_id.clone(),
+            ..Default::default()
+        })?
+        .with_cost(cost)?;
     let output_compacted = sandbox::compact_execution(&mut execution, output_limit);
 
     Ok(with_comment(PrVerifyResult {
@@ -625,8 +712,345 @@ pub async fn verify_pr_with_api_base(
         output_compacted,
         failure_id,
         network_locked_for_tests,
+        failure_reason,
+        failure_excerpt,
+        base_comparison,
         pr_comment_markdown: String::new(),
     }))
+}
+
+/// Exit code of the verification script when the fetched commit is not the audited SHA.
+const HEAD_CHANGED_EXIT: i32 = 86;
+
+/// Runs one pinned checkout in a fresh sandbox with the request's command, network and limits.
+async fn run_checkout(
+    agentbox: &AgentBox,
+    request: &PrVerifyRequest,
+    target: &PrTarget,
+    checkout: Checkout<'_>,
+    changed_files: &[String],
+    image: &str,
+    timeout: u64,
+) -> Result<(ExecutionResult, bool)> {
+    if request.lock_network_for_tests {
+        let (setup_script, test_script) = script::build_pr_two_phase_scripts(
+            target,
+            checkout,
+            changed_files,
+            request.test_command.as_deref(),
+            request.build_command.as_deref(),
+            request.build_first,
+            request.allow_install_scripts,
+            agentbox.cache_base_url(),
+        );
+        agentbox
+            .run_two_phase_scripts(setup_script, test_script, true, image.to_owned(), timeout)
+            .await
+    } else {
+        let script = script::build_checkout_script(
+            target,
+            checkout,
+            changed_files,
+            request.test_command.as_deref(),
+            request.build_command.as_deref(),
+            request.build_first,
+            request.allow_install_scripts,
+            agentbox.cache_base_url(),
+        );
+        Ok((
+            agentbox
+                .run_script(script, image.to_owned(), timeout)
+                .await?,
+            false,
+        ))
+    }
+}
+
+/// A custom command (e.g. `node -e ...`) may print no test summary. The default suite must
+/// report at least one passing test. Either way, failed counts, kills and cut-off output never
+/// verify, and a zero exit that cannot be confirmed is reported apart from a failure.
+fn run_status(
+    execution: &ExecutionResult,
+    tests_passed: Option<u64>,
+    tests_failed: Option<u64>,
+    custom_command: bool,
+) -> PrStatus {
+    if !execution.passed || tests_failed.is_some_and(|n| n > 0) {
+        return PrStatus::Failed;
+    }
+    let complete = !execution.stdout_truncated && !execution.stderr_truncated;
+    let counted =
+        custom_command || (tests_passed.is_some_and(|n| n > 0) && tests_failed == Some(0));
+    if complete && counted {
+        PrStatus::Verified
+    } else {
+        PrStatus::Unconfirmed
+    }
+}
+
+fn failure_reason(
+    status: &PrStatus,
+    execution: &ExecutionResult,
+    tests_passed: Option<u64>,
+    tests_failed: Option<u64>,
+) -> Option<String> {
+    let reason = match status {
+        PrStatus::Verified | PrStatus::Blocked => return None,
+        PrStatus::Unconfirmed if execution.stdout_truncated || execution.stderr_truncated => {
+            "The command exited 0, but its output was cut off, so airgap could not read the test summary.".to_owned()
+        }
+        PrStatus::Unconfirmed if tests_passed == Some(0) => {
+            "The command exited 0, but its test summary reports no passing tests.".to_owned()
+        }
+        PrStatus::Unconfirmed => {
+            "The command exited 0, but airgap did not recognise a test summary, so it could not confirm that tests ran.".to_owned()
+        }
+        PrStatus::Failed => match (tests_failed, execution.exit_code) {
+            (Some(failed), _) if failed > 0 => format!("{failed} test(s) failed."),
+            (_, 137) => "The run was killed (exit 137), most likely out of memory.".to_owned(),
+            (_, HEAD_CHANGED_EXIT) => {
+                "The fetched commit did not match the audited SHA, so nothing was run.".to_owned()
+            }
+            (_, 0) => "The command exited 0, but its output reports a kill or failed tests.".to_owned(),
+            (_, code) => format!("The command exited with code {code}."),
+        },
+    };
+    Some(reason)
+}
+
+const EXCERPT_LINES: usize = 8;
+const EXCERPT_LINE_CHARS: usize = 200;
+
+/// The last lines of a run that look like errors (or, with `errors_first` false or when none
+/// do, its last lines), redacted and with backticks removed so they stay inside a code block.
+fn failure_excerpt(stdout: &str, stderr: &str, errors_first: bool) -> Option<String> {
+    static ERROR_LINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:error|errors|fail|failed|failure|failing|not found|cannot|unable|assert\w*|exception|traceback|panicked|denied|refused)\b|✖|✗|×|AIRGAP_ERROR")
+            .expect("static regex")
+    });
+    let lines: Vec<String> = stdout
+        .lines()
+        .chain(stderr.lines())
+        .map(|line| crate::tools::card::clean_line(line).trim().to_owned())
+        .filter(|line| !line.is_empty() && !line.starts_with("AIRGAP_INFO"))
+        .collect();
+    let errors: Vec<&String> = lines
+        .iter()
+        .filter(|line| ERROR_LINE.is_match(line))
+        .collect();
+    let picked: Vec<&String> = if errors_first && !errors.is_empty() {
+        errors
+    } else {
+        lines.iter().collect()
+    };
+    let start = picked.len().saturating_sub(EXCERPT_LINES);
+    let text = picked[start..]
+        .iter()
+        .map(|line| match line.char_indices().nth(EXCERPT_LINE_CHARS) {
+            Some((cut, _)) => format!("{}…", &line[..cut]),
+            None => (*line).clone(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.is_empty() {
+        return None;
+    }
+    Some(
+        crate::tools::secrets::redact(&text)
+            .sanitized_text
+            .replace('`', "'"),
+    )
+}
+
+fn compare_base(base_sha: &str, run: &ExecutionResult, custom_command: bool) -> BaseComparison {
+    let (tests_passed, tests_failed) =
+        sandbox::test_counts(&format!("{}\n{}", run.stdout, run.stderr));
+    let status = run_status(run, tests_passed, tests_failed, custom_command);
+    let failed =
+        status == PrStatus::Failed && !run.provider_failed && run.exit_code != HEAD_CHANGED_EXIT;
+    BaseComparison {
+        base_sha: base_sha.to_owned(),
+        exit_code: run.exit_code,
+        tests_passed,
+        tests_failed,
+        base_also_failed: failed,
+        failure_excerpt: if failed {
+            failure_excerpt(&run.stdout, &run.stderr, true)
+        } else {
+            None
+        },
+        status,
+    }
+}
+
+/// Node majors with official `-bookworm` images that repository hints may select.
+const NODE_MAJORS: std::ops::RangeInclusive<u32> = 18..=26;
+const MAX_WORKFLOW_FILES: usize = 4;
+
+/// The Node image the repository asks for at `head_sha`, from `.nvmrc`, `.node-version`, a
+/// single-major `engines.node`, or the newest Node its GitHub Actions workflows set up. Any
+/// fetch failure just leaves the default image.
+async fn repo_node_image(
+    http: &Client,
+    api_base: &str,
+    github_token: Option<&str>,
+    target: &PrTarget,
+    head_sha: &str,
+) -> Option<String> {
+    let fetch = |path: String| async move {
+        let url = contents_url(api_base, target, &path, head_sha).ok()??;
+        github_raw_file(http, url.as_str(), github_token)
+            .await
+            .ok()
+            .flatten()
+    };
+    let (nvmrc, node_version, package) = tokio::join!(
+        fetch(".nvmrc".into()),
+        fetch(".node-version".into()),
+        fetch("package.json".into())
+    );
+    let mut major = nvmrc
+        .as_deref()
+        .and_then(node_major_from_version_file)
+        .or_else(|| {
+            node_version
+                .as_deref()
+                .and_then(node_major_from_version_file)
+        })
+        .or_else(|| package.as_deref().and_then(node_major_from_engines));
+    if major.is_none() {
+        let url = contents_url(api_base, target, ".github/workflows", head_sha).ok()??;
+        let listing = github_json(http, url.as_str(), github_token).await.ok()?;
+        let mut names: Vec<&str> = listing
+            .as_array()?
+            .iter()
+            .filter(|entry| entry["type"] == "file")
+            .filter_map(|entry| entry["name"].as_str())
+            .filter(|name| name.ends_with(".yml") || name.ends_with(".yaml"))
+            .collect();
+        names.sort_unstable();
+        names.truncate(MAX_WORKFLOW_FILES);
+        let workflows = futures_util::future::join_all(
+            names
+                .iter()
+                .map(|name| fetch(format!(".github/workflows/{name}"))),
+        )
+        .await;
+        major = workflows
+            .iter()
+            .flatten()
+            .filter_map(|text| node_major_from_workflow(text))
+            .max();
+    }
+    major.map(|major| format!("docker.io/library/node:{major}-bookworm"))
+}
+
+/// `20`, `v20.11.1`, `20.x` or `lts/iron`; `lts/*`, `node` and unsupported majors give `None`.
+fn node_major_from_version_file(text: &str) -> Option<u32> {
+    let value = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))?
+        .to_ascii_lowercase();
+    let major = match value.strip_prefix("lts/") {
+        Some("hydrogen") => 18,
+        Some("iron") => 20,
+        Some("jod") => 22,
+        Some("krypton") => 24,
+        Some(_) => return None,
+        None => leading_major(value.strip_prefix('v').unwrap_or(&value))?,
+    };
+    NODE_MAJORS.contains(&major).then_some(major)
+}
+
+fn leading_major(value: &str) -> Option<u32> {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^([0-9]+)(?:\.(?:[0-9]+|[xX*])){0,2}$").expect("static regex")
+    });
+    VERSION.captures(value)?[1].parse().ok()
+}
+
+/// `engines.node` that names exactly one major: `20`, `20.x`, `^20.1`, `~20`, `=20`.
+fn node_major_from_engines(package_json: &str) -> Option<u32> {
+    let value: Value = serde_json::from_str(package_json).ok()?;
+    let spec = value.pointer("/engines/node")?.as_str()?.trim();
+    let major = leading_major(spec.trim_start_matches(['^', '~', '=', 'v']))?;
+    NODE_MAJORS.contains(&major).then_some(major)
+}
+
+/// The newest supported Node major a workflow sets up through `node-version`, including the
+/// matrix list a `${{ matrix.KEY }}` value refers to.
+fn node_major_from_workflow(yaml: &str) -> Option<u32> {
+    static KEY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:-\s+)?([\w-]+)\s*:\s*(.*?)\s*(?:#.*)?$").expect("static regex")
+    });
+    static MATRIX_REF: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"matrix\.([\w-]+)").expect("static regex"));
+    let lines: Vec<&str> = yaml.lines().collect();
+    let values_at = |index: usize, inline: &str| -> Vec<String> {
+        if !inline.is_empty() {
+            return vec![inline.to_owned()];
+        }
+        lines[index + 1..]
+            .iter()
+            .map(|line| line.trim())
+            .take_while(|line| line.starts_with('-'))
+            .map(|line| line.trim_start_matches('-').trim().to_owned())
+            .collect()
+    };
+    let majors_in = |value: &str| -> Vec<u32> {
+        value
+            .trim_matches(['[', ']'])
+            .split(',')
+            .filter_map(|item| node_major_from_version_file(item.trim().trim_matches(['\'', '"'])))
+            .collect()
+    };
+    let mut majors = Vec::new();
+    let mut matrix_keys = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(captures) = KEY.captures(line) else {
+            continue;
+        };
+        if &captures[1] != "node-version" {
+            continue;
+        }
+        for value in values_at(index, &captures[2]) {
+            match MATRIX_REF.captures(&value) {
+                Some(key) => matrix_keys.push(key[1].to_owned()),
+                None => majors.extend(majors_in(&value)),
+            }
+        }
+    }
+    for (index, line) in lines.iter().enumerate() {
+        let Some(captures) = KEY.captures(line) else {
+            continue;
+        };
+        if matrix_keys.iter().any(|key| *key == captures[1]) {
+            for value in values_at(index, &captures[2]) {
+                majors.extend(majors_in(&value));
+            }
+        }
+    }
+    majors.into_iter().max()
+}
+
+fn base_summary(base: &BaseComparison) -> String {
+    let counts = match (base.tests_passed, base.tests_failed) {
+        (Some(passed), Some(failed)) => format!("{passed} passed, {failed} failed"),
+        _ => format!("exit code {}", base.exit_code),
+    };
+    match base.status {
+        PrStatus::Failed if !base.base_also_failed => {
+            "the provider or checkout failed, so there is no test comparison.".into()
+        }
+        PrStatus::Failed => format!(
+            "the base run also failed ({counts}). The failures may differ."
+        ),
+        PrStatus::Verified => format!("the base run passed ({counts})."),
+        _ => format!(
+            "the same command and image exited 0 there, but the result could not be confirmed ({counts})."
+        ),
+    }
 }
 
 fn with_comment(mut result: PrVerifyResult) -> PrVerifyResult {
@@ -648,6 +1072,11 @@ fn check_github_status(response: &reqwest::Response, context: &str) -> Result<()
             "GitHub API rate limit exceeded. Set GITHUB_TOKEN or GH_TOKEN to raise limits to 5,000 req/hr."
         );
     }
+    if status.as_u16() == 404 {
+        bail!(
+            "{context} returned HTTP 404: not found, or the repository is private and GITHUB_TOKEN is not set"
+        );
+    }
     bail!("{context} returned HTTP {}", status.as_u16());
 }
 
@@ -659,12 +1088,17 @@ async fn github_json(http: &Client, url: &str, github_token: Option<&str>) -> Re
     if let Some(token) = github_token {
         req = req.bearer_auth(token);
     }
+    // The path names the repository and PR without the query or a test server's host.
+    let endpoint = format!(
+        "GitHub API GET {}",
+        reqwest::Url::parse(url).map_or_else(|_| "?".to_owned(), |u| u.path().to_owned())
+    );
     let response = req
         .send()
         .await
-        .map_err(|_| anyhow::anyhow!("GitHub API network request failed"))?;
-    check_github_status(&response, "GitHub API request")?;
-    response_json(response, "GitHub API GET").await
+        .map_err(|_| anyhow::anyhow!("{endpoint}: network request failed"))?;
+    check_github_status(&response, &endpoint)?;
+    response_json(response, &endpoint).await
 }
 
 /// `Ok(None)` when the file is larger than the 2 MiB text limit.
@@ -732,6 +1166,11 @@ async fn fetch_pr_metadata(
         .and_then(Value::as_str)
         .unwrap_or("main")
         .to_owned();
+    let base_sha = pr_json
+        .pointer("/base/sha")
+        .and_then(Value::as_str)
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned);
     let language = pr_json
         .pointer("/base/repo/language")
         .and_then(Value::as_str)
@@ -779,6 +1218,7 @@ async fn fetch_pr_metadata(
         body,
         head_sha,
         base_ref,
+        base_sha,
         language,
         changed_files,
         files_truncated,
@@ -1290,6 +1730,270 @@ mod tests {
         );
         assert_eq!(cargo_build_rs_context("Cargo.toml", &files), Some(false));
         assert_eq!(cargo_build_rs_context("crates/b/Cargo.toml", &files), None);
+    }
+
+    fn execution(exit_code: i32, stdout: &str, stderr: &str) -> ExecutionResult {
+        ExecutionResult {
+            exit_code,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+            duration_ms: 1,
+            passed: sandbox::output_passed(exit_code.into(), stdout, stderr),
+            provider_failed: false,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            cleanup_warning: None,
+            sandbox_note: None,
+            est_cost_usd: None,
+        }
+    }
+
+    fn status_of(run: &ExecutionResult, custom: bool) -> PrStatus {
+        let (passed, failed) = sandbox::test_counts(&format!("{}\n{}", run.stdout, run.stderr));
+        run_status(run, passed, failed, custom)
+    }
+
+    #[test]
+    fn exit_zero_without_a_summary_is_unconfirmed_not_failed() {
+        let quiet = execution(0, "built ok\n", "");
+        assert_eq!(status_of(&quiet, false), PrStatus::Unconfirmed);
+        assert_eq!(status_of(&quiet, true), PrStatus::Verified);
+        let reason = failure_reason(&PrStatus::Unconfirmed, &quiet, None, None).unwrap();
+        assert!(
+            reason.contains("did not recognise a test summary"),
+            "{reason}"
+        );
+
+        let none_ran = execution(0, "Ran 0 tests in 0.000s\n\nOK\n", "");
+        assert_eq!(status_of(&none_ran, false), PrStatus::Unconfirmed);
+        assert!(
+            failure_reason(&PrStatus::Unconfirmed, &none_ran, Some(0), Some(0))
+                .unwrap()
+                .contains("no passing tests")
+        );
+
+        let mut cut = execution(0, "Tests  4 passed (4)\n", "");
+        cut.stdout_truncated = true;
+        assert_eq!(status_of(&cut, true), PrStatus::Unconfirmed);
+
+        let prefixed = execution(
+            0,
+            ". test:coverage: # pass 32\n. test:coverage: # fail 0\n",
+            "",
+        );
+        assert_eq!(status_of(&prefixed, false), PrStatus::Verified);
+
+        let failed = execution(1, "Tests  1 failed | 2 passed (3)\n", "");
+        assert_eq!(status_of(&failed, false), PrStatus::Failed);
+        assert_eq!(
+            failure_reason(&PrStatus::Failed, &failed, Some(2), Some(1)).as_deref(),
+            Some("1 test(s) failed.")
+        );
+        let crashed = execution(127, "", "sh: 1: pytest: not found\n");
+        assert_eq!(status_of(&crashed, false), PrStatus::Failed);
+        assert_eq!(
+            failure_reason(&PrStatus::Failed, &crashed, None, None).as_deref(),
+            Some("The command exited with code 127.")
+        );
+    }
+
+    #[test]
+    fn base_infrastructure_errors_are_not_test_failures() {
+        let mut provider = execution(1, "", "provider unavailable");
+        provider.provider_failed = true;
+        let mismatch = execution(HEAD_CHANGED_EXIT, "", "checkout changed");
+        for run in [provider, mismatch] {
+            let comparison = compare_base("aaaaaaaa", &run, false);
+            assert!(!comparison.base_also_failed);
+            assert!(!base_summary(&comparison).contains("predate"));
+        }
+    }
+
+    #[test]
+    fn failure_excerpt_keeps_the_last_error_lines_safe_for_markdown() {
+        let token = ["ghp_", "excerptT0k3nR4nd0m", "000000000000000"].concat();
+        let stdout = format!(
+            "\x1b[32m✔ adds\x1b[0m\nAIRGAP_INFO: running full test suite\n✖ subtracts\nError: expected 3 to equal `4`\nAuthorization uses {token}\nall done\n"
+        );
+        let excerpt = failure_excerpt(&stdout, "npm ERR! Test failed.\n", true).unwrap();
+        assert_eq!(excerpt.lines().next(), Some("✖ subtracts"));
+        assert!(
+            excerpt.contains("Error: expected 3 to equal '4'"),
+            "{excerpt}"
+        );
+        assert!(excerpt.ends_with("npm ERR! Test failed."), "{excerpt}");
+        assert!(!excerpt.contains("all done") && !excerpt.contains("AIRGAP_INFO"));
+        assert!(!excerpt.contains('`') && !excerpt.contains('\x1b'));
+
+        let secret = failure_excerpt(&format!("Error: bad token {token}\n"), "", true).unwrap();
+        assert!(!secret.contains(&token), "{secret}");
+
+        let long = format!("Error: {}\n", "word ".repeat(100));
+        let many: String = (0..20).map(|i| format!("error {i}\n")).collect();
+        let excerpt = failure_excerpt(&format!("{long}{many}"), "", true).unwrap();
+        assert_eq!(excerpt.lines().count(), EXCERPT_LINES);
+        assert!(excerpt.starts_with("error 12"));
+        let short = failure_excerpt(&long, "", true).unwrap();
+        assert_eq!(short.chars().count(), EXCERPT_LINE_CHARS + 1);
+        // Without errors_first, the last lines are kept as they are.
+        assert_eq!(
+            failure_excerpt("one\ntwo error\nthree\n", "", false).as_deref(),
+            Some("one\ntwo error\nthree")
+        );
+        assert_eq!(failure_excerpt("\n  \n", "", true), None);
+    }
+
+    #[test]
+    fn node_major_comes_from_version_files_engines_and_workflows() {
+        assert_eq!(node_major_from_version_file("v20.11.1\n"), Some(20));
+        assert_eq!(node_major_from_version_file("# pin\n18\n"), Some(18));
+        assert_eq!(node_major_from_version_file("lts/iron"), Some(20));
+        assert_eq!(node_major_from_version_file("22.x"), Some(22));
+        for unsupported in ["lts/*", "node", "14", "99", "20abc", ""] {
+            assert_eq!(
+                node_major_from_version_file(unsupported),
+                None,
+                "{unsupported}"
+            );
+        }
+        assert_eq!(
+            node_major_from_engines(r#"{"engines":{"node":"^20.1.0"}}"#),
+            Some(20)
+        );
+        assert_eq!(
+            node_major_from_engines(r#"{"engines":{"node":"18.x"}}"#),
+            Some(18)
+        );
+        for range in [">=6", "^22 || ^24 || >=26", ">=18 <21", "18.x || 20.x", "*"] {
+            let json = format!(r#"{{"engines":{{"node":"{range}"}}}}"#);
+            assert_eq!(node_major_from_engines(&json), None, "{range}");
+        }
+        assert_eq!(node_major_from_engines("not json"), None);
+
+        let clsx = "jobs:\n  test:\n    strategy:\n      matrix:\n        nodejs: [8, 10, 12, 14, 16, 18]\n    steps:\n    - uses: actions/setup-node@v3\n      with:\n        node-version: ${{ matrix.nodejs }}\n";
+        assert_eq!(node_major_from_workflow(clsx), Some(18));
+        let listed = "    strategy:\n      matrix:\n        node:\n          - 20\n          - '22.x'\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: ${{ matrix.node }} # from matrix\n";
+        assert_eq!(node_major_from_workflow(listed), Some(22));
+        assert_eq!(
+            node_major_from_workflow("      - with:\n          node-version: '20'\n"),
+            Some(20)
+        );
+        assert_eq!(
+            node_major_from_workflow("        node-version-file: .nvmrc\n        nodejs: 22\n"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn repo_node_image_prefers_version_files_then_workflows() {
+        use wiremock::{
+            matchers::{method, path, query_param},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let target = PrTarget {
+            owner: "o".into(),
+            repo: "r".into(),
+            number: 1,
+        };
+        let client = crate::gmi::http_client().unwrap();
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/contents/.nvmrc"))
+            .and(query_param("ref", "abc"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("v20.11.0\n"))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/contents/.github/workflows"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            repo_node_image(&client, &server.uri(), None, &target, "abc")
+                .await
+                .as_deref(),
+            Some("docker.io/library/node:20-bookworm")
+        );
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/contents/package.json"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string(r#"{"engines":{"node":">=6"}}"#),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/contents/.github/workflows"))
+            .and(query_param("ref", "abc"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"name": "ci.yml", "type": "file"},
+                {"name": "README.md", "type": "file"},
+                {"name": "nested", "type": "dir"}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/contents/.github/workflows/ci.yml"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                "matrix:\n  nodejs: [8, 10, 12, 14, 16, 18]\nnode-version: ${{ matrix.nodejs }}\n",
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            repo_node_image(&client, &server.uri(), None, &target, "abc")
+                .await
+                .as_deref(),
+            Some("docker.io/library/node:18-bookworm")
+        );
+
+        // Nothing found, or GitHub unreachable: keep the default image.
+        let server = MockServer::start().await;
+        assert_eq!(
+            repo_node_image(&client, &server.uri(), None, &target, "abc").await,
+            None
+        );
+    }
+
+    #[test]
+    fn base_checkout_fetches_the_exact_base_sha() {
+        let target = PrTarget {
+            owner: "o".into(),
+            repo: "r".into(),
+            number: 5,
+        };
+        let base = "fedcba9876543210fedcba9876543210fedcba98";
+        let script = script::build_checkout_script(
+            &target,
+            Checkout::Base(base),
+            &[],
+            Some("npm test"),
+            None,
+            None,
+            false,
+            None,
+        );
+        assert!(script.contains(&format!("origin '{base}:refs/heads/pr-verify'")));
+        assert!(script.contains(&format!("EXPECTED_SHA='{base}'")));
+        assert!(script.contains("fetched base commit does not match the PR base SHA"));
+        assert!(!script.contains("pull/5/head"));
+        assert!(script.contains("--ignore-scripts"));
+        let (setup, test) = script::build_pr_two_phase_scripts(
+            &target,
+            Checkout::Base(base),
+            &[],
+            Some("npm test"),
+            None,
+            None,
+            false,
+            None,
+        );
+        assert!(setup.contains(&format!("origin '{base}:refs/heads/pr-verify'")));
+        assert!(setup.contains("dependency-groups"));
+        assert!(test.contains("exec sh -c 'npm test'"));
     }
 
     #[test]
