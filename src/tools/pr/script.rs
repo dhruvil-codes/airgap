@@ -37,7 +37,37 @@ impl Checkout<'_> {
             Checkout::Base(_) => "fetched base commit does not match the PR base SHA",
         }
     }
+
+    fn script(self, target: &PrTarget) -> String {
+        let clone_url = shell_quote(&target.clone_url());
+        let fetch_ref = shell_quote(&self.fetch_ref(target));
+        let expected_sha = shell_quote(self.sha());
+        let mismatch = self.mismatch();
+        // Under `set -e` the EXIT trap distinguishes a failed Git command from a test exit.
+        format!(
+            r#"trap 'echo "{CHECKOUT_ERROR}" >&2; exit 87' EXIT
+git init -q
+git config core.hooksPath /dev/null
+git config core.fsmonitor false
+git config submodule.recurse false
+git config protocol.file.allow never
+git remote add origin {clone_url}
+git fetch -q --depth 1 --no-tags --filter=blob:none origin {fetch_ref}
+
+EXPECTED_SHA={expected_sha}
+ACTUAL_SHA="$(git rev-parse pr-verify)"
+if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+  trap - EXIT
+  echo "AIRGAP_ERROR: {mismatch} ($ACTUAL_SHA != $EXPECTED_SHA)" >&2
+  exit 86
+fi
+git checkout -q --detach "$ACTUAL_SHA"
+trap - EXIT"#
+        )
+    }
 }
+
+pub(super) const CHECKOUT_ERROR: &str = "AIRGAP_ERROR: Git checkout failed";
 
 // Node 25+ no longer ships Corepack. Bootstrap outside the checkout, ignoring its npm config.
 const ENSURE_MANAGER: &str = r#"if ! command -v "$PM" >/dev/null 2>&1; then
@@ -158,10 +188,7 @@ pub fn build_checkout_script(
     allow_install_scripts: bool,
     cache_base_url: Option<&str>,
 ) -> String {
-    let clone_url = shell_quote(&target.clone_url());
-    let fetch_ref = shell_quote(&checkout.fetch_ref(target));
-    let expected_sha = shell_quote(checkout.sha());
-    let mismatch = checkout.mismatch();
+    let checkout = checkout.script(target);
     let py_install = python_install_block(allow_install_scripts);
     let ignore_scripts_flag = if allow_install_scripts {
         ""
@@ -274,21 +301,7 @@ export NODE_OPTIONS="${{NODE_OPTIONS:---max-old-space-size=3072}}"
 mkdir -p /workspace /root/tmp
 cd /workspace
 
-git init -q
-git config core.hooksPath /dev/null
-git config core.fsmonitor false
-git config submodule.recurse false
-git config protocol.file.allow never
-git remote add origin {clone_url}
-git fetch -q --depth 1 --no-tags --filter=blob:none origin {fetch_ref}
-
-EXPECTED_SHA={expected_sha}
-ACTUAL_SHA="$(git rev-parse pr-verify)"
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-  echo "AIRGAP_ERROR: {mismatch} ($ACTUAL_SHA != $EXPECTED_SHA)" >&2
-  exit 86
-fi
-git checkout -q --detach "$ACTUAL_SHA"
+{checkout}
 
 {cache_hydrate}
 
@@ -353,10 +366,7 @@ pub fn build_pr_two_phase_scripts(
     allow_install_scripts: bool,
     cache_base_url: Option<&str>,
 ) -> (String, String) {
-    let clone_url = shell_quote(&target.clone_url());
-    let fetch_ref = shell_quote(&checkout.fetch_ref(target));
-    let expected_sha = shell_quote(checkout.sha());
-    let mismatch = checkout.mismatch();
+    let checkout = checkout.script(target);
     let py_install = python_install_block(allow_install_scripts);
     let ignore_scripts_flag = if allow_install_scripts {
         ""
@@ -436,21 +446,7 @@ export NODE_OPTIONS="${{NODE_OPTIONS:---max-old-space-size=3072}}"
 mkdir -p /workspace /root/tmp
 cd /workspace
 
-git init -q
-git config core.hooksPath /dev/null
-git config core.fsmonitor false
-git config submodule.recurse false
-git config protocol.file.allow never
-git remote add origin {clone_url}
-git fetch -q --depth 1 --no-tags --filter=blob:none origin {fetch_ref}
-
-EXPECTED_SHA={expected_sha}
-ACTUAL_SHA="$(git rev-parse pr-verify)"
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-  echo "AIRGAP_ERROR: {mismatch} ($ACTUAL_SHA != $EXPECTED_SHA)" >&2
-  exit 86
-fi
-git checkout -q --detach "$ACTUAL_SHA"
+{checkout}
 
 {cache_hydrate}
 

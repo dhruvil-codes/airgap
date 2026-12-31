@@ -826,7 +826,33 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
     static PNPM_PREFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?m)^\S+ [\w.@/-]+(?::[\w.@/-]+)*: ").expect("static regex"));
     let clean = PNPM_PREFIX.replace_all(&clean, "");
+    let other = runner_counts(&clean);
+    if !clean.contains("Total:") {
+        return other;
+    }
+    // uvu omits a failed count. Only infer it from a complete, consistent footer.
+    static UVU: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^\s*Total:\s+(\d+)\s+Passed:\s+(\d+)\s+Skipped:\s+(\d+)\s+Duration:\s+[\d.]+m?s\s*$")
+            .expect("static regex")
+    });
+    let (mut passed, mut failed) = other;
+    for counts in UVU.captures_iter(&clean) {
+        let (Ok(total), Ok(p), Ok(skipped)) = (
+            counts[1].parse::<u64>(),
+            counts[2].parse::<u64>(),
+            counts[3].parse::<u64>(),
+        ) else {
+            continue;
+        };
+        if let Some(f) = total.checked_sub(p).and_then(|n| n.checked_sub(skipped)) {
+            passed = Some(passed.unwrap_or(0).saturating_add(p));
+            failed = Some(failed.unwrap_or(0).saturating_add(f));
+        }
+    }
+    (passed, failed)
+}
 
+fn runner_counts(clean: &str) -> (Option<u64>, Option<u64>) {
     static SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?m)(?:test result: (?:ok|FAILED)\. )?(\d+) passed[;,] (\d+) failed")
             .expect("static regex")
@@ -834,7 +860,7 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
     let mut passed = 0u64;
     let mut failed = 0u64;
     let mut seen = false;
-    for captures in SUMMARY.captures_iter(&clean) {
+    for captures in SUMMARY.captures_iter(clean) {
         if let (Ok(p), Ok(f)) = (captures[1].parse::<u64>(), captures[2].parse::<u64>()) {
             passed = passed.saturating_add(p);
             failed = failed.saturating_add(f);
@@ -854,7 +880,7 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
     static COUNT_TOKEN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b(\d+)\s+(passed|failed)\b").expect("static regex"));
     for line in JS_TESTS_LINE
-        .captures_iter(&clean)
+        .captures_iter(clean)
         .filter_map(|c| c.get(1).map(|m| m.as_str()))
     {
         for captures in COUNT_TOKEN.captures_iter(line) {
@@ -872,30 +898,6 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
         return (Some(passed), Some(failed));
     }
 
-    // uvu omits a failed count. Only infer it from a complete, consistent footer.
-    static UVU: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^\s*Total:\s+(\d+)\s+Passed:\s+(\d+)\s+Skipped:\s+(\d+)\s+Duration:\s+[\d.]+m?s\s*$")
-            .expect("static regex")
-    });
-    for counts in UVU.captures_iter(&clean) {
-        let (Ok(total), Ok(p), Ok(skipped)) = (
-            counts[1].parse::<u64>(),
-            counts[2].parse::<u64>(),
-            counts[3].parse::<u64>(),
-        ) else {
-            return (None, None);
-        };
-        let Some(f) = total.checked_sub(p).and_then(|n| n.checked_sub(skipped)) else {
-            return (None, None);
-        };
-        passed = passed.saturating_add(p);
-        failed = failed.saturating_add(f);
-        seen = true;
-    }
-    if seen {
-        return (Some(passed), Some(failed));
-    }
-
     // Node built-in test runner (`node --test`): `# pass 12` and `# fail 0` from the TAP
     // reporter, `ℹ pass 12` and `ℹ fail 0` from the spec reporter.
     static NODE_PASS: LazyLock<Regex> =
@@ -904,13 +906,13 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
         LazyLock::new(|| Regex::new(r"(?m)^(?:#|ℹ)\s+fail\s+(\d+)\s*$").expect("static regex"));
     let mut node_pass_seen = false;
     let mut node_fail_seen = false;
-    for captures in NODE_PASS.captures_iter(&clean) {
+    for captures in NODE_PASS.captures_iter(clean) {
         if let Ok(count) = captures[1].parse::<u64>() {
             passed = passed.saturating_add(count);
             node_pass_seen = true;
         }
     }
-    for captures in NODE_FAIL.captures_iter(&clean) {
+    for captures in NODE_FAIL.captures_iter(clean) {
         if let Ok(count) = captures[1].parse::<u64>() {
             failed = failed.saturating_add(count);
             node_fail_seen = true;
@@ -933,7 +935,7 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
         LazyLock::new(|| Regex::new(r"(?m)^\s+[✔√]\s+(.+)$").expect("static regex"));
     let mut ava_pass_seen = false;
     let mut ava_fail_seen = false;
-    for captures in AVA_SUMMARY.captures_iter(&clean) {
+    for captures in AVA_SUMMARY.captures_iter(clean) {
         if let Ok(count) = captures[1].parse::<u64>() {
             if captures.get(2).is_some_and(|m| m.as_str() == "passed") {
                 passed = passed.saturating_add(count);
@@ -948,7 +950,7 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
     if seen {
         if ava_fail_seen && !ava_pass_seen {
             passed = AVA_PASS_LINE
-                .captures_iter(&clean)
+                .captures_iter(clean)
                 .filter(|c| {
                     let rest = c[1].trim_start();
                     !rest.is_empty() && !rest.starts_with("[known failure]")
@@ -990,7 +992,7 @@ pub fn test_counts(output: &str) -> (Option<u64>, Option<u64>) {
         Regex::new(r"\b(failures|errors|skipped|expected failures|unexpected successes)=(\d+)\b")
             .expect("static regex")
     });
-    if let Some(ran_match) = UNITTEST_RAN.captures_iter(&clean).last() {
+    if let Some(ran_match) = UNITTEST_RAN.captures_iter(clean).last() {
         if let Ok(total) = ran_match[1].parse::<u64>() {
             let after = &clean[ran_match.get(0).map_or(clean.len(), |m| m.end())..];
             if let Some(status_line) = after.lines().map(str::trim).find(|line| !line.is_empty()) {
@@ -1835,6 +1837,24 @@ mod tests {
         assert!(script.contains("git apply --check .airgap/patch.diff\n"));
         assert!(script.contains("git apply .airgap/patch.diff\n"));
         assert!(script.contains("exec sh -c 'pytest -k '\"'\"'my test'\"'\"''"));
+    }
+
+    #[test]
+    fn passing_uvu_does_not_hide_other_runner_failures() {
+        let footer = "Total: 2\nPassed: 2\nSkipped: 0\nDuration: 1ms\n";
+        for failed in [
+            "# pass 2\n# fail 1\n",
+            "1 test failed\n",
+            "1 failed in 1.00s\n",
+        ] {
+            let mixed = format!("{failed}{footer}");
+            assert!(!output_passed(0, &mixed, ""), "{mixed}");
+        }
+        let mixed = format!(
+            "Tests  1 passed (1)\n{}",
+            footer.replace("Passed: 2", "Passed: 1")
+        );
+        assert!(!output_passed(0, &mixed, ""));
     }
 
     #[test]

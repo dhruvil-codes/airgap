@@ -610,6 +610,7 @@ pub async fn verify_pr_with_api_base(
     let (tests_passed, tests_failed) = sandbox::test_counts(&combined);
     let status = run_status(&execution, tests_passed, tests_failed, custom_command);
     let verified = status == PrStatus::Verified;
+    let command_passed = execution.passed || status == PrStatus::Unconfirmed;
     let failure_reason = failure_reason(&status, &execution, tests_passed, tests_failed);
     let failure_excerpt = match status {
         PrStatus::Failed => failure_excerpt(&execution.stdout, &execution.stderr, true),
@@ -622,11 +623,7 @@ pub async fn verify_pr_with_api_base(
     let mut base_cost = None;
     let base_sha = meta.base_sha.as_deref().filter(|sha| *sha != meta.head_sha);
     let base_comparison = match base_sha {
-        Some(base_sha)
-            if status == PrStatus::Failed
-                && !execution.provider_failed
-                && execution.exit_code != HEAD_CHANGED_EXIT =>
-        {
+        Some(base_sha) if status == PrStatus::Failed && comparable(&execution) => {
             ensure!(!agentbox.is_cancelled(), "caller cancelled PR verification");
             agentbox
                 .report_progress(format!(
@@ -703,7 +700,7 @@ pub async fn verify_pr_with_api_base(
         audited_manifests,
         diff_scan,
         warnings,
-        command_passed: Some(execution.passed),
+        command_passed: Some(command_passed),
         tests_passed,
         tests_failed,
         execution: Some(execution),
@@ -721,6 +718,17 @@ pub async fn verify_pr_with_api_base(
 
 /// Exit code of the verification script when the fetched commit is not the audited SHA.
 const HEAD_CHANGED_EXIT: i32 = 86;
+
+fn checkout_failed(run: &ExecutionResult) -> bool {
+    run.exit_code == 87
+        && [run.stdout.as_str(), run.stderr.as_str()]
+            .iter()
+            .any(|stream| stream.trim_end().ends_with(script::CHECKOUT_ERROR))
+}
+
+fn comparable(run: &ExecutionResult) -> bool {
+    !run.provider_failed && run.exit_code != HEAD_CHANGED_EXIT && !checkout_failed(run)
+}
 
 /// Runs one pinned checkout in a fresh sandbox with the request's command, network and limits.
 async fn run_checkout(
@@ -775,10 +783,18 @@ fn run_status(
     tests_failed: Option<u64>,
     custom_command: bool,
 ) -> PrStatus {
-    if !execution.passed || tests_failed.is_some_and(|n| n > 0) {
+    // The provider also clears `passed` for truncated streams, even on exit 0.
+    let complete = !execution.stdout_truncated && !execution.stderr_truncated;
+    if execution.exit_code != 0
+        || execution.provider_failed
+        || tests_failed.is_some_and(|n| n > 0)
+        || (!execution.passed
+            && (complete
+                || sandbox::killed(&execution.stdout)
+                || sandbox::killed(&execution.stderr)))
+    {
         return PrStatus::Failed;
     }
-    let complete = !execution.stdout_truncated && !execution.stderr_truncated;
     let counted =
         custom_command || (tests_passed.is_some_and(|n| n > 0) && tests_failed == Some(0));
     if complete && counted {
@@ -804,6 +820,9 @@ fn failure_reason(
         }
         PrStatus::Unconfirmed => {
             "The command exited 0, but airgap did not recognise a test summary, so it could not confirm that tests ran.".to_owned()
+        }
+        PrStatus::Failed if checkout_failed(execution) => {
+            "Git could not check out the audited commit. No tests ran.".into()
         }
         PrStatus::Failed => match (tests_failed, execution.exit_code) {
             (Some(failed), _) if failed > 0 => format!("{failed} test(s) failed."),
@@ -866,8 +885,7 @@ fn compare_base(base_sha: &str, run: &ExecutionResult, custom_command: bool) -> 
     let (tests_passed, tests_failed) =
         sandbox::test_counts(&format!("{}\n{}", run.stdout, run.stderr));
     let status = run_status(run, tests_passed, tests_failed, custom_command);
-    let failed =
-        status == PrStatus::Failed && !run.provider_failed && run.exit_code != HEAD_CHANGED_EXIT;
+    let failed = status == PrStatus::Failed && comparable(run);
     BaseComparison {
         base_sha: base_sha.to_owned(),
         exit_code: run.exit_code,
@@ -981,57 +999,43 @@ fn node_major_from_engines(package_json: &str) -> Option<u32> {
 /// The newest supported Node major a workflow sets up through `node-version`, including the
 /// matrix list a `${{ matrix.KEY }}` value refers to.
 fn node_major_from_workflow(yaml: &str) -> Option<u32> {
-    static KEY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\s*(?:-\s+)?([\w-]+)\s*:\s*(.*?)\s*(?:#.*)?$").expect("static regex")
-    });
     static MATRIX_REF: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"matrix\.([\w-]+)").expect("static regex"));
-    let lines: Vec<&str> = yaml.lines().collect();
-    let values_at = |index: usize, inline: &str| -> Vec<String> {
-        if !inline.is_empty() {
-            return vec![inline.to_owned()];
-        }
-        lines[index + 1..]
-            .iter()
-            .map(|line| line.trim())
-            .take_while(|line| line.starts_with('-'))
-            .map(|line| line.trim_start_matches('-').trim().to_owned())
-            .collect()
-    };
-    let majors_in = |value: &str| -> Vec<u32> {
-        value
-            .trim_matches(['[', ']'])
-            .split(',')
-            .filter_map(|item| node_major_from_version_file(item.trim().trim_matches(['\'', '"'])))
-            .collect()
-    };
-    let mut majors = Vec::new();
-    let mut matrix_keys = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        let Some(captures) = KEY.captures(line) else {
+    let lines = yaml
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or("").trim())
+        .filter(|line| !line.is_empty());
+    // References can follow their lists. Scan twice without rescanning a list per reference.
+    let keys: std::collections::HashSet<&str> = lines
+        .clone()
+        .filter_map(|line| line.trim_start_matches("- ").trim_start().split_once(':'))
+        .filter(|(key, _)| key.trim() == "node-version")
+        .filter_map(|(_, value)| MATRIX_REF.captures(value)?.get(1).map(|m| m.as_str()))
+        .collect();
+    let mut in_list = false;
+    let mut newest = None;
+    for line in lines {
+        let item = line.strip_prefix("- ");
+        let value = if let Some((key, value)) = item.unwrap_or(line).split_once(':') {
+            let wanted = key.trim() == "node-version" || keys.contains(key.trim());
+            in_list = wanted && value.trim().is_empty();
+            if !wanted {
+                continue;
+            }
+            value.trim()
+        } else if let Some(value) = item.filter(|_| in_list) {
+            value.trim()
+        } else {
+            in_list = false;
             continue;
         };
-        if &captures[1] != "node-version" {
-            continue;
-        }
-        for value in values_at(index, &captures[2]) {
-            match MATRIX_REF.captures(&value) {
-                Some(key) => matrix_keys.push(key[1].to_owned()),
-                None => majors.extend(majors_in(&value)),
-            }
+        for item in value.trim_matches(['[', ']']).split(',') {
+            newest = newest.max(node_major_from_version_file(
+                item.trim().trim_matches(['\'', '"']),
+            ));
         }
     }
-    for (index, line) in lines.iter().enumerate() {
-        let Some(captures) = KEY.captures(line) else {
-            continue;
-        };
-        if matrix_keys.iter().any(|key| *key == captures[1]) {
-            for value in values_at(index, &captures[2]) {
-                majors.extend(majors_in(&value));
-            }
-        }
-    }
-    majors.into_iter().max()
+    newest
 }
 
 fn base_summary(base: &BaseComparison) -> String {
@@ -1774,7 +1778,16 @@ mod tests {
 
         let mut cut = execution(0, "Tests  4 passed (4)\n", "");
         cut.stdout_truncated = true;
+        cut.passed = false;
         assert_eq!(status_of(&cut, true), PrStatus::Unconfirmed);
+        assert_eq!(status_of(&cut, false), PrStatus::Unconfirmed);
+        cut.stderr = "Killed".into();
+        assert_eq!(status_of(&cut, false), PrStatus::Failed);
+        cut.stderr = "Tests  1 failed (1)\n".into();
+        assert_eq!(status_of(&cut, false), PrStatus::Failed);
+        cut.stderr.clear();
+        cut.provider_failed = true;
+        assert_eq!(status_of(&cut, false), PrStatus::Failed);
 
         let prefixed = execution(
             0,
@@ -1794,6 +1807,47 @@ mod tests {
         assert_eq!(
             failure_reason(&PrStatus::Failed, &crashed, None, None).as_deref(),
             Some("The command exited with code 127.")
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn failed_git_fetch_is_not_a_failed_base_test() {
+        let target = PrTarget {
+            owner: "o".into(),
+            repo: "r".into(),
+            number: 7,
+        };
+        let sha = "a".repeat(40);
+        let script = script::build_checkout_script(
+            &target,
+            Checkout::Base(&sha),
+            &[],
+            Some("true"),
+            None,
+            None,
+            false,
+            None,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let script = script
+            .replace("/workspace", root)
+            .replace("/root/tmp", root);
+        let run = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "git() {{ if [ \"$1\" = fetch ]; then exit 128; fi; }}\n{script}"
+            ))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        let result = execution(run.status.code().unwrap(), "", &stderr);
+        assert!(!run.status.success());
+        assert!(
+            !compare_base(&sha, &result, true).base_also_failed,
+            "{stderr}"
         );
     }
 
@@ -1826,7 +1880,7 @@ mod tests {
         assert!(!excerpt.contains('`') && !excerpt.contains('\x1b'));
 
         let secret = failure_excerpt(&format!("Error: bad token {token}\n"), "", true).unwrap();
-        assert!(!secret.contains(&token), "{secret}");
+        assert!(!secret.contains(&token));
 
         let long = format!("Error: {}\n", "word ".repeat(100));
         let many: String = (0..20).map(|i| format!("error {i}\n")).collect();
@@ -1874,6 +1928,12 @@ mod tests {
         assert_eq!(node_major_from_workflow(clsx), Some(18));
         let listed = "    strategy:\n      matrix:\n        node:\n          - 20\n          - '22.x'\n    steps:\n      - uses: actions/setup-node@v4\n        with:\n          node-version: ${{ matrix.node }} # from matrix\n";
         assert_eq!(node_major_from_workflow(listed), Some(22));
+        let matrix = "matrix:\n  node:\n    - 18\n    # next LTS\n    - 22\n";
+        let steps = "  - node-version: ${{ matrix.node }}\n".repeat(1000);
+        assert_eq!(
+            node_major_from_workflow(&format!("{matrix}{steps}")),
+            Some(22)
+        );
         assert_eq!(
             node_major_from_workflow("      - with:\n          node-version: '20'\n"),
             Some(20)
