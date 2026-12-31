@@ -364,7 +364,7 @@ mod tests {
         ] {
             let text = format!("got {secret} back");
             for redaction in [redact_high_confidence(&text), redact_known(&text)] {
-                assert_eq!(redaction.sanitized_text, "got [REDACTED] back", "{secret}");
+                assert!(redaction.sanitized_text == "got [REDACTED] back");
             }
         }
     }
