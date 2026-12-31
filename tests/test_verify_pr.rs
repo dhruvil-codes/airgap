@@ -1068,3 +1068,266 @@ async fn pr_verify_audits_workflows_and_notes_oversized_lockfiles() {
         .limitations
         .contains("package-lock.json: lockfile larger than 2 MiB was not inspected"));
 }
+
+const RUN_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const RUN_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// A clean JavaScript PR with an exact base SHA. Each of the first `outputs.len()` sandbox
+/// runs gets a fresh task and returns the next `(exit code, stdout)`.
+async fn mount_runnable_pr(server: &MockServer, number: u64, image: &str, outputs: &[(i32, &str)]) {
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/org/repo/pulls/{number}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "title": "fix: subtract",
+            "body": "Fixes subtraction",
+            "head": {"sha": RUN_HEAD},
+            "base": {"ref": "main", "sha": RUN_BASE, "repo": {"language": "JavaScript"}}
+        })))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/org/repo/pulls/{number}/files")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"filename": "src/math.js"}])),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": r#"{"is_safe":true,"threat_level":"clean","findings":[]}"#}
+            }]
+        })))
+        .mount(server)
+        .await;
+    forbid_template_deletion(server).await;
+    Mock::given(method("GET"))
+        .and(path("/deployments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "slug": "warm-node",
+            "title": template_title(image, airgap::config::DEFAULT_INSTANCE_TYPE),
+            "image_url": image,
+            "template_build_status": "ready"
+        }])))
+        .mount(server)
+        .await;
+    let runs = outputs.len() as u64;
+    Mock::given(method("POST"))
+        .and(path("/deployments/warm-node/tasks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_id": "pr-task"})))
+        .up_to_n_times(runs)
+        .expect(runs)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tasks/pr-task"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"task_status": "running"})))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/tasks/pr-task/files"))
+        .and(query_param("path", "/tmp/airgap-run.tar.gz"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(runs)
+        .mount(server)
+        .await;
+    for (index, (code, stdout)) in outputs.iter().enumerate() {
+        Mock::given(method("POST"))
+            .and(path("/tasks/pr-task/executions"))
+            .and(body_partial_json(
+                json!({"command": RUN_SCRIPT, "wait": false}),
+            ))
+            .respond_with(ResponseTemplate::new(202).set_body_json(json!({
+                "execution_id": format!("exec-{index}"),
+                "status": "completed",
+                "exit_code": code,
+                "stdout": stdout,
+                "stderr": ""
+            })))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+    Mock::given(method("DELETE"))
+        .and(path("/tasks/pr-task"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(runs)
+        .mount(server)
+        .await;
+}
+
+async fn verify_runnable_pr(server: &MockServer, number: u64) -> airgap::tools::pr::PrVerifyResult {
+    use airgap::tools::pr::{verify_pr_with_api_base, PrVerifyRequest};
+
+    let cfg = config(server);
+    let client = http_client().unwrap();
+    let agent = AgentBox::new(client.clone(), cfg.clone());
+    let maas = Maas::new(client.clone(), cfg);
+    let res = verify_pr_with_api_base(
+        &client,
+        &server.uri(),
+        None,
+        &agent,
+        &maas,
+        "model",
+        120,
+        PrVerifyRequest {
+            pr_url: Some(format!("https://github.com/org/repo/pull/{number}")),
+            timeout_secs: Some(60),
+            ..PrVerifyRequest::default()
+        },
+    )
+    .await
+    .unwrap();
+    agent.shutdown().await;
+    assert!(res.evidence_receipt.verify().unwrap());
+    res
+}
+
+fn run_scripts(requests: &[wiremock::Request]) -> Vec<String> {
+    requests
+        .iter()
+        .filter(|r| r.method.as_str() == "POST" && r.url.path() == "/tasks/pr-task/files")
+        .map(archived_script)
+        .collect()
+}
+
+#[tokio::test]
+async fn pr_verify_reports_exit_zero_without_a_summary_as_unconfirmed() {
+    use airgap::tools::pr::PrStatus;
+
+    let server = MockServer::start().await;
+    mount_runnable_pr(
+        &server,
+        31,
+        airgap::config::DEFAULT_NODE_IMAGE,
+        &[(0, "build ok\nall checks done\n")],
+    )
+    .await;
+    let res = verify_runnable_pr(&server, 31).await;
+
+    assert_eq!(res.status, PrStatus::Unconfirmed);
+    assert!(!res.verified);
+    assert_eq!(res.command_passed, Some(true));
+    assert_eq!(res.image, airgap::config::DEFAULT_NODE_IMAGE);
+    // Only a failure is compared with the base commit.
+    assert!(res.base_comparison.is_none());
+    let reason = res.failure_reason.as_deref().unwrap();
+    assert!(
+        reason.contains("did not recognise a test summary"),
+        "{reason}"
+    );
+    assert_eq!(
+        res.failure_excerpt.as_deref(),
+        Some("build ok\nall checks done")
+    );
+    let card = &res.pr_comment_markdown;
+    assert!(card.contains("⚠️ Not confirmed"), "{card}");
+    assert!(card.contains("**Reason:** The command exited 0"), "{card}");
+    assert!(
+        card.contains("```text\nbuild ok\nall checks done\n```"),
+        "{card}"
+    );
+    assert_eq!(serde_json::to_value(&res).unwrap()["status"], "unconfirmed");
+    let findings = airgap::action::sarif_findings(&res);
+    assert!(findings.iter().any(|finding| {
+        finding.rule == "airgap/tests-unconfirmed" && finding.level == "warning"
+    }));
+    assert_eq!(
+        run_scripts(&server.received_requests().await.unwrap()).len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn pr_verify_compares_a_failure_with_the_exact_base_commit_on_the_repo_node() {
+    use airgap::tools::pr::PrStatus;
+
+    let server = MockServer::start().await;
+    let node20 = "docker.io/library/node:20-bookworm";
+    mount_runnable_pr(
+        &server,
+        32,
+        node20,
+        &[
+            (
+                1,
+                " ✓ adds\n ✖ subtracts\nError: expected 3 to equal 4\n      Tests  1 failed | 2 passed (3)\n",
+            ),
+            (1, "      Tests  2 failed | 1 passed (3)\n"),
+        ],
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/org/repo/contents/.nvmrc"))
+        .and(query_param("ref", RUN_HEAD))
+        .respond_with(ResponseTemplate::new(200).set_body_string("20\n"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let res = verify_runnable_pr(&server, 32).await;
+
+    assert_eq!(res.status, PrStatus::Failed);
+    assert_eq!(res.image, node20);
+    assert_eq!((res.tests_passed, res.tests_failed), (Some(2), Some(1)));
+    assert_eq!(res.failure_reason.as_deref(), Some("1 test(s) failed."));
+    let base = res.base_comparison.as_ref().unwrap();
+    assert_eq!(base.base_sha, RUN_BASE);
+    assert_eq!(base.status, PrStatus::Failed);
+    assert!(base.base_also_failed);
+    assert_eq!((base.tests_passed, base.tests_failed), (Some(1), Some(2)));
+
+    let scripts = run_scripts(&server.received_requests().await.unwrap());
+    assert_eq!(scripts.len(), 2);
+    assert!(scripts[0].contains("pull/32/head:pr-verify") && scripts[0].contains(RUN_HEAD));
+    assert!(scripts[1].contains(&format!("origin '{RUN_BASE}:refs/heads/pr-verify'")));
+    assert!(scripts[1].contains(&format!("EXPECTED_SHA='{RUN_BASE}'")));
+    assert!(!scripts[1].contains("pull/32/head") && !scripts[1].contains(RUN_HEAD));
+    assert!(scripts[1].contains("--ignore-scripts"));
+
+    let card = &res.pr_comment_markdown;
+    assert!(card.contains("❌ Failed"), "{card}");
+    assert!(card.contains("**Reason:** 1 test(s) failed."), "{card}");
+    assert!(
+        card.contains("✖ subtracts\nError: expected 3 to equal 4"),
+        "{card}"
+    );
+    assert!(
+        card.contains("**Base commit `bbbbbbb`:** the base run also failed (1 passed, 2 failed). The failures may differ."),
+        "{card}"
+    );
+}
+
+#[tokio::test]
+async fn pr_verify_keeps_the_failure_when_the_base_run_cannot_start() {
+    use airgap::tools::pr::PrStatus;
+
+    let server = MockServer::start().await;
+    mount_runnable_pr(
+        &server,
+        33,
+        airgap::config::DEFAULT_NODE_IMAGE,
+        &[(1, "      Tests  1 failed | 2 passed (3)\n")],
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments/warm-node/tasks"))
+        .respond_with(ResponseTemplate::new(422).set_body_string("bad request"))
+        .mount(&server)
+        .await;
+    let res = verify_runnable_pr(&server, 33).await;
+
+    assert_eq!(res.status, PrStatus::Failed);
+    assert!(res.base_comparison.is_none());
+    assert!(
+        res.warnings
+            .iter()
+            .any(|w| w.starts_with("The base commit bbbbbbb could not be run for comparison")),
+        "{:?}",
+        res.warnings
+    );
+    assert!(!res.pr_comment_markdown.contains("**Base commit"));
+}

@@ -7,6 +7,153 @@ use super::{
     PrTarget,
 };
 
+/// Which commit a verification script checks out. Both are pinned to an exact SHA.
+#[derive(Clone, Copy, Debug)]
+pub enum Checkout<'a> {
+    /// The PR head, fetched through `pull/N/head`.
+    PrHead(&'a str),
+    /// The PR's base commit, fetched by SHA.
+    Base(&'a str),
+}
+
+impl Checkout<'_> {
+    fn sha(&self) -> &str {
+        match self {
+            Checkout::PrHead(sha) | Checkout::Base(sha) => sha,
+        }
+    }
+
+    fn fetch_ref(&self, target: &PrTarget) -> String {
+        match self {
+            Checkout::PrHead(_) => format!("pull/{}/head:pr-verify", target.number),
+            // A raw SHA source needs a full destination refname.
+            Checkout::Base(sha) => format!("{sha}:refs/heads/pr-verify"),
+        }
+    }
+
+    fn mismatch(&self) -> &'static str {
+        match self {
+            Checkout::PrHead(_) => "PR HEAD changed after security audit",
+            Checkout::Base(_) => "fetched base commit does not match the PR base SHA",
+        }
+    }
+
+    fn script(self, target: &PrTarget) -> String {
+        let clone_url = shell_quote(&target.clone_url());
+        let fetch_ref = shell_quote(&self.fetch_ref(target));
+        let expected_sha = shell_quote(self.sha());
+        let mismatch = self.mismatch();
+        // Under `set -e` the EXIT trap distinguishes a failed Git command from a test exit.
+        format!(
+            r#"trap 'echo "{CHECKOUT_ERROR}" >&2; exit 87' EXIT
+git init -q
+git config core.hooksPath /dev/null
+git config core.fsmonitor false
+git config submodule.recurse false
+git config protocol.file.allow never
+git remote add origin {clone_url}
+git fetch -q --depth 1 --no-tags --filter=blob:none origin {fetch_ref}
+
+EXPECTED_SHA={expected_sha}
+ACTUAL_SHA="$(git rev-parse pr-verify)"
+if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+  trap - EXIT
+  echo "AIRGAP_ERROR: {mismatch} ($ACTUAL_SHA != $EXPECTED_SHA)" >&2
+  exit 86
+fi
+git checkout -q --detach "$ACTUAL_SHA"
+trap - EXIT"#
+        )
+    }
+}
+
+pub(super) const CHECKOUT_ERROR: &str = "AIRGAP_ERROR: Git checkout failed";
+
+// Node 25+ no longer ships Corepack. Bootstrap outside the checkout, ignoring its npm config.
+const ENSURE_MANAGER: &str = r#"if ! command -v "$PM" >/dev/null 2>&1; then
+      if ! command -v corepack >/dev/null 2>&1; then
+        (cd /root/tmp && npm install --global --prefix /root/tmp --ignore-scripts --no-audit --no-fund corepack@0.37.0)
+      fi
+      corepack enable "$PM"
+    fi"#;
+
+// `pip install .` invokes the repository's build backend even with --only-binary.
+// Read static requirements instead unless install scripts are explicitly allowed.
+const PY_SELECT_DEPS: &str = r#"import re, sys
+import tomllib
+with open("pyproject.toml", "rb") as f:
+    data = tomllib.load(f)
+wanted = ("test", "tests", "testing", "dev")
+def norm(name):
+    return re.sub(r"[-_.]+", "-", str(name)).lower()
+groups = data.get("dependency-groups")
+groups = groups if isinstance(groups, dict) else {}
+by_name = {norm(k): k for k in groups}
+reqs, seen = [], set()
+def require(item):
+    if not re.match(r"[A-Za-z0-9]", item) or re.search(r"[\r\n@/\\$]|\s-", item):
+        sys.exit("AIRGAP_ERROR: expected an index package in pyproject.toml")
+    reqs.append(item)
+def add(name):
+    key = by_name.get(norm(name))
+    if key is None or key in seen:
+        return
+    seen.add(key)
+    for item in groups.get(key) or []:
+        if isinstance(item, str):
+            require(item)
+        elif isinstance(item, dict) and "include-group" in item:
+            add(item["include-group"])
+for name in wanted:
+    add(name)
+project = data.get("project", {})
+for item in project.get("dependencies", []):
+    require(item)
+for group, items in project.get("optional-dependencies", {}).items():
+    if norm(group) in wanted:
+        for item in items:
+            require(item)
+with open("/root/tmp/airgap-py-groups.txt", "w") as f:
+    f.write("".join(r + "\n" for r in reqs))
+if "project" in data or "build-system" in data:
+    print(".")
+"#;
+
+const PYTHON_PATH: &str = r#"if [ -f pyproject.toml ] && [ ! -f package.json ] && [ ! -f Cargo.toml ]; then
+  export PYTHONPATH="$PWD/src:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+fi"#;
+
+fn python_install_block(allow_install_scripts: bool) -> String {
+    let pip = if allow_install_scripts {
+        "python3 -I -m pip install --disable-pip-version-check --no-input"
+    } else {
+        "python3 -I -m pip install --disable-pip-version-check --no-input --only-binary=:all:"
+    };
+    format!(
+        r#"elif [ ! -f Cargo.toml ] && [ -f pyproject.toml ] && command -v python3 >/dev/null 2>&1; then
+  export PIP_ROOT_USER_ACTION=ignore
+  PY_TARGET="$(python3 -I - <<'AIRGAP_PY'
+{PY_SELECT_DEPS}AIRGAP_PY
+)"
+  if [ -s /root/tmp/airgap-py-groups.txt ]; then
+    if ! {pip} -r /root/tmp/airgap-py-groups.txt >>/root/tmp/airgap-install.log 2>&1; then
+      tail -n 60 /root/tmp/airgap-install.log >&2
+      exit 1
+    fi
+  fi
+  if {allow_install_scripts} && [ -n "$PY_TARGET" ]; then
+    if ! {pip} -e "$PY_TARGET" >>/root/tmp/airgap-install.log 2>&1 && ! {pip} "$PY_TARGET" >>/root/tmp/airgap-install.log 2>&1; then
+      tail -n 60 /root/tmp/airgap-install.log >&2
+      exit 1
+    fi
+  fi
+  if ! python3 -I -c 'import importlib.util; exit(importlib.util.find_spec("pytest") is None)'; then
+    {pip} pytest
+  fi
+"#
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build_pr_script(
     target: &PrTarget,
@@ -18,9 +165,31 @@ pub fn build_pr_script(
     allow_install_scripts: bool,
     cache_base_url: Option<&str>,
 ) -> String {
-    let clone_url = shell_quote(&target.clone_url());
-    let fetch_ref = shell_quote(&format!("pull/{}/head:pr-verify", target.number));
-    let expected_sha = shell_quote(head_sha);
+    build_checkout_script(
+        target,
+        Checkout::PrHead(head_sha),
+        changed_files,
+        test_command,
+        build_command,
+        build_first,
+        allow_install_scripts,
+        cache_base_url,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_checkout_script(
+    target: &PrTarget,
+    checkout: Checkout<'_>,
+    changed_files: &[String],
+    test_command: Option<&str>,
+    build_command: Option<&str>,
+    build_first: Option<bool>,
+    allow_install_scripts: bool,
+    cache_base_url: Option<&str>,
+) -> String {
+    let checkout = checkout.script(target);
+    let py_install = python_install_block(allow_install_scripts);
     let ignore_scripts_flag = if allow_install_scripts {
         ""
     } else {
@@ -124,7 +293,7 @@ export CI=true
 export NO_UPDATE_NOTIFIER=1
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 export PNPM_HOME=/root/.local/share/pnpm
-export PATH="$PNPM_HOME:$PATH"
+export PATH="$PNPM_HOME:/root/tmp/bin:$PATH"
 export NODE_OPTIONS="${{NODE_OPTIONS:---max-old-space-size=3072}}"
 
 {store_setup}
@@ -132,21 +301,7 @@ export NODE_OPTIONS="${{NODE_OPTIONS:---max-old-space-size=3072}}"
 mkdir -p /workspace /root/tmp
 cd /workspace
 
-git init -q
-git config core.hooksPath /dev/null
-git config core.fsmonitor false
-git config submodule.recurse false
-git config protocol.file.allow never
-git remote add origin {clone_url}
-git fetch -q --depth 1 --no-tags --filter=blob:none origin {fetch_ref}
-
-EXPECTED_SHA={expected_sha}
-ACTUAL_SHA="$(git rev-parse pr-verify)"
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-  echo "AIRGAP_ERROR: PR HEAD changed after security audit ($ACTUAL_SHA != $EXPECTED_SHA)" >&2
-  exit 86
-fi
-git checkout -q --detach "$ACTUAL_SHA"
+{checkout}
 
 {cache_hydrate}
 
@@ -154,9 +309,7 @@ PM="npm"
 if [ -f package.json ]; then
   if [ -f pnpm-lock.yaml ]; then
     PM="pnpm"
-    if ! command -v pnpm >/dev/null 2>&1; then
-      corepack enable >/dev/null 2>&1 || true
-    fi
+    {ENSURE_MANAGER}
     if ! pnpm install --frozen-lockfile --prefer-offline{pnpm_hardening_flags} --store-dir "$PNPM_STORE_DIR" --child-concurrency=4 >/root/tmp/airgap-install.log 2>&1; then
       if [ "$AIRGAP_PNPM_CACHED" = 1 ]; then
         echo "AIRGAP_INFO: install from cached pnpm store failed; retrying with a clean store" >&2
@@ -173,9 +326,7 @@ if [ -f package.json ]; then
     fi
   elif [ -f yarn.lock ]; then
     PM="yarn"
-    if ! command -v yarn >/dev/null 2>&1; then
-      corepack enable >/dev/null 2>&1 || true
-    fi
+    {ENSURE_MANAGER}
     {yarn_scripts_env}if ! yarn install --frozen-lockfile --prefer-offline{ignore_scripts_flag} >/root/tmp/airgap-install.log 2>&1; then
       tail -n 60 /root/tmp/airgap-install.log >&2
       exit 1
@@ -192,8 +343,9 @@ if [ -f package.json ]; then
       exit 1
     fi
   fi
-fi
+{py_install}fi
 
+{PYTHON_PATH}
 {build_step}
 {run_step}
 "#
@@ -206,7 +358,7 @@ fi
 #[allow(clippy::too_many_arguments)]
 pub fn build_pr_two_phase_scripts(
     target: &PrTarget,
-    head_sha: &str,
+    checkout: Checkout<'_>,
     changed_files: &[String],
     test_command: Option<&str>,
     build_command: Option<&str>,
@@ -214,9 +366,8 @@ pub fn build_pr_two_phase_scripts(
     allow_install_scripts: bool,
     cache_base_url: Option<&str>,
 ) -> (String, String) {
-    let clone_url = shell_quote(&target.clone_url());
-    let fetch_ref = shell_quote(&format!("pull/{}/head:pr-verify", target.number));
-    let expected_sha = shell_quote(head_sha);
+    let checkout = checkout.script(target);
+    let py_install = python_install_block(allow_install_scripts);
     let ignore_scripts_flag = if allow_install_scripts {
         ""
     } else {
@@ -287,7 +438,7 @@ export CI=true
 export NO_UPDATE_NOTIFIER=1
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 export PNPM_HOME=/root/.local/share/pnpm
-export PATH="$PNPM_HOME:$PATH"
+export PATH="$PNPM_HOME:/root/tmp/bin:$PATH"
 export NODE_OPTIONS="${{NODE_OPTIONS:---max-old-space-size=3072}}"
 
 {store_setup}
@@ -295,21 +446,7 @@ export NODE_OPTIONS="${{NODE_OPTIONS:---max-old-space-size=3072}}"
 mkdir -p /workspace /root/tmp
 cd /workspace
 
-git init -q
-git config core.hooksPath /dev/null
-git config core.fsmonitor false
-git config submodule.recurse false
-git config protocol.file.allow never
-git remote add origin {clone_url}
-git fetch -q --depth 1 --no-tags --filter=blob:none origin {fetch_ref}
-
-EXPECTED_SHA={expected_sha}
-ACTUAL_SHA="$(git rev-parse pr-verify)"
-if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
-  echo "AIRGAP_ERROR: PR HEAD changed after security audit ($ACTUAL_SHA != $EXPECTED_SHA)" >&2
-  exit 86
-fi
-git checkout -q --detach "$ACTUAL_SHA"
+{checkout}
 
 {cache_hydrate}
 
@@ -317,9 +454,7 @@ PM="npm"
 if [ -f package.json ]; then
   if [ -f pnpm-lock.yaml ]; then
     PM="pnpm"
-    if ! command -v pnpm >/dev/null 2>&1; then
-      corepack enable >/dev/null 2>&1 || true
-    fi
+    {ENSURE_MANAGER}
     if ! pnpm install --frozen-lockfile --prefer-offline{pnpm_hardening_flags} --store-dir "$PNPM_STORE_DIR" --child-concurrency=4 >/root/tmp/airgap-install.log 2>&1; then
       if [ "$AIRGAP_PNPM_CACHED" = 1 ]; then
         echo "AIRGAP_INFO: install from cached pnpm store failed; retrying with a clean store" >&2
@@ -336,9 +471,7 @@ if [ -f package.json ]; then
     fi
   elif [ -f yarn.lock ]; then
     PM="yarn"
-    if ! command -v yarn >/dev/null 2>&1; then
-      corepack enable >/dev/null 2>&1 || true
-    fi
+    {ENSURE_MANAGER}
     {yarn_scripts_env}if ! yarn install --frozen-lockfile --prefer-offline{ignore_scripts_flag} >/root/tmp/airgap-install.log 2>&1; then
       tail -n 60 /root/tmp/airgap-install.log >&2
       exit 1
@@ -360,8 +493,9 @@ elif [ -f Cargo.toml ]; then
     tail -n 60 /root/tmp/airgap-install.log >&2
     exit 1
   fi
-fi
+{py_install}fi
 
+{PYTHON_PATH}
 {build_step}
 "#
     );
@@ -409,7 +543,7 @@ export CI=true
 export NO_UPDATE_NOTIFIER=1
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 export PNPM_HOME=/root/.local/share/pnpm
-export PATH="$PNPM_HOME:$PATH"
+export PATH="$PNPM_HOME:/root/tmp/bin:$PATH"
 export NODE_OPTIONS="${{NODE_OPTIONS:---max-old-space-size=3072}}"
 
 {store_setup}
@@ -425,6 +559,7 @@ if [ -f package.json ]; then
   fi
 fi
 
+{PYTHON_PATH}
 {run_step}
 "#
     );

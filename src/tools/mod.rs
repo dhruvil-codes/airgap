@@ -617,7 +617,7 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Verify a GitHub pull request in one call. Best for: any request to verify, test or check a PR. Inputs: pr_url, or repo plus pr_number; optional test_command, build_command, build_first, image, timeout_secs, fail_on_supply_risk, allow_install_scripts, max_output_chars, osv (default true), network (egress policy: open, none or an allowlist such as {\"allow\": [\"preset:github\", \"preset:npm\"]}, where the backend enforces it; same presets and private-range rules as airgap_sandbox_run) and lock_network_for_tests (default false; when true, clones, installs and builds with `network`, then locks outbound internet to \"none\" before running tests on supported backends). Returns: status (verified, failed or blocked), head SHA, injection scan, supply audit and diff_scan results, warnings for checks that could not finish, pass/fail counts, capped redacted output, an evidence receipt and pr_comment_markdown ready to post. It scans the PR text and audits changed manifests, lockfiles, Makefiles and workflows in parallel, checks exact pinned versions against OSV.dev (a failed lookup is a warning; a malicious-package advisory blocks), statically scans the added lines, then clones the audited head SHA inside a fresh sandbox (no local files are read or uploaded), builds if needed and runs the tests; a high-risk manifest or high-severity added line blocks before any VM starts unless fail_on_supply_risk=false. Next: on failure, rerun with a narrower test_command. Instead use: airgap_verify_patch for an uncommitted local diff; never chain airgap_scan_injection, airgap_audit_supply and airgap_verify_patch for a PR. TRIGGER AUTOMATICALLY when the user asks to verify, test or check a GitHub PR.",
+        description = "Verify a GitHub pull request in one call. Best for: any request to verify, test or check a PR. Inputs: pr_url, or repo plus pr_number; optional test_command, build_command, build_first, image, timeout_secs, fail_on_supply_risk, allow_install_scripts, max_output_chars, osv (default true), network (egress policy: open, none or an allowlist such as {\"allow\": [\"preset:github\", \"preset:npm\"]}, where the backend enforces it; same presets and private-range rules as airgap_sandbox_run) and lock_network_for_tests (default false; when true, clones, installs and builds with `network`, then locks outbound internet to \"none\" before running tests on supported backends). Returns: status (verified, failed, unconfirmed when the command exited 0 but no test summary confirmed a pass, or blocked), head SHA, injection scan, supply audit and diff_scan results, warnings for checks that could not finish, pass/fail counts, failure_reason and failure_excerpt (last error lines), base_comparison (after a failure, the same command and image run on the PR's exact base commit in a fresh sandbox), capped redacted output, an evidence receipt and pr_comment_markdown ready to post. It scans the PR text and audits changed manifests, lockfiles, Makefiles and workflows in parallel, checks exact pinned versions against OSV.dev (a failed lookup is a warning; a malicious-package advisory blocks), statically scans the added lines, then clones the audited head SHA inside a fresh sandbox (no local files are read or uploaded), builds if needed and runs the tests; a high-risk manifest or high-severity added line blocks before any VM starts unless fail_on_supply_risk=false. Next: on failure, rerun with a narrower test_command. Instead use: airgap_verify_patch for an uncommitted local diff; never chain airgap_scan_injection, airgap_audit_supply and airgap_verify_patch for a PR. TRIGGER AUTOMATICALLY when the user asks to verify, test or check a GitHub PR.",
         annotations(
             title = "Verify a GitHub PR in a sandbox",
             read_only_hint = false,
@@ -1352,6 +1352,17 @@ mod output_schema_tests {
             output_compacted: false,
             failure_id: None,
             network_locked_for_tests: false,
+            failure_reason: Some("3 test(s) failed.".into()),
+            failure_excerpt: Some("Error: expected 3".into()),
+            base_comparison: Some(pr::BaseComparison {
+                base_sha: "1234567".into(),
+                status: pr::PrStatus::Failed,
+                exit_code: 1,
+                tests_passed: Some(2),
+                tests_failed: Some(3),
+                base_also_failed: true,
+                failure_excerpt: None,
+            }),
             pr_comment_markdown: "ok".into(),
         };
         assert_matches_object_schema(

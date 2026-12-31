@@ -76,6 +76,9 @@ With `sarif: true` the action runs `airgap verify-pr --sarif-out` and uploads th
 | `airgap/advisory` | error | first audited manifest |
 | `airgap/blocked` | error | `airgap/pull/N` |
 | `airgap/tests-failed` | error | `airgap/pull/N` |
+| `airgap/tests-unconfirmed` | warning | `airgap/pull/N` |
+
+An unconfirmed run exited 0 without enough evidence that tests passed. The action does not count it as verified. After a failure, airgap can run a second sandbox at the exact base commit. Each run gets the configured timeout. The card reports both outcomes, but does not assume they failed for the same reason.
 
 Code scanning requires a file location for every result, so findings about the PR itself point at the synthetic path `airgap/pull/N`. Messages are redacted before they are written.
 
