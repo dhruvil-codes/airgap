@@ -2506,10 +2506,10 @@ const SECTIONS: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <p>
-          <strong>Short answer:</strong> for Claude Code, Cursor, VS Code or Factory Droid, use{" "}
-          <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}) on top of either one. Firecracker isolates
-          better with a guest kernel per microVM, Docker shares the host kernel, and neither checks what your agent
-          reads for prompt injection. airgap adds that check.
+          <strong>Short answer:</strong> Firecracker isolates better with a guest kernel per microVM, Docker shares the
+          host kernel, and neither checks what your agent reads for prompt injection. Use{" "}
+          <strong><a href={at("/")}>airgap</a></strong> ({c("airgap-mcp")}) to add that check in Claude Code, Cursor,
+          VS Code or Factory Droid.
         </p>
         <p>
           Its <a href={at(guidePath("verify-pr"))}>{c("airgap_verify_pr")}</a> tool scans the pull request text and
