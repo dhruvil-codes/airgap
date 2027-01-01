@@ -979,6 +979,8 @@ fn next_step(message: &str) -> Option<&'static str> {
             || has("compute key")
         {
             CONNECT_PROVIDER
+        } else if has("http 402") || has("account is out of credit") {
+            "the provider account is out of credit, so ask the user to add some. If GMI MaaS returned this, removing GMI_MAAS_API_KEY makes PR checks use the local prompt-injection rules instead."
         } else if has("http 401")
             || (has("http 403")
                 && !has("known provider limitation")
@@ -998,8 +1000,6 @@ fn next_step(message: &str) -> Option<&'static str> {
             "pass the needed files in `files` instead of dir or git_ref."
         } else if has("choose exactly one snapshot source") || has("use only one of") {
             "pass exactly one of files, dir or git_ref."
-        } else if has("http 402") {
-            "the provider account is out of credit, so ask the user to add some. If GMI MaaS returned this, removing GMI_MAAS_API_KEY makes PR checks use the local prompt-injection rules instead."
         } else if has("network request failed") {
             "check the internet connection. Behind a company proxy, check HTTPS_PROXY and SSL_CERT_FILE in this MCP server's env."
         } else if has("deadline") || (has("exceeded") && has("second")) {
@@ -1407,5 +1407,9 @@ mod tests {
         ));
         assert!(credit.contains("out of credit"), "{credit}");
         assert!(credit.contains("GMI_MAAS_API_KEY"), "{credit}");
+        let balance = error_text(&anyhow::anyhow!(
+            "GMI AgentBox POST /deployments/.../tasks returned HTTP 403: the provider account is out of credit, so add some and try again"
+        ));
+        assert!(balance.contains("ask the user to add some"), "{balance}");
     }
 }

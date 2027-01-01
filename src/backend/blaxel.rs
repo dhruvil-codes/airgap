@@ -434,7 +434,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         return false;
     };
     request
-        .timeout(Duration::from_secs(3))
+        .timeout(super::CHECK_TIMEOUT)
         .send()
         .await
         .is_ok_and(|response| response.status().is_success())

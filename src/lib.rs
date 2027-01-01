@@ -8,6 +8,7 @@ pub mod exec;
 pub mod gmi;
 pub mod honeypot;
 pub mod hook;
+mod json_edit;
 pub mod local;
 pub mod neon;
 pub mod network;

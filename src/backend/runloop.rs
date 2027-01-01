@@ -435,7 +435,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         .get(format!("{}/v1/devboxes", config.runloop_api_url))
         .query(&[("limit", "1")])
         .bearer_auth(key)
-        .timeout(Duration::from_secs(3))
+        .timeout(super::CHECK_TIMEOUT)
         .send()
         .await
         .is_ok_and(|response| response.status().is_success())

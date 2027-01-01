@@ -1090,6 +1090,11 @@ pub(crate) fn text(bytes: &[u8]) -> Result<&str> {
         .trim_start_matches('\u{feff}'))
 }
 
+/// What [`text`] left out of `bytes`.
+pub(crate) fn byte_order_mark<'a>(bytes: &'a [u8], text: &str) -> &'a [u8] {
+    &bytes[..bytes.len() - text.len()]
+}
+
 pub(crate) fn write_change(change: &Change) -> Result<bool> {
     if change.before.as_deref() == Some(change.after.as_slice()) {
         return Ok(false);
@@ -1146,7 +1151,13 @@ fn json_change(
     let merged = merge(old.clone()).with_context(|| format!("cannot merge {}", path.display()))?;
     let after = match &before {
         Some(bytes) if old == merged => bytes.clone(),
-        _ => {
+        Some(bytes) => {
+            let original = text(bytes)?;
+            let mut after = byte_order_mark(bytes, original).to_vec();
+            after.extend(crate::json_edit::rewrite(original, &old, &merged)?.into_bytes());
+            after
+        }
+        None => {
             let mut bytes = serde_json::to_vec_pretty(&merged)?;
             bytes.push(b'\n');
             bytes

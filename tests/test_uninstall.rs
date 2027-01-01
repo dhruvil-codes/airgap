@@ -121,6 +121,38 @@ fn uninstall_keeps_everything_the_user_had() {
     assert_eq!(after, before.0);
 }
 
+/// Setup changes only its own lines, and uninstall takes exactly those lines out again.
+#[test]
+fn json_formatting_survives_setup_and_uninstall() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let tabs = "{\n\t\"zeta\": [1, 2, 3],\n\t\"mcpServers\": {\n\t\t\"other\": { \"command\": \"keep\", \"args\": [\"a\", \"b\"] }\n\t},\n\n\t\"alpha\": 1.50\n}";
+    let windows = "\u{feff}{\r\n    \"zeta\": {},\r\n    \"mcpServers\": {\r\n        \"other\": {\"command\": \"keep\"}\r\n    }\r\n}\r\n";
+    let settings = "{\n    \"permissions\": {\n        \"deny\": [\"Read(x)\"],\n        \"allow\": [\"Bash(ls:*)\", \"Bash(cat:*)\"]\n    },\n    \"hooks\": {\n        \"PreToolUse\": [{ \"matcher\": \"Bash\", \"hooks\": [{ \"type\": \"command\", \"command\": \"mine\" }] }],\n        \"Stop\": [ ]\n    },\n    \"model\": \"keep\"\n}\n";
+    let minified = "{\"zeta\":[1,2],\"mcpServers\":{\"other\":{\"command\":\"keep\"}}}";
+    write(home.path().join(".claude.json"), tabs);
+    write(home.path().join(".cursor/mcp.json"), windows);
+    write(home.path().join(".claude/settings.json"), settings);
+    write(home.path().join(".factory/mcp.json"), minified);
+    write(workspace.path().join(".mcp.json"), tabs);
+    let before = (tree(home.path()), tree(workspace.path()));
+    install(workspace.path(), home.path());
+
+    let installed = fs::read_to_string(home.path().join(".claude.json")).unwrap();
+    assert!(installed.contains("airgap"), "{installed}");
+    for line in tabs.lines().filter(|line| !line.ends_with('}')) {
+        assert!(installed.contains(line), "{line} missing in {installed}");
+    }
+
+    let plan = uninstall::plan(workspace.path(), Some(home.path()), false);
+    assert!(plan.manual.is_empty());
+    assert!(uninstall::apply(&plan).is_empty());
+    let mut after = tree(home.path());
+    after.remove(".config");
+    assert_eq!(after, before.0);
+    assert_eq!(tree(workspace.path()), before.1);
+}
+
 #[test]
 fn unreadable_settings_are_reported_and_left_alone() {
     let home = tempfile::tempdir().unwrap();

@@ -332,7 +332,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
     client
         .get(format!("{}/v2/sandboxes?limit=1", config.e2b_api_url))
         .header("X-API-Key", key)
-        .timeout(Duration::from_secs(3))
+        .timeout(super::CHECK_TIMEOUT)
         .send()
         .await
         .is_ok_and(|response| response.status().is_success())

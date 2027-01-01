@@ -33,7 +33,7 @@ async fn compute_ok(config: &Config, client: &Client) -> bool {
         let response = client
             .get(format!("{}/eligibility", config.agentbox_base_url))
             .bearer_auth(key)
-            .timeout(Duration::from_secs(3))
+            .timeout(backend::CHECK_TIMEOUT)
             .send()
             .await
             .ok()?;
@@ -47,7 +47,7 @@ async fn compute_ok(config: &Config, client: &Client) -> bool {
 }
 
 fn client() -> Result<Client> {
-    gmi::client(Duration::from_secs(3), Duration::from_secs(3))
+    gmi::client(backend::CHECK_TIMEOUT, backend::CHECK_TIMEOUT)
 }
 
 /// Checks the selected provider alone, for setup to run before it saves a key.
@@ -68,7 +68,7 @@ pub async fn check(config: &Config, client: &Client) -> Report {
         let response = client
             .get(format!("{}/models", config.maas_base_url))
             .bearer_auth(key)
-            .timeout(Duration::from_secs(3))
+            .timeout(backend::CHECK_TIMEOUT)
             .send()
             .await
             .ok()?;

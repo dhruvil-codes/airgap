@@ -379,7 +379,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
     client
         .get(format!("{}/sandbox", config.daytona_api_url))
         .bearer_auth(key)
-        .timeout(Duration::from_secs(3))
+        .timeout(super::CHECK_TIMEOUT)
         .send()
         .await
         .is_ok_and(|response| response.status().is_success())

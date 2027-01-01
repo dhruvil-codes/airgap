@@ -4,6 +4,13 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+### Fixed
+
+- `airgap setup` and `airgap uninstall` change only airgap's own lines in your editors' JSON settings. Before, they reformatted the whole file and sorted its keys.
+- When a provider account is out of credit, the error says so. GMI AgentBox showed only `HTTP 422`.
+- Provider errors include the provider's error code when it sends one, such as `error=sandbox_placement_fixed`.
+- `airgap doctor` waits up to ten seconds for a provider instead of three, so a slow first connection is no longer reported as a failed key.
+
 ## [0.5.0] - 2027-01-01
 
 `airgap run npm test` runs a command on your project in a sandbox, with no flags. PR checks explain a failure and test the base commit too, airgap works behind company proxies, and `airgap uninstall` removes what setup added.

@@ -104,3 +104,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools
       - run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Run commands in a real Docker sandbox
+        env:
+          AIRGAP_SANDBOX_BACKEND: docker
+        run: |
+          airgap="$PWD/target/x86_64-unknown-linux-musl/release/airgap"
+          mkdir "$RUNNER_TEMP/project"
+          cd "$RUNNER_TEMP/project"
+          echo hello > a.txt
+          echo SECRET=1 > .env
+          "$airgap" doctor --offline
+          "$airgap" run "cat a.txt && test ! -e .env && test ! -e '$RUNNER_TEMP/project' && rm a.txt && touch left.txt" | tee out.log
+          grep -qx hello out.log
+          test -f a.txt && test ! -e left.txt
+          code=0
+          "$airgap" run "exit 7" || code=$?
+          test "$code" = 7
+          test -z "$(docker ps --all --quiet)"
