@@ -1,7 +1,7 @@
 ---
 title: airgap
 description: Run coding agent commands on a selected backend. Verify PRs, check dependencies and redact logs with dedicated MCP tools.
-version: 0.5.0
+version: 0.5.1
 license: MIT OR Apache-2.0
 repository: https://github.com/dhruvil-codes/airgap
 url: https://www.useairgap.dev/
@@ -104,6 +104,12 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 | `airgap_audit_repo` | Defensive security review (six static phases) | sandbox, GMI MaaS |
 | `airgap_configure` | Change default model or request timeout | local |
 | `airgap_config_check` | Check the version, backend, which keys are set and honeytoken status | local |
+
+## What's new in 0.5.1
+
+- `airgap setup` and `airgap uninstall` change only airgap's own lines in your editors' JSON settings. The order, indentation and line endings of the rest stay the same.
+- Errors say when a provider account is out of credit, instead of only showing `HTTP 422`.
+- `airgap doctor` waits longer for a slow first connection.
 
 ## What's new in 0.5.0
 

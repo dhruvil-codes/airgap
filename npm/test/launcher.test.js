@@ -55,7 +55,7 @@ test("uses Windows' own tar so zip archives extract", () => {
 });
 
 test("package metadata satisfies npx and the MCP Registry", () => {
-  assert.equal(VERSION, "0.5.0");
+  assert.equal(VERSION, "0.5.1");
   assert.equal(VERSION, pkg.airgapVersion);
   assert.equal(PACKAGE_VERSION, pkg.version);
   // npx picks the first name when every bin is the same file.

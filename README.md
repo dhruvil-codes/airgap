@@ -401,7 +401,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: dhruvil-codes/airgap@v0.5.0
+      - uses: dhruvil-codes/airgap@v0.5.1
 ```
 
 No secrets are required for the default setup: the action runs Docker on the runner and checks PR text with local rules. Pass `maas-api-key` for model-based prompt-injection checks, or `agentbox-api-key` / `e2b-api-key` for a cloud microVM. [All action options](docs/github-action.md)
