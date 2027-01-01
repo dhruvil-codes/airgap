@@ -119,6 +119,7 @@ impl Spec {
             replay: None,
             setup_command: self.setup_command.clone(),
             lock_network_after_setup: self.lock_network_after_setup,
+            database: None,
         }
     }
 

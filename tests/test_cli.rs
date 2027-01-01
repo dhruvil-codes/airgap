@@ -468,6 +468,99 @@ fn exec_prints_help_and_rejects_bad_input_before_any_network_call() {
 }
 
 #[test]
+fn run_sends_the_current_folder_and_needs_no_separator() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    fs::write(cwd.path().join("app.js"), "console.log(1)\n").unwrap();
+    fs::write(cwd.path().join("notes.txt"), "saved\n").unwrap();
+    fs::write(cwd.path().join(".env"), "A=1\n").unwrap();
+    let run = |dir: &std::path::Path, args: &[&str]| {
+        command(dir, home.path())
+            .arg("run")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for (args, files) in [
+        (
+            &["--dry-run", "npm", "test"][..],
+            &["app.js", "notes.txt"][..],
+        ),
+        (
+            &["--neon", "--dry-run", "npm ci && npm test"],
+            &["app.js", "notes.txt"],
+        ),
+        (
+            &["--dry-run", "--", "npm", "test"],
+            &["app.js", "notes.txt"],
+        ),
+        // Flags after the command belong to the command.
+        (
+            &["--dry-run", "npm", "test", "--unknown"],
+            &["app.js", "notes.txt"],
+        ),
+        (
+            &["--dry-run", "--file", "app.js", "node", "app.js"],
+            &["app.js"],
+        ),
+    ] {
+        let output = run(cwd.path(), args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        let preview: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            preview["snapshot_file_paths"],
+            serde_json::json!(files),
+            "{args:?}"
+        );
+    }
+    let empty = tempfile::tempdir().unwrap();
+    assert!(run(empty.path(), &["--dry-run", "ls"]).status.success());
+    let help = run(cwd.path(), &["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("airgap run"));
+    for (dir, args, message) in [
+        (cwd.path(), &["--neon"][..], "missing command"),
+        (cwd.path(), &["--unknown", "ls"], "unknown option"),
+        (cwd.path(), &["ls"], "no sandbox backend is selected"),
+        (home.path(), &["--dry-run", "ls"], "home folder"),
+    ] {
+        let output = run(dir, args);
+        assert!(!output.status.success(), "{args:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
+    assert!(run(home.path(), &["--dry-run", "--dir", ".", "ls"])
+        .status
+        .success());
+}
+
+#[test]
+fn setup_takes_editor_and_provider_names_without_dashes() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    for (args, message) in [
+        (
+            &["claude", "instabox", "--yes"][..],
+            "npx -y airgap-mcp setup --provider instabox claude\n",
+        ),
+        (&["e2b", "docker"], "only one provider"),
+        (&["--provider", "e2b", "docker"], "only one provider"),
+        (&["windsurf"], "unknown setup option"),
+    ] {
+        let output = command(cwd.path(), home.path())
+            .arg("setup")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{args:?}");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(message), "{args:?}: {error}");
+    }
+    assert!(is_empty(cwd.path()) && is_empty(home.path()));
+}
+
+#[test]
 fn verify_receipt_checks_the_digest_and_reports_unsigned() {
     let cwd = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -555,7 +648,7 @@ fn verify_pr_help_and_validation_do_not_start_network_work() {
         .args(["verify-pr", "--repo", "owner/repo"])
         .output()
         .unwrap();
-    assert!(!missing.status.success());
+    assert_eq!(missing.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("--pr is required"));
 }
 

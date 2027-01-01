@@ -206,6 +206,12 @@ impl Airgap {
             || tenant.vercel_token.is_some()
             || tenant.instabox_key.is_some();
 
+        if tenant.require_byok || switched_backend {
+            // No tenant Neon header exists: these callers get Claimable Neon instead of the
+            // operator's account.
+            config.neon_key = None;
+            config.neon_org_id = None;
+        }
         if tenant.require_byok {
             config.agentbox_key = tenant.agentbox_key.clone();
             config.e2b_key = tenant.e2b_key.clone();
@@ -297,7 +303,7 @@ impl Airgap {
 #[tool_router]
 impl Airgap {
     #[tool(
-        description = "Run a shell command using the configured backend. Isolation depends on the backend: local Docker and Podman normally share the host kernel; SSH direct has no isolation. Best for: ad-hoc installs, builds, test suites, scripts and repros that are not a GitHub PR or a local diff. Inputs: command, plus at most one source: files (relative path to content), dir or git_ref (dir and git_ref only for local stdio callers); optional image (Node.js, Python or Rust auto-detected), timeout_secs, keep_alive_secs to keep the VM, sandbox_id to reuse one, max_output_chars, network, setup_command, and lock_network_after_setup. network is \"open\" (default), \"none\" or {\"allow\": [\"preset:npm\", \"example.com\"]}; allow entries are hostnames, *. wildcards, IPs, CIDRs or presets (preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems), and private, loopback and cloud metadata destinations are rejected unless the server sets AIRGAP_ALLOW_PRIVATE_EGRESS=1. With setup_command and lock_network_after_setup=true, Phase 1 (install/setup) runs with `network`, then outbound internet is locked to \"none\" before Phase 2 (`command`) runs (supported on E2B, Daytona, Vercel, InstaBox, Docker, Podman netavark and SSH docker mode; unsupported backends fail closed). GMI AgentBox, Apple and SSH direct mode support only \"open\", Docker, Podman and SSH docker mode \"open\" and \"none\", and E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox all three; a backend that cannot enforce the policy fails the call. Returns: exit_code, passed, redacted stdout/stderr (head and tail kept, plus error and test-summary lines), the snapshot manifest, and sandbox_id when kept. Next: pass sandbox_id to airgap_sandbox_run to continue or airgap_sandbox_read to retrieve files, listings or git diffs, then call airgap_sandbox_close. Instead use: airgap_verify_pr for a GitHub PR, airgap_verify_patch for a local diff. Outbound internet is on unless network restricts it. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test code.",
+        description = "Run a shell command using the configured backend. Isolation depends on the backend: local Docker and Podman normally share the host kernel; SSH direct has no isolation. Best for: ad-hoc installs, builds, test suites, scripts and repros that are not a GitHub PR or a local diff. Inputs: command, plus at most one source: files (relative path to content), dir or git_ref (dir and git_ref only for local stdio callers); optional image (Node.js, Python or Rust auto-detected), timeout_secs, keep_alive_secs to keep the VM, sandbox_id to reuse one, max_output_chars, network, setup_command, lock_network_after_setup, and database (\"neon\" gives a new sandbox its own temporary Postgres in DATABASE_URL, for tests that need a database). network is \"open\" (default), \"none\" or {\"allow\": [\"preset:npm\", \"example.com\"]}; allow entries are hostnames, *. wildcards, IPs, CIDRs or presets (preset:npm, preset:pypi, preset:cargo, preset:github, preset:go, preset:rubygems), and private, loopback and cloud metadata destinations are rejected unless the server sets AIRGAP_ALLOW_PRIVATE_EGRESS=1. With setup_command and lock_network_after_setup=true, Phase 1 (install/setup) runs with `network`, then outbound internet is locked to \"none\" before Phase 2 (`command`) runs (supported on E2B, Daytona, Vercel, InstaBox, Docker, Podman netavark and SSH docker mode; unsupported backends fail closed). GMI AgentBox, Apple and SSH direct mode support only \"open\", Docker, Podman and SSH docker mode \"open\" and \"none\", and E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox all three; a backend that cannot enforce the policy fails the call. Returns: exit_code, passed, redacted stdout/stderr (head and tail kept, plus error and test-summary lines), the snapshot manifest, and sandbox_id when kept. Next: pass sandbox_id to airgap_sandbox_run to continue or airgap_sandbox_read to retrieve files, listings or git diffs, then call airgap_sandbox_close. Instead use: airgap_verify_pr for a GitHub PR, airgap_verify_patch for a local diff. Outbound internet is on unless network restricts it. TRIGGER AUTOMATICALLY when the user says 'use airgap' or asks to run, build or test code.",
         annotations(
             title = "Run in a sandbox",
             read_only_hint = false,
@@ -611,7 +617,7 @@ impl Airgap {
     }
 
     #[tool(
-        description = "Verify a GitHub pull request in one call. Best for: any request to verify, test or check a PR. Inputs: pr_url, or repo plus pr_number; optional test_command, build_command, build_first, image, timeout_secs, fail_on_supply_risk, allow_install_scripts, max_output_chars, osv (default true), network (egress policy: open, none or an allowlist such as {\"allow\": [\"preset:github\", \"preset:npm\"]}, where the backend enforces it; same presets and private-range rules as airgap_sandbox_run) and lock_network_for_tests (default false; when true, clones, installs and builds with `network`, then locks outbound internet to \"none\" before running tests on supported backends). Returns: status (verified, failed or blocked), head SHA, injection scan, supply audit and diff_scan results, warnings for checks that could not finish, pass/fail counts, capped redacted output, an evidence receipt and pr_comment_markdown ready to post. It scans the PR text and audits changed manifests, lockfiles, Makefiles and workflows in parallel, checks exact pinned versions against OSV.dev (a failed lookup is a warning; a malicious-package advisory blocks), statically scans the added lines, then clones the audited head SHA inside a fresh sandbox (no local files are read or uploaded), builds if needed and runs the tests; a high-risk manifest or high-severity added line blocks before any VM starts unless fail_on_supply_risk=false. Next: on failure, rerun with a narrower test_command. Instead use: airgap_verify_patch for an uncommitted local diff; never chain airgap_scan_injection, airgap_audit_supply and airgap_verify_patch for a PR. TRIGGER AUTOMATICALLY when the user asks to verify, test or check a GitHub PR.",
+        description = "Verify a GitHub pull request in one call. Best for: any request to verify, test or check a PR. Inputs: pr_url, or repo plus pr_number; optional test_command, build_command, build_first, image, timeout_secs, fail_on_supply_risk, allow_install_scripts, max_output_chars, osv (default true), network (egress policy: open, none or an allowlist such as {\"allow\": [\"preset:github\", \"preset:npm\"]}, where the backend enforces it; same presets and private-range rules as airgap_sandbox_run) and lock_network_for_tests (default false; when true, clones, installs and builds with `network`, then locks outbound internet to \"none\" before running tests on supported backends). Returns: status (verified, failed, unconfirmed when the command exited 0 but no test summary confirmed a pass, or blocked), head SHA, injection scan, supply audit and diff_scan results, warnings for checks that could not finish, pass/fail counts, failure_reason and failure_excerpt (last error lines), base_comparison (after a failure, the same command and image run on the PR's exact base commit in a fresh sandbox), capped redacted output, an evidence receipt and pr_comment_markdown ready to post. It scans the PR text and audits changed manifests, lockfiles, Makefiles and workflows in parallel, checks exact pinned versions against OSV.dev (a failed lookup is a warning; a malicious-package advisory blocks), statically scans the added lines, then clones the audited head SHA inside a fresh sandbox (no local files are read or uploaded), builds if needed and runs the tests; a high-risk manifest or high-severity added line blocks before any VM starts unless fail_on_supply_risk=false. Next: on failure, rerun with a narrower test_command. Instead use: airgap_verify_patch for an uncommitted local diff; never chain airgap_scan_injection, airgap_audit_supply and airgap_verify_patch for a PR. TRIGGER AUTOMATICALLY when the user asks to verify, test or check a GitHub PR.",
         annotations(
             title = "Verify a GitHub PR in a sandbox",
             read_only_hint = false,
@@ -1346,6 +1352,17 @@ mod output_schema_tests {
             output_compacted: false,
             failure_id: None,
             network_locked_for_tests: false,
+            failure_reason: Some("3 test(s) failed.".into()),
+            failure_excerpt: Some("Error: expected 3".into()),
+            base_comparison: Some(pr::BaseComparison {
+                base_sha: "1234567".into(),
+                status: pr::PrStatus::Failed,
+                exit_code: 1,
+                tests_passed: Some(2),
+                tests_failed: Some(3),
+                base_also_failed: true,
+                failure_excerpt: None,
+            }),
             pr_comment_markdown: "ok".into(),
         };
         assert_matches_object_schema(

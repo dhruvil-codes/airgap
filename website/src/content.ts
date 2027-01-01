@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { BookOpen, Compass, FileText, Layers, Package, Scale, Server, ShieldCheck, Terminal, Workflow } from "lucide-react";
+import { BookOpen, Compass, FileText, Layers, Package, Scale, Server, ShieldCheck, Table2, Terminal, Workflow } from "lucide-react";
 
 // Vite base URL without the trailing slash, so links keep working if the site moves under a sub-path.
 export const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -45,6 +45,7 @@ export const PRODUCT_NAV: NavLink[] = [
 export const RESOURCE_NAV: NavLink[] = [
   { href: at("/docs"), title: "Docs", desc: "Install, setup, credentials, all 12 tools and config", icon: BookOpen },
   { href: at("/guides"), title: "Guides", desc: "Step-by-step: verify a PR, test a patch, scrub logs", icon: Compass },
+  { href: at("/guides/what-install-scripts-change"), title: "Free tool", desc: "See what 16 install scripts change on your computer", icon: Table2 },
   { href: at("/pricing"), title: "Pricing", desc: "$0 open-source server, $0 seat fee, pay-per-second microVMs", icon: Scale },
   { href: LINKS.changelog, title: "Changelog", desc: "Everything that shipped in v0.4.1", icon: FileText, external: true },
   { href: LINKS.npm, title: "npm package", desc: "Run airgap with npx, no global install needed", icon: Package, external: true },
@@ -204,6 +205,7 @@ export const FOOTER_GUIDES: { label: string; href: string }[] = [
   { label: "Docker vs Firecracker for AI agents", href: at("/guides/docker-vs-firecracker-ai-agent-prompt-injection") },
   { label: "Claude Code dangerously skip permissions", href: at("/guides/run-claude-code-dangerously-skip-permissions-safely") },
   { label: "Test untrusted GitHub PRs safely", href: at("/guides/verify-pr") },
+  { label: "What install scripts change", href: at("/guides/what-install-scripts-change") },
   { label: "Audit AI agent code before running", href: at("/guides/audit-ai-agent-code-before-running") },
   { label: "Zero-trust AI agents for small teams", href: at("/guides/zero-trust-ai-agent-security-small-team") },
   { label: "Stop AWS credential theft in builds", href: at("/guides/stop-claude-leaking-aws-credentials") },

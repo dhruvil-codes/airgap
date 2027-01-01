@@ -210,7 +210,34 @@ impl Engine {
         command: String,
         seconds: u64,
     ) -> Result<RawOutput> {
-        let run = self.run(strings(&["exec", &sandbox.id, "sh", "-c", &command]), None);
+        self.exec_until(sandbox, command, None, seconds).await
+    }
+
+    /// `upload` and then `execute` in one `exec` call: the bytes go to `remote_path` over
+    /// stdin, and `command` runs only once they are written.
+    pub async fn upload_and_execute(
+        &self,
+        sandbox: &SandboxHandle,
+        remote_path: &str,
+        bytes: Vec<u8>,
+        command: String,
+        seconds: u64,
+    ) -> Result<RawOutput> {
+        let script = upload_then_run(remote_path, &command);
+        let output = self
+            .exec_until(sandbox, script, Some(bytes), seconds)
+            .await?;
+        uploaded(&format!("{} file upload", self.label), output)
+    }
+
+    async fn exec_until(
+        &self,
+        sandbox: &SandboxHandle,
+        script: String,
+        input: Option<Vec<u8>>,
+        seconds: u64,
+    ) -> Result<RawOutput> {
+        let run = self.run(exec_args(sandbox, script, input.is_some()), input);
         match tokio::time::timeout(Duration::from_secs(seconds), run).await {
             Ok(result) => result,
             Err(_) => {
@@ -445,6 +472,40 @@ pub(crate) fn failure(step: &str, output: &RawOutput) -> anyhow::Error {
     )
 }
 
+fn exec_args(sandbox: &SandboxHandle, script: String, stdin: bool) -> Vec<String> {
+    let mut args = vec!["exec".to_owned()];
+    if stdin {
+        args.push("-i".into());
+    }
+    args.extend([sandbox.id.clone(), "sh".into(), "-c".into(), script]);
+    args
+}
+
+/// Printed to stderr once the upload is written, before the command can print anything.
+const UPLOADED: &str = "airgap: upload complete\n";
+
+/// The command gets /dev/null as stdin, as a plain `exec` without `-i` gives it.
+fn upload_then_run(remote_path: &str, command: &str) -> String {
+    format!(
+        "cat > {} && printf %s {} >&2 && exec sh -c {} < /dev/null",
+        shell_quote(remote_path),
+        shell_quote(UPLOADED),
+        shell_quote(command)
+    )
+}
+
+/// The command's output without the upload marker, or the upload error when it is missing.
+fn uploaded(step: &str, mut output: RawOutput) -> Result<RawOutput> {
+    // SSH and Podman can write diagnostics before the container starts.
+    let start = output
+        .stderr
+        .windows(UPLOADED.len())
+        .position(|bytes| bytes == UPLOADED.as_bytes())
+        .ok_or_else(|| failure(step, &output))?;
+    output.stderr.drain(start..start + UPLOADED.len());
+    Ok(output)
+}
+
 pub(crate) fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
@@ -539,6 +600,93 @@ mod tests {
             args[4],
             r#"'docker' 'exec' 'abc' 'sh' '-c' 'echo '"'"'hi'"'"'; ls'"#
         );
+    }
+
+    #[test]
+    fn exec_args_attach_stdin_only_when_bytes_are_sent() {
+        let sandbox = SandboxHandle::new("abc");
+        assert_eq!(
+            exec_args(&sandbox, "true".into(), false),
+            ["exec", "abc", "sh", "-c", "true"]
+        );
+        assert_eq!(
+            exec_args(&sandbox, "true".into(), true),
+            ["exec", "-i", "abc", "sh", "-c", "true"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn one_exec_writes_the_upload_then_runs_the_command_without_stdin() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("bundle.bin");
+        let target = target.to_str().unwrap();
+        let command = format!(
+            "cat {}; read line || echo stdin-empty >&2; exit 7",
+            shell_quote(target)
+        );
+        let output = spawn(
+            "sh",
+            vec!["-c".into(), upload_then_run(target, &command)],
+            Some(b"payload".to_vec()),
+        )
+        .await
+        .unwrap();
+        let output = uploaded("docker file upload", output).unwrap();
+        assert_eq!(output.exit_code, 7);
+        assert_eq!(output.stdout, b"payload");
+        assert_eq!(output.stderr, b"stdin-empty\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_failed_upload_is_an_error_and_the_command_never_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("missing/bundle.bin");
+        let ran = dir.path().join("ran");
+        let command = format!("touch {}", shell_quote(ran.to_str().unwrap()));
+        let output = spawn(
+            "sh",
+            vec![
+                "-c".into(),
+                upload_then_run(target.to_str().unwrap(), &command),
+            ],
+            Some(b"payload".to_vec()),
+        )
+        .await
+        .unwrap();
+        let error = uploaded("podman file upload", output)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.starts_with("podman file upload failed: "), "{error}");
+        assert!(!ran.exists());
+    }
+
+    #[test]
+    fn upload_marker_preserves_engine_diagnostics_and_command_stderr() {
+        let output = |stderr: &[u8]| RawOutput {
+            exit_code: 1,
+            stderr: stderr.to_vec(),
+            ..RawOutput::default()
+        };
+        let kept = uploaded(
+            "docker file upload",
+            output(b"airgap: upload complete\nboom\n"),
+        )
+        .unwrap();
+        assert_eq!(kept.stderr, b"boom\n");
+        let prefixed = uploaded(
+            "docker file upload",
+            output(b"engine warning\nairgap: upload complete\nboom\nairgap: upload complete\n"),
+        )
+        .unwrap();
+        assert_eq!(prefixed.exit_code, 1);
+        assert_eq!(
+            prefixed.stderr,
+            b"engine warning\nboom\nairgap: upload complete\n"
+        );
+        assert!(uploaded("docker file upload", output(b"upload failed\n")).is_err());
     }
 
     #[test]

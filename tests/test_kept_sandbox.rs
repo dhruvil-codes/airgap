@@ -313,6 +313,7 @@ fn dir_request(
         replay: None,
         setup_command: None,
         lock_network_after_setup: None,
+        database: None,
     }
 }
 

@@ -1,0 +1,1175 @@
+{
+  "measured": "2026-12-30",
+  "image": "debian:bookworm-slim",
+  "arch": "x86_64",
+  "node": "v22.23.5",
+  "trials": [
+    {
+      "id": "claude-code",
+      "install": "curl -fsSL https://claude.ai/install.sh | bash",
+      "version": "2.1.358 (Claude Code)",
+      "exit": 0,
+      "seconds": 2.6,
+      "diskKiB": 318880,
+      "newFiles": 4,
+      "folders": {
+        "~": 1,
+        "~/.claude": 1,
+        "~/.local/bin": 1,
+        "~/.local/share/claude": 1
+      },
+      "changedFiles": [],
+      "shellLines": [],
+      "tempFiles": 0,
+      "hosts": [
+        "api.anthropic.com",
+        "claude.ai",
+        "downloads.claude.ai"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [
+        "sha256sum"
+      ],
+      "uninstall": "rm -f ~/.local/bin/claude\nrm -rf ~/.local/share/claude\nrm -rf ~/.claude\nrm ~/.claude.json",
+      "handEdit": false,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [
+          "~/.cache/claude",
+          "~/.cache/claude/staging",
+          "~/.local/state/claude",
+          "~/.local/state/claude/locks"
+        ],
+        "shellLines": []
+      },
+      "cleanup": "rm -f ~/.local/bin/claude ~/.claude.json\nrm -rf ~/.local/share/claude ~/.local/state/claude ~/.cache/claude ~/.claude",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "codex",
+      "install": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+      "version": "codex-cli 0.180.0",
+      "exit": 0,
+      "seconds": 3.8,
+      "diskKiB": 504332,
+      "newFiles": 54,
+      "folders": {
+        "~/.codex": 53,
+        "~/.local/bin": 1
+      },
+      "changedFiles": [
+        "~/.bashrc"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "# >>> Codex installer >>>"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "export PATH=\"/home/dev/.local/bin:$PATH\""
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "# <<< Codex installer <<<"
+        }
+      ],
+      "tempFiles": 0,
+      "hosts": [
+        "chatgpt.com",
+        "releases.openai.com"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [
+        "sha256sum"
+      ],
+      "uninstall": "",
+      "handEdit": false,
+      "uninstallExit": 0,
+      "left": {
+        "files": 54,
+        "sample": [
+          "~/.codex/packages/standalone/auto-update-version",
+          "~/.codex/packages/standalone/current",
+          "~/.codex/packages/standalone/install.lock",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/bin/codex",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/bin/codex-code-mode-host",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/bin/codex-exec-server",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-package.json",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-path/rg",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/bwrap",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/NOTICE.md",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/bin/codex-voice-host",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/lib/gstreamer-1.0/libgstapp.so",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/lib/gstreamer-1.0/libgstaudioconvert.so",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/lib/gstreamer-1.0/libgstaudioresample.so",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/lib/gstreamer-1.0/libgstcoreelements.so"
+        ],
+        "folders": [
+          "~/.codex",
+          "~/.codex/packages",
+          "~/.codex/packages/standalone",
+          "~/.codex/packages/standalone/releases",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/bin",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-path",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/bin",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/lib",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/lib/gstreamer-1.0",
+          "~/.codex/packages/standalone/releases/0.180.0-x86_64-unknown-linux-musl/codex-resources/voice/licenses",
+          "~/.codex/tmp",
+          "~/.codex/tmp/arg0-linux",
+          "~/.codex/tmp/arg0-linux/codex-arg0jt8Gnt"
+        ],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "# >>> Codex installer >>>"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "export PATH=\"/home/dev/.local/bin:$PATH\""
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "# <<< Codex installer <<<"
+          }
+        ]
+      },
+      "cleanup": "rm -f ~/.local/bin/codex\nrm -rf ~/.codex\nsed -i.bak '/^# >>> Codex installer >>>$/,/^# <<< Codex installer <<<$/d' ~/.bashrc",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "opencode",
+      "install": "curl -fsSL https://opencode.ai/v2/install | bash",
+      "version": "opencode v2.7.0",
+      "exit": 0,
+      "seconds": 2.1,
+      "diskKiB": 268304,
+      "newFiles": 2,
+      "folders": {
+        "~/.opencode": 2
+      },
+      "changedFiles": [
+        "~/.bashrc"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "# opencode"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "export PATH=/home/dev/.opencode/bin:$PATH"
+        }
+      ],
+      "tempFiles": 0,
+      "hosts": [
+        "opencode.ai",
+        "registry.npmjs.org"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "~/.opencode/bin/opencode uninstall --force\nrm ~/.opencode/bin/opencode",
+      "handEdit": false,
+      "uninstallExit": 0,
+      "left": {
+        "files": 2,
+        "sample": [
+          "~/.local/share/opencode/log/opencode.log",
+          "~/.opencode/bin/opencode2"
+        ],
+        "folders": [
+          "~/.config/opencode",
+          "~/.local/share/opencode",
+          "~/.local/share/opencode/log",
+          "~/.local/share/opencode/repos",
+          "~/.local/state/opencode",
+          "~/.opencode",
+          "~/.opencode/bin"
+        ],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "# opencode"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "export PATH=/home/dev/.opencode/bin:$PATH"
+          }
+        ]
+      },
+      "cleanup": "~/.opencode/bin/opencode uninstall --force\nrm -rf ~/.opencode ~/.config/opencode ~/.local/share/opencode ~/.local/state/opencode ~/.cache/opencode\nsed -i.bak -e '/^# opencode$/d' -e '\\|^export PATH=[^:]*/\\.opencode/bin:$PATH$|d' ~/.bashrc",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "bun",
+      "install": "curl -fsSL https://bun.com/install | bash",
+      "version": "1.5.0",
+      "exit": 0,
+      "seconds": 1.4,
+      "diskKiB": 155484,
+      "newFiles": 2,
+      "folders": {
+        "~/.bun": 2
+      },
+      "changedFiles": [
+        "~/.bashrc"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "# bun"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "export BUN_INSTALL=\"$HOME/.bun\""
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "export PATH=\"$BUN_INSTALL/bin:$PATH\""
+        }
+      ],
+      "tempFiles": 0,
+      "hosts": [
+        "bun.com",
+        "github.com",
+        "release-assets.githubusercontent.com"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "rm -rf ~/.bun",
+      "handEdit": false,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "# bun"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "export BUN_INSTALL=\"$HOME/.bun\""
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "export PATH=\"$BUN_INSTALL/bin:$PATH\""
+          }
+        ]
+      },
+      "cleanup": "rm -rf ~/.bun\nsed -i.bak -e '/^# bun$/d' -e '\\|^export BUN_INSTALL=\"$HOME/\\.bun\"$|d' -e '\\|^export PATH=\"$BUN_INSTALL/bin:$PATH\"$|d' ~/.bashrc",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "deno",
+      "install": "curl -fsSL https://deno.land/install.sh | sh",
+      "version": "deno 2.9.10 (stable, release, x86_64-unknown-linux-gnu) v8 15.8.62.23-rusty typescript 6.0.3",
+      "exit": 0,
+      "seconds": 1.1,
+      "diskKiB": 96788,
+      "newFiles": 1,
+      "folders": {
+        "~/.deno": 1
+      },
+      "changedFiles": [],
+      "shellLines": [],
+      "tempFiles": 0,
+      "hosts": [
+        "deno.land",
+        "dl.deno.land"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "~/.deno/bin/deno clean\nrm -rf ~/.deno",
+      "handEdit": true,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": []
+      },
+      "cleanup": "~/.deno/bin/deno clean\nrm -rf ~/.deno",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "nvm",
+      "install": "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash",
+      "version": "0.42.0",
+      "exit": 0,
+      "seconds": 0.6,
+      "diskKiB": 5536,
+      "newFiles": 713,
+      "folders": {
+        "~/.nvm": 713
+      },
+      "changedFiles": [
+        "~/.bashrc"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "export NVM_DIR=\"$HOME/.nvm\""
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "[ -s \"$NVM_DIR/nvm.sh\" ] && \\. \"$NVM_DIR/nvm.sh\"  # This loads nvm"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "[ -s \"$NVM_DIR/bash_completion\" ] && \\. \"$NVM_DIR/bash_completion\"  # This loads nvm bash_completion"
+        }
+      ],
+      "tempFiles": 0,
+      "hosts": [
+        "github.com",
+        "raw.githubusercontent.com"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "rm -rf ~/.nvm",
+      "handEdit": true,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "export NVM_DIR=\"$HOME/.nvm\""
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "[ -s \"$NVM_DIR/nvm.sh\" ] && \\. \"$NVM_DIR/nvm.sh\"  # This loads nvm"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "[ -s \"$NVM_DIR/bash_completion\" ] && \\. \"$NVM_DIR/bash_completion\"  # This loads nvm bash_completion"
+          }
+        ]
+      },
+      "cleanup": "rm -rf ~/.nvm\nsed -i.bak -e '\\|^export NVM_DIR=\"$HOME/\\.nvm\"$|d' -e '\\|^\\[ -s \"$NVM_DIR/.*# This loads nvm|d' ~/.bashrc",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "fnm",
+      "install": "curl -fsSL https://fnm.vercel.app/install | bash",
+      "version": "fnm 1.39.0",
+      "exit": 0,
+      "seconds": 0.2,
+      "diskKiB": 7220,
+      "newFiles": 1,
+      "folders": {
+        "~/.local/share/fnm": 1
+      },
+      "changedFiles": [
+        "~/.bashrc"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "# fnm"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "FNM_PATH=\"/home/dev/.local/share/fnm\""
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "if [ -d \"$FNM_PATH\" ]; then"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "  export PATH=\"$FNM_PATH:$PATH\""
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "  eval \"$(fnm env --shell bash)\""
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "fi"
+        }
+      ],
+      "tempFiles": 1,
+      "hosts": [
+        "fnm.vercel.app",
+        "github.com",
+        "release-assets.githubusercontent.com"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "rm -rf ~/.fnm",
+      "handEdit": true,
+      "uninstallExit": 0,
+      "left": {
+        "files": 1,
+        "sample": [
+          "~/.local/share/fnm/fnm"
+        ],
+        "folders": [
+          "~/.local/share/fnm"
+        ],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "# fnm"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "FNM_PATH=\"/home/dev/.local/share/fnm\""
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "if [ -d \"$FNM_PATH\" ]; then"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "  export PATH=\"$FNM_PATH:$PATH\""
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "  eval \"$(fnm env --shell bash)\""
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "fi"
+          }
+        ]
+      },
+      "cleanup": "rm -rf ~/.local/share/fnm\nsed -i.bak -e '/^# fnm$/d' -e '/^FNM_PATH=/,/^fi$/d' ~/.bashrc",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "volta",
+      "install": "curl https://get.volta.sh | bash",
+      "version": "2.0.2",
+      "exit": 0,
+      "seconds": 0.6,
+      "diskKiB": 29988,
+      "newFiles": 11,
+      "folders": {
+        "~/.volta": 11
+      },
+      "changedFiles": [
+        "~/.bashrc",
+        "~/.profile"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "export VOLTA_HOME=\"$HOME/.volta\""
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "export PATH=\"$VOLTA_HOME/bin:$PATH\""
+        },
+        {
+          "file": "~/.profile",
+          "line": "export VOLTA_HOME=\"$HOME/.volta\""
+        },
+        {
+          "file": "~/.profile",
+          "line": "export PATH=\"$VOLTA_HOME/bin:$PATH\""
+        }
+      ],
+      "tempFiles": 1,
+      "hosts": [
+        "get.volta.sh",
+        "github.com",
+        "release-assets.githubusercontent.com",
+        "volta.sh"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "rm -rf ~/.volta",
+      "handEdit": true,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "export VOLTA_HOME=\"$HOME/.volta\""
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "export PATH=\"$VOLTA_HOME/bin:$PATH\""
+          },
+          {
+            "file": "~/.profile",
+            "line": "export VOLTA_HOME=\"$HOME/.volta\""
+          },
+          {
+            "file": "~/.profile",
+            "line": "export PATH=\"$VOLTA_HOME/bin:$PATH\""
+          }
+        ]
+      },
+      "cleanup": "rm -rf ~/.volta\nsed -i.bak -e '\\|^export VOLTA_HOME=\"$HOME/\\.volta\"$|d' -e '\\|^export PATH=\"$VOLTA_HOME/bin:$PATH\"$|d' ~/.bashrc ~/.profile",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "pnpm",
+      "install": "curl -fsSL https://get.pnpm.io/install.sh | sh -",
+      "version": "12.31.0",
+      "exit": 0,
+      "seconds": 1.2,
+      "diskKiB": 72048,
+      "newFiles": 504,
+      "folders": {
+        "~/.cache/pnpm": 1,
+        "~/.local/share/pnpm": 502,
+        "~/.local/state/pnpm": 1
+      },
+      "changedFiles": [
+        "~/.bashrc"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "# pnpm"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "export PNPM_HOME='/home/dev/.local/share/pnpm'"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "case \":$PATH:\" in"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "  \":$PNPM_HOME/bin:\"*) ;;"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "  *) export PATH=\"$PNPM_HOME/bin:$PATH\" ;;"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "esac"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "# pnpm end"
+        }
+      ],
+      "tempFiles": 2,
+      "hosts": [
+        "get.pnpm.io",
+        "registry.npmjs.org"
+      ],
+      "fakeKeysOpened": [
+        "~/.npmrc"
+      ],
+      "sudoCalls": 0,
+      "checksumTools": [
+        "openssl"
+      ],
+      "uninstall": "rm -rf ~/.local/share/pnpm\nrm -rf ~/.cache/pnpm ~/.local/state/pnpm ~/.config/pnpm",
+      "handEdit": true,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "# pnpm"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "export PNPM_HOME='/home/dev/.local/share/pnpm'"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "case \":$PATH:\" in"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "  \":$PNPM_HOME/bin:\"*) ;;"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "  *) export PATH=\"$PNPM_HOME/bin:$PATH\" ;;"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "esac"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "# pnpm end"
+          }
+        ]
+      },
+      "cleanup": "rm -rf ~/.local/share/pnpm ~/.local/state/pnpm ~/.cache/pnpm ~/.config/pnpm\nsed -i.bak '/^# pnpm$/,/^# pnpm end$/d' ~/.bashrc",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "uv",
+      "install": "curl -LsSf https://astral.sh/uv/install.sh | sh",
+      "version": "uv 0.14.0 (x86_64-unknown-linux-gnu)",
+      "exit": 0,
+      "seconds": 0.4,
+      "diskKiB": 38324,
+      "newFiles": 7,
+      "folders": {
+        "~/.config/fish": 1,
+        "~/.config/uv": 1,
+        "~/.local/bin": 4,
+        "~": 1
+      },
+      "changedFiles": [
+        "~/.bashrc",
+        "~/.profile"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": ". \"$HOME/.local/bin/env\""
+        },
+        {
+          "file": "~/.profile",
+          "line": ". \"$HOME/.local/bin/env\""
+        },
+        {
+          "file": "~/.zshrc",
+          "line": ". \"$HOME/.local/bin/env\""
+        },
+        {
+          "file": "~/.config/fish/conf.d/uv.env.fish",
+          "line": "source \"$HOME/.local/bin/env.fish\""
+        }
+      ],
+      "tempFiles": 0,
+      "hosts": [
+        "astral.sh",
+        "releases.astral.sh"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [
+        "sha256sum"
+      ],
+      "uninstall": "export PATH=\"$HOME/.local/bin:$PATH\"\nuv cache clean\nrm -r \"$(uv python dir)\"\nrm -r \"$(uv tool dir)\"\nrm ~/.local/bin/uv ~/.local/bin/uvx",
+      "handEdit": false,
+      "uninstallExit": 0,
+      "left": {
+        "files": 5,
+        "sample": [
+          "~/.config/fish/conf.d/uv.env.fish",
+          "~/.config/uv/uv-receipt.json",
+          "~/.local/bin/env",
+          "~/.local/bin/env.fish",
+          "~/.zshrc"
+        ],
+        "folders": [
+          "~/.config/uv"
+        ],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": ". \"$HOME/.local/bin/env\""
+          },
+          {
+            "file": "~/.profile",
+            "line": ". \"$HOME/.local/bin/env\""
+          },
+          {
+            "file": "~/.zshrc",
+            "line": ". \"$HOME/.local/bin/env\""
+          },
+          {
+            "file": "~/.config/fish/conf.d/uv.env.fish",
+            "line": "source \"$HOME/.local/bin/env.fish\""
+          }
+        ]
+      },
+      "cleanup": "~/.local/bin/uv cache clean\nrm -rf ~/.local/share/uv ~/.config/uv\nrm -f ~/.local/bin/uv ~/.local/bin/uvx ~/.local/bin/env ~/.local/bin/env.fish ~/.config/fish/conf.d/uv.env.fish\nsed -i.bak '\\|^\\. \"$HOME/\\.local/bin/env\"$|d' ~/.bashrc ~/.profile ~/.zshrc\ngrep -q . ~/.zshrc || rm -f ~/.zshrc ~/.zshrc.bak",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "pyenv",
+      "install": "curl -fsSL https://pyenv.run | bash",
+      "version": "pyenv 2.9.1",
+      "exit": 0,
+      "seconds": 2.6,
+      "diskKiB": 19800,
+      "newFiles": 2057,
+      "folders": {
+        "~/.pyenv": 2057
+      },
+      "changedFiles": [],
+      "shellLines": [],
+      "tempFiles": 0,
+      "hosts": [
+        "github.com",
+        "pyenv.run",
+        "raw.githubusercontent.com"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "rm -rf ~/.pyenv",
+      "handEdit": true,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": []
+      },
+      "cleanup": "rm -rf ~/.pyenv",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "rust",
+      "install": "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y",
+      "version": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+      "exit": 0,
+      "seconds": 8.9,
+      "diskKiB": 1593920,
+      "newFiles": 66202,
+      "folders": {
+        "~/.cargo": 15,
+        "~/.rustup": 66187
+      },
+      "changedFiles": [
+        "~/.bashrc",
+        "~/.profile"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": ". \"$HOME/.cargo/env\""
+        },
+        {
+          "file": "~/.profile",
+          "line": ". \"$HOME/.cargo/env\""
+        }
+      ],
+      "tempFiles": 0,
+      "hosts": [
+        "sh.rustup.rs",
+        "static.rust-lang.org"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "~/.cargo/bin/rustup self uninstall -y",
+      "handEdit": false,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": []
+      },
+      "cleanup": "~/.cargo/bin/rustup self uninstall -y",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "mise",
+      "install": "curl https://mise.run | sh",
+      "version": "2026.12.21 linux-x64 (2026-12-28)",
+      "exit": 0,
+      "seconds": 1.7,
+      "diskKiB": 240720,
+      "newFiles": 1,
+      "folders": {
+        "~/.local/bin": 1
+      },
+      "changedFiles": [],
+      "shellLines": [],
+      "tempFiles": 0,
+      "hosts": [
+        "mise.jdx.dev",
+        "mise.run"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [
+        "shasum"
+      ],
+      "uninstall": "~/.local/bin/mise implode --yes",
+      "handEdit": true,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": []
+      },
+      "cleanup": "~/.local/bin/mise implode --yes --config",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "sdkman",
+      "install": "curl -s \"https://get.sdkman.io\" | bash",
+      "version": "5.24.1",
+      "exit": 0,
+      "seconds": 1.5,
+      "diskKiB": 5360,
+      "newFiles": 34,
+      "folders": {
+        "~/.sdkman": 34
+      },
+      "changedFiles": [
+        "~/.bashrc"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN TO WORK!!!"
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "export SDKMAN_DIR=\"$HOME/.sdkman\""
+        },
+        {
+          "file": "~/.bashrc",
+          "line": "[[ -s \"$HOME/.sdkman/bin/sdkman-init.sh\" ]] && source \"$HOME/.sdkman/bin/sdkman-init.sh\""
+        }
+      ],
+      "tempFiles": 0,
+      "hosts": [
+        "api.sdkman.io",
+        "get.sdkman.io",
+        "github.com",
+        "release-assets.githubusercontent.com"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 0,
+      "checksumTools": [],
+      "uninstall": "rm -rf ~/.sdkman",
+      "handEdit": true,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN TO WORK!!!"
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "export SDKMAN_DIR=\"$HOME/.sdkman\""
+          },
+          {
+            "file": "~/.bashrc",
+            "line": "[[ -s \"$HOME/.sdkman/bin/sdkman-init.sh\" ]] && source \"$HOME/.sdkman/bin/sdkman-init.sh\""
+          }
+        ]
+      },
+      "cleanup": "rm -rf ~/.sdkman\nsed -i.bak -e '/^#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN/d' -e '\\|^export SDKMAN_DIR=\"$HOME/\\.sdkman\"$|d' -e '\\|^\\[\\[ -s \"$HOME/\\.sdkman/bin/sdkman-init\\.sh\" \\]\\]|d' ~/.bashrc",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "homebrew",
+      "install": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"",
+      "version": "Homebrew 7.0.24",
+      "exit": 0,
+      "seconds": 13.4,
+      "diskKiB": 286844,
+      "newFiles": 6381,
+      "folders": {
+        "~/.cache/Homebrew": 17,
+        "/home/linuxbrew/.linuxbrew": 6364
+      },
+      "changedFiles": [],
+      "shellLines": [],
+      "tempFiles": 0,
+      "hosts": [
+        "formulae.brew.sh",
+        "ghcr.io",
+        "github.com",
+        "pkg-containers.githubusercontent.com",
+        "raw.githubusercontent.com"
+      ],
+      "fakeKeysOpened": [],
+      "sudoCalls": 4,
+      "checksumTools": [
+        "shasum"
+      ],
+      "uninstall": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"",
+      "handEdit": false,
+      "uninstallExit": 0,
+      "left": {
+        "files": 0,
+        "sample": [],
+        "folders": [
+          "/home/linuxbrew",
+          "/home/linuxbrew/.linuxbrew"
+        ],
+        "shellLines": []
+      },
+      "cleanup": "NONINTERACTIVE=1 /bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/uninstall.sh)\"\nsudo rmdir /home/linuxbrew/.linuxbrew /home/linuxbrew",
+      "cleanupLeft": {
+        "files": [],
+        "folders": [],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    },
+    {
+      "id": "airgap",
+      "install": "curl -fsSL https://raw.githubusercontent.com/dhruvil-codes/airgap/main/scripts/install.sh | bash",
+      "version": "airgap 0.4.1",
+      "exit": 0,
+      "seconds": 0.7,
+      "diskKiB": 21432,
+      "newFiles": 16,
+      "folders": {
+        "~/.airgap": 2,
+        "~": 5,
+        "~/.claude": 1,
+        "~/.cursor": 2,
+        "~/.factory": 2,
+        "~/.gemini": 1,
+        "~/.github": 1,
+        "~/.local/bin": 1,
+        "~/.vscode": 1
+      },
+      "changedFiles": [
+        "~/.bashrc"
+      ],
+      "shellLines": [
+        {
+          "file": "~/.bashrc",
+          "line": "export PATH=/home/dev/.local/bin:\"$PATH\" # airgap installer"
+        },
+        {
+          "file": "~/.bash_profile",
+          "line": "export PATH=/home/dev/.local/bin:\"$PATH\" # airgap installer"
+        }
+      ],
+      "tempFiles": 0,
+      "hosts": [
+        "github.com",
+        "raw.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+      ],
+      "fakeKeysOpened": [
+        "~/.env"
+      ],
+      "sudoCalls": 0,
+      "checksumTools": [
+        "sha256sum"
+      ],
+      "uninstall": "",
+      "handEdit": false,
+      "uninstallExit": 0,
+      "left": {
+        "files": 16,
+        "sample": [
+          "~/.airgap/canary.env",
+          "~/.airgap/honeytokens",
+          "~/.bash_profile",
+          "~/.claude.json",
+          "~/.claude/settings.json",
+          "~/.cursor/hooks.json",
+          "~/.cursor/mcp.json",
+          "~/.cursorrules",
+          "~/.factory/hooks.json",
+          "~/.factory/mcp.json",
+          "~/.gemini/config/mcp_config.json",
+          "~/.github/copilot-instructions.md",
+          "~/.local/bin/airgap",
+          "~/.vscode/mcp.json",
+          "~/AGENTS.md",
+          "~/CLAUDE.md"
+        ],
+        "folders": [
+          "~/.airgap",
+          "~/.claude",
+          "~/.cursor",
+          "~/.factory",
+          "~/.gemini",
+          "~/.gemini/config",
+          "~/.github",
+          "~/.vscode"
+        ],
+        "shellLines": [
+          {
+            "file": "~/.bashrc",
+            "line": "export PATH=/home/dev/.local/bin:\"$PATH\" # airgap installer"
+          },
+          {
+            "file": "~/.bash_profile",
+            "line": "export PATH=/home/dev/.local/bin:\"$PATH\" # airgap installer"
+          }
+        ]
+      },
+      "cleanup": "rm -f ~/.local/bin/airgap\nrm -rf ~/.airgap\nsed -i.bak '/# airgap installer$/d' ~/.bashrc ~/.bash_profile\ngrep -q . ~/.bash_profile || rm -f ~/.bash_profile ~/.bash_profile.bak",
+      "cleanupLeft": {
+        "files": [
+          "~/.claude.json",
+          "~/.claude/settings.json",
+          "~/.cursor/hooks.json",
+          "~/.cursor/mcp.json",
+          "~/.cursorrules",
+          "~/.factory/hooks.json",
+          "~/.factory/mcp.json",
+          "~/.gemini/config/mcp_config.json",
+          "~/.github/copilot-instructions.md",
+          "~/.vscode/mcp.json",
+          "~/AGENTS.md",
+          "~/CLAUDE.md"
+        ],
+        "folders": [
+          "~/.claude",
+          "~/.cursor",
+          "~/.factory",
+          "~/.gemini",
+          "~/.gemini/config",
+          "~/.github",
+          "~/.vscode"
+        ],
+        "shellLines": [],
+        "lostFiles": [],
+        "lostLines": [],
+        "shellErrors": []
+      },
+      "cleanupExit": 0
+    }
+  ]
+}

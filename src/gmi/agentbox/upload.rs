@@ -10,13 +10,28 @@ use crate::{
     gmi::response_json,
 };
 
-use super::AgentBox;
+use super::{AgentBox, ExecutionResult};
 
 pub type Files = BTreeMap<String, String>;
 pub const MAX_FILES_BYTES: usize = 8 * 1024 * 1024;
 
 // /tmp is a 1 GiB tmpfs; package managers need the 20 GiB root disk.
 pub(super) const WORKSPACE_SETUP: &str = "mkdir -p /workspace /root/tmp && export TMPDIR=/root/tmp && tar -xzf /tmp/airgap-input.tar.gz -C /workspace && (corepack enable 2>/dev/null || true)";
+
+const UNPACK_FAILED: &str = "airgap: workspace extraction failed";
+
+/// `WORKSPACE_SETUP` ahead of `script`, for a workspace archive uploaded in the same bundle.
+pub(super) fn unpack_then(script: &str) -> String {
+    format!("{WORKSPACE_SETUP} || {{ echo '{UNPACK_FAILED}' >&2; exit 1; }}\n{script}")
+}
+
+/// A command can print the same line, but that only turns its own run into an error.
+pub(super) fn unpack_failed(result: &ExecutionResult) -> bool {
+    // Daytona and Blaxel can return both streams in stdout.
+    result.exit_code != 0
+        && (result.stderr.trim_end().ends_with(UNPACK_FAILED)
+            || result.stdout.trim_end().ends_with(UNPACK_FAILED))
+}
 
 pub(super) fn workspace_script(command: &str) -> String {
     format!(
@@ -242,6 +257,21 @@ pub fn pack_files(files: &Files) -> Result<Vec<u8>> {
     pack_with_binary(files, &BTreeMap::new())
 }
 
+/// Helper scripts plus, when given, the packed workspace as `airgap-input.tar.gz`, so one
+/// upload carries both. The scripts come first.
+pub(super) fn pack_bundle(files: &Files, workspace: Option<&[u8]>) -> Result<Vec<u8>> {
+    let Some(workspace) = workspace else {
+        return pack_files(files);
+    };
+    validate_files(files)?;
+    pack_entries(
+        files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_bytes()))
+            .chain([("airgap-input.tar.gz", workspace)]),
+    )
+}
+
 fn pack_with_binary(files: &Files, binary: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
     validate_files(files)?;
     let total = files
@@ -250,9 +280,15 @@ fn pack_with_binary(files: &Files, binary: &BTreeMap<String, Vec<u8>>) -> Result
         .sum::<usize>()
         + binary.values().map(Vec::len).sum::<usize>();
     ensure!(total <= MAX_FILES_BYTES, "snapshot exceeds 8 MiB limit");
-    let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
-    for (path, content) in files {
+    pack_entries(files.iter().map(|(path, content)| {
         let content = binary.get(path).map_or(content.as_bytes(), Vec::as_slice);
+        (path.as_str(), content)
+    }))
+}
+
+fn pack_entries<'a>(entries: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Result<Vec<u8>> {
+    let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    for (path, content) in entries {
         let mut header = tar::Header::new_gnu();
         header.set_size(content.len() as u64);
         header.set_mode(0o644);
@@ -277,6 +313,105 @@ fn binary_tar_roundtrip() {
         .unpack(tmp.path())
         .unwrap();
     assert_eq!(std::fs::read(tmp.path().join(path)).unwrap(), data);
+}
+
+#[test]
+fn bundle_puts_scripts_first_and_keeps_the_workspace_archive_intact() {
+    let workspace = pack_files(&Files::from([("a.txt".into(), "a".into())])).unwrap();
+    let bundle = pack_bundle(
+        &Files::from([("airgap-cmd.sh".into(), "true".into())]),
+        Some(&workspace),
+    )
+    .unwrap();
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(&bundle[..]));
+    let entries: Vec<(String, Vec<u8>)> = archive
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let mut entry = entry.unwrap();
+            let mut data = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut data).unwrap();
+            (entry.path().unwrap().to_string_lossy().into_owned(), data)
+        })
+        .collect();
+    assert_eq!(entries[0], ("airgap-cmd.sh".into(), b"true".to_vec()));
+    assert_eq!(entries[1], ("airgap-input.tar.gz".into(), workspace));
+    assert_eq!(entries.len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn unpacking_runs_before_the_command_and_a_bad_archive_stops_it() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().to_str().unwrap();
+    let bin = root.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(root.path().join("tmp")).unwrap();
+    // Stands in for Corepack so the test never changes the machine's Node.js install.
+    let corepack = bin.join("corepack");
+    std::fs::write(
+        &corepack,
+        "#!/bin/sh\necho \"$@\" > \"$(dirname \"$0\")/called\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &corepack,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let archive = root.path().join("tmp/airgap-input.tar.gz");
+    let run = |command: &str| {
+        let script = crate::backend::ssh::relocate(dir, &unpack_then(&workspace_script(command)));
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .output()
+            .unwrap();
+        ExecutionResult {
+            exit_code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            duration_ms: 0,
+            passed: output.status.success(),
+            provider_failed: false,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            cleanup_warning: None,
+            sandbox_note: None,
+            est_cost_usd: None,
+        }
+    };
+
+    std::fs::write(
+        &archive,
+        pack_files(&Files::from([("hello.txt".into(), "hi\n".into())])).unwrap(),
+    )
+    .unwrap();
+    let good = run("cat hello.txt");
+    assert_eq!(
+        (good.exit_code, good.stdout.as_str()),
+        (0, "hi\n"),
+        "{}",
+        good.stderr
+    );
+    assert!(!unpack_failed(&good));
+    assert_eq!(
+        std::fs::read_to_string(bin.join("called")).unwrap(),
+        "enable\n"
+    );
+
+    std::fs::write(&archive, b"not a gzip archive").unwrap();
+    let bad = run("echo command-ran");
+    assert_ne!(bad.exit_code, 0);
+    assert!(bad.stdout.is_empty(), "{}", bad.stdout);
+    assert!(unpack_failed(&bad), "{}", bad.stderr);
+
+    let forged = ExecutionResult {
+        exit_code: 0,
+        ..bad
+    };
+    assert!(!unpack_failed(&forged));
 }
 
 pub fn detect_image(files: &Files) -> &'static str {

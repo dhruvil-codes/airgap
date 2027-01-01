@@ -34,12 +34,41 @@ struct Options {
     fail: bool,
 }
 
+/// Exit code when the call itself fails, as opposed to a PR that is not verified.
+const CALL_FAILED: i32 = 2;
+
 pub async fn run(args: &[String]) -> Result<i32> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!("{HELP}");
         return Ok(0);
     }
-    let options = parse(args)?;
+    let options = match parse(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{}", call_failure_message(None, &error));
+            return Ok(CALL_FAILED);
+        }
+    };
+    let pr = format!("{}#{}", options.repo, options.pr);
+    match verify(options).await {
+        Ok(code) => Ok(code),
+        Err(error) => {
+            eprintln!("{}", call_failure_message(Some(&pr), &error));
+            Ok(CALL_FAILED)
+        }
+    }
+}
+
+/// Names the PR unless the error chain already does.
+fn call_failure_message(pr: Option<&str>, error: &anyhow::Error) -> String {
+    let detail = format!("{error:#}");
+    match pr {
+        Some(pr) if !detail.contains(pr) => format!("airgap verify-pr {pr}: {detail}"),
+        _ => format!("airgap verify-pr: {detail}"),
+    }
+}
+
+async fn verify(options: Options) -> Result<i32> {
     let config = Config::discover()?;
     config.compute_ready()?;
     let client = http_client()?;
@@ -389,7 +418,7 @@ pub struct SarifFinding {
     pub uri: String,
 }
 
-const SARIF_RULES: [(&str, &str); 5] = [
+const SARIF_RULES: [(&str, &str); 6] = [
     (
         "airgap/prompt-injection",
         "Prompt injection in pull request text",
@@ -404,6 +433,7 @@ const SARIF_RULES: [(&str, &str); 5] = [
         "airgap/tests-failed",
         "Build or tests failed in the sandbox",
     ),
+    ("airgap/tests-unconfirmed", "Test result not confirmed"),
 ];
 
 pub fn sarif_findings(result: &pr::PrVerifyResult) -> Vec<SarifFinding> {
@@ -464,13 +494,23 @@ pub fn sarif_findings(result: &pr::PrVerifyResult) -> Vec<SarifFinding> {
             uri: pull.clone(),
         });
     }
-    if result.command_passed == Some(false) {
+    if result.status == pr::PrStatus::Unconfirmed {
+        findings.push(SarifFinding {
+            rule: "airgap/tests-unconfirmed",
+            level: "warning",
+            message: result
+                .failure_reason
+                .clone()
+                .unwrap_or_else(|| "Test result not confirmed".into()),
+            uri: pull,
+        });
+    } else if result.status == pr::PrStatus::Failed {
         findings.push(SarifFinding {
             rule: "airgap/tests-failed",
             level: "error",
             message: match result.tests_failed {
-                Some(failed) => format!("{failed} test(s) failed in the sandbox"),
-                None => "the build or test command failed in the sandbox".into(),
+                Some(failed) if failed > 0 => format!("{failed} test(s) failed in the sandbox"),
+                _ => "the build or test command failed in the sandbox".into(),
             },
             uri: pull,
         });
@@ -571,6 +611,26 @@ mod tests {
         assert!(parse(&["--repo".into()]).is_err());
         assert!(parse(&["--repo".into(), "owner/repo".into()]).is_err());
         assert!(parse(&["--bogus".into()]).is_err());
+    }
+
+    #[test]
+    fn call_failure_names_the_pull_request_once() {
+        let error = anyhow::anyhow!("GitHub API GET /repos/o/r/pulls/9 returned HTTP 404")
+            .context("cannot verify");
+        assert_eq!(
+            call_failure_message(Some("o/r#9"), &error),
+            "airgap verify-pr o/r#9: cannot verify: GitHub API GET /repos/o/r/pulls/9 returned HTTP 404"
+        );
+        let named = anyhow::anyhow!("sandbox for o/r#9 failed");
+        assert_eq!(
+            call_failure_message(Some("o/r#9"), &named),
+            "airgap verify-pr: sandbox for o/r#9 failed"
+        );
+        let usage = anyhow::anyhow!("--pr is required");
+        assert_eq!(
+            call_failure_message(None, &usage),
+            "airgap verify-pr: --pr is required"
+        );
     }
 
     #[test]

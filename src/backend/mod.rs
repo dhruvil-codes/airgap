@@ -15,11 +15,14 @@ pub mod runloop;
 pub mod ssh;
 pub mod vercel;
 
+use std::sync::Arc;
+
 use anyhow::{bail, ensure, Result};
 use reqwest::Client;
 
 use crate::{
     config::{Backend, Config},
+    neon::Database,
     network::NetworkPolicy,
 };
 
@@ -37,6 +40,8 @@ pub struct SandboxHandle {
     pub token: Option<String>,
     /// Optional per-sandbox runtime or toolbox proxy URL returned at creation or readiness.
     pub endpoint: Option<String>,
+    /// Temporary database deleted together with this sandbox.
+    pub database: Option<Arc<Database>>,
 }
 
 impl SandboxHandle {
@@ -45,6 +50,7 @@ impl SandboxHandle {
             id: id.into(),
             token: None,
             endpoint: None,
+            database: None,
         }
     }
 }
@@ -212,6 +218,33 @@ pub async fn upload(
         Backend::Apple => apple::upload(sandbox, remote_path, bytes).await,
         Backend::Ssh => ssh::upload(config, sandbox, remote_path, bytes).await,
     }
+}
+
+/// `upload` followed by `execute`. Docker-compatible engines do both in one CLI call.
+#[allow(clippy::too_many_arguments)]
+pub async fn upload_and_execute(
+    client: &Client,
+    config: &Config,
+    sandbox: &SandboxHandle,
+    remote_path: &str,
+    file_name: &str,
+    mime: &str,
+    bytes: Vec<u8>,
+    command: String,
+    seconds: u64,
+) -> Result<RawOutput> {
+    let engine = match config.backend {
+        Backend::Docker | Backend::Podman => Some(engine(config)?),
+        Backend::Ssh if config.ssh_mode == ssh::SshMode::Docker => Some(ssh::engine(config)?),
+        _ => None,
+    };
+    if let Some(engine) = engine {
+        return engine
+            .upload_and_execute(sandbox, remote_path, bytes, command, seconds)
+            .await;
+    }
+    upload(client, config, sandbox, remote_path, file_name, mime, bytes).await?;
+    execute(client, config, sandbox, command, seconds).await
 }
 
 /// Runs `command` with `sh -c`, killing it after `seconds`.

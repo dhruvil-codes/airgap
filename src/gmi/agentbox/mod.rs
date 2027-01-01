@@ -21,6 +21,7 @@ use crate::{
     config::{validate_timeout, Backend, Config},
     gmi::response_json,
     honeypot::Honeytokens,
+    neon,
     network::NetworkPolicy,
     policy::Policy,
     tools::{
@@ -32,7 +33,10 @@ use crate::{
 use detached::{detached_scripts, GMI_EXECUTION_LIMIT_SECS};
 use kept::KeptRegistry;
 use templates::{identifier, TemplateCache};
-use upload::{validate_command, validate_image, workspace_script, WORKSPACE_SETUP};
+use upload::{
+    pack_bundle, unpack_failed, unpack_then, validate_command, validate_image, workspace_script,
+    WORKSPACE_SETUP,
+};
 
 pub(crate) use detached::Unstopped;
 pub use kept::{
@@ -48,6 +52,16 @@ pub use upload::{
 
 const CLEANUP_WARNING: &str =
     "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)";
+
+/// Provider deletion runs under this limit, and so does finishing a cancelled database creation.
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn cleanup_warning(sandbox: Option<&SandboxHandle>) -> String {
+    match sandbox.and_then(|sandbox| sandbox.database.as_deref()) {
+        Some(database) => format!("{CLEANUP_WARNING}; {}", neon::leftover(database)),
+        None => CLEANUP_WARNING.into(),
+    }
+}
 
 /// Phase 1 setup command executed in `/workspace` before the main command, with optional
 /// hypervisor/container-engine network lockdown (`network: "none"`) in between.
@@ -86,6 +100,7 @@ pub struct AgentBox {
     templates: Arc<TemplateCache>,
     background_cleanup: bool,
     network: NetworkPolicy,
+    database: bool,
     request_cancel: Option<CancellationToken>,
     progress: ProgressReporter,
 }
@@ -129,6 +144,7 @@ impl AgentBox {
             templates: Arc::default(),
             background_cleanup: false,
             network,
+            database: false,
             request_cancel: None,
             progress: ProgressReporter::noop(),
         }
@@ -180,6 +196,12 @@ impl AgentBox {
     /// Sets the egress policy for sandboxes this handle starts.
     pub fn with_network(mut self, network: NetworkPolicy) -> Self {
         self.network = network;
+        self
+    }
+
+    /// Gives each sandbox this handle starts from a snapshot its own temporary Neon database.
+    pub fn with_database(mut self, database: bool) -> Self {
+        self.database = database;
         self
     }
 
@@ -266,6 +288,7 @@ impl AgentBox {
             templates: self.templates.clone(),
             background_cleanup: self.background_cleanup,
             network: self.network.clone(),
+            database: self.database,
             request_cancel: self.request_cancel.clone(),
             progress: self.progress.clone(),
         }
@@ -535,7 +558,8 @@ impl AgentBox {
         early: &mut Delivery,
         network_locked: &mut bool,
     ) -> Result<(ExecutionResult, Option<SandboxHandle>)> {
-        let mut sandbox = None;
+        let mut sandbox: Option<SandboxHandle> = None;
+        let mut database_task = None;
         let start = Instant::now();
         let task_seconds = if keep {
             KEPT_LIFETIME_SECS
@@ -553,11 +577,24 @@ impl AgentBox {
                 .await;
             self.wait_ready(&mut id).await?;
             sandbox = Some(id.clone());
+            if self.database {
+                self.report_progress("Creating a temporary Neon database")
+                    .await;
+                let (client, config) = (self.client.clone(), self.config.clone());
+                let created = database_task
+                    .insert(tokio::spawn(
+                        async move { neon::create(&client, &config).await },
+                    ))
+                    .await;
+                database_task = None;
+                let database = Arc::new(created.context("database worker stopped")??);
+                id.database = Some(database.clone());
+                sandbox = Some(id.clone());
+                neon::wait_ready(&self.client, &self.config, &database).await?;
+            }
             self.report_progress(format!("Uploading workspace to {backend_name} sandbox"))
                 .await;
-            self.upload(&id, archive).await?;
-            let extract = self.execute(&id, WORKSPACE_SETUP.into(), 30).await?;
-            ensure!(extract.exit_code == 0, "remote workspace extraction failed");
+            let mut workspace = self.stage_workspace(&id, archive).await?;
             let mut remaining = seconds;
             if let Some(phase) = setup {
                 let setup_label = format!("Running setup command in {backend_name} sandbox");
@@ -567,7 +604,7 @@ impl AgentBox {
                     let _heartbeat = self
                         .progress
                         .spawn_heartbeat(setup_label, HEARTBEAT_INTERVAL);
-                    self.execute_in_workspace(&id, &phase.command, remaining)
+                    self.execute_in_workspace(&id, &phase.command, remaining, workspace.take())
                         .await?
                 };
                 if !setup_res.passed {
@@ -592,7 +629,8 @@ impl AgentBox {
             };
             self.report_progress(run_label.clone()).await;
             let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
-            self.execute_in_workspace(&id, &command, remaining).await
+            self.execute_in_workspace(&id, &command, remaining, workspace)
+                .await
         };
         let req_cancel = self.request_cancel.clone();
         let req_cancelled = async move {
@@ -607,7 +645,29 @@ impl AgentBox {
             _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
-        let result = result.map(|execution| self.with_note(execution));
+        // Creating a project cannot be taken back mid-request, so a cancelled run waits for it
+        // here and deletes it with the sandbox.
+        if let (Some(mut task), Some(sandbox)) = (database_task.take(), sandbox.as_mut()) {
+            match tokio::time::timeout(CLEANUP_TIMEOUT, &mut task).await {
+                Ok(Ok(Ok(database))) => sandbox.database = Some(Arc::new(database)),
+                Ok(Ok(Err(error))) => eprintln!("airgap: {error}"),
+                Ok(Err(_)) => eprintln!("airgap: the Neon database worker stopped"),
+                Err(_) => {
+                    eprintln!(
+                        "airgap: a cancelled run may leave a temporary Neon project behind if airgap exits now"
+                    );
+                    let (client, config) = (self.client.clone(), self.config.clone());
+                    tokio::spawn(async move {
+                        if let Ok(Ok(database)) = task.await {
+                            if neon::delete(&client, &config, &database).await.is_err() {
+                                eprintln!("airgap: {}", neon::leftover(&database));
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        let result = result.map(|execution| self.with_note(execution, sandbox.as_ref()));
         match (keep, result, sandbox) {
             (true, Ok(execution), Some(id)) => Ok((self.priced(execution, start), Some(id))),
             (_, result, sandbox) => {
@@ -652,7 +712,7 @@ impl AgentBox {
                         format!("Running verification script in {backend_name} sandbox");
                     self.report_progress(run_label.clone()).await;
                     let _heartbeat = self.progress.spawn_heartbeat(run_label, HEARTBEAT_INTERVAL);
-                    self.run_archived(&id, "airgap-run", first_script, seconds)
+                    self.run_archived(&id, "airgap-run", first_script, seconds, None)
                         .await
                 }
                 Some(test_script) => {
@@ -665,7 +725,7 @@ impl AgentBox {
                         let _heartbeat = self
                             .progress
                             .spawn_heartbeat(setup_label, HEARTBEAT_INTERVAL);
-                        self.run_archived(&id, "airgap-setup", first_script, seconds)
+                        self.run_archived(&id, "airgap-setup", first_script, seconds, None)
                             .await?
                     };
                     if !setup_res.passed {
@@ -691,7 +751,7 @@ impl AgentBox {
                     let _heartbeat = self
                         .progress
                         .spawn_heartbeat(test_label, HEARTBEAT_INTERVAL);
-                    self.run_archived(&id, "airgap-test", test_script, remaining)
+                    self.run_archived(&id, "airgap-test", test_script, remaining, None)
                         .await
                 }
             }
@@ -709,7 +769,7 @@ impl AgentBox {
             _ = req_cancelled => Err(anyhow::anyhow!("caller cancelled sandbox request")),
             result = tokio::time::timeout(Duration::from_secs(seconds + 600), job) => result.context("sandbox provisioning or execution deadline exceeded").and_then(|r| r),
         };
-        let result = result.map(|execution| self.with_note(execution));
+        let result = result.map(|execution| self.with_note(execution, sandbox.as_ref()));
         if sandbox.is_some() {
             self.report_progress(format!("Cleaning up {backend_name} sandbox"))
                 .await;
@@ -718,14 +778,29 @@ impl AgentBox {
             .await
     }
 
-    fn with_note(&self, mut execution: ExecutionResult) -> ExecutionResult {
+    fn with_note(
+        &self,
+        mut execution: ExecutionResult,
+        sandbox: Option<&SandboxHandle>,
+    ) -> ExecutionResult {
         execution.sandbox_note = backend::note(&self.config);
+        if sandbox.is_some_and(|sandbox| sandbox.database.is_some()) {
+            execution.sandbox_note = Some(match execution.sandbox_note {
+                Some(note) => format!("{note}; {}", neon::NOTE),
+                None => neon::NOTE.into(),
+            });
+        }
         execution
     }
 
     /// Starts a sandbox that lives for at most `task_seconds`.
     async fn launch(&self, image: &str, task_seconds: u64) -> Result<SandboxHandle> {
         self.network.validate()?;
+        ensure!(
+            !self.database || self.network.is_open(),
+            "a Neon database needs network \"open\"; this run uses {}",
+            self.network.describe()
+        );
         self.config.policy.check_network(&self.network)?;
         // Before any paid sandbox starts; fails closed when spend cannot be checked.
         crate::audit_log::check_budget(&self.config)?;
@@ -814,26 +889,25 @@ impl AgentBox {
             if let Some(sender) = early.take() {
                 let execution = self.priced(execution.clone(), start);
                 let _ = sender.send(Ok((execution.clone(), network_locked)));
-                let cleanup =
-                    tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
+                let cleanup = tokio::time::timeout(CLEANUP_TIMEOUT, self.cleanup(sandbox)).await;
                 if !matches!(cleanup, Ok(Ok(()))) {
-                    eprintln!("airgap: {CLEANUP_WARNING}");
+                    eprintln!("airgap: {}", cleanup_warning(sandbox));
                 }
                 return Ok(execution);
             }
         }
         // Explicit awaited cleanup, including failures. Drop cannot await network IO.
-        let cleanup = tokio::time::timeout(Duration::from_secs(30), self.cleanup(sandbox)).await;
+        let cleanup = tokio::time::timeout(CLEANUP_TIMEOUT, self.cleanup(sandbox)).await;
         let cleanup_failed = !matches!(cleanup, Ok(Ok(())));
         match result {
             Ok(result) => {
                 let mut result = self.priced(result, start);
                 if cleanup_failed {
-                    result.cleanup_warning = Some(CLEANUP_WARNING.into());
+                    result.cleanup_warning = Some(cleanup_warning(sandbox));
                 }
                 Ok(result)
             }
-            Err(error) if cleanup_failed => Err(error.context(CLEANUP_WARNING)),
+            Err(error) if cleanup_failed => Err(error.context(cleanup_warning(sandbox))),
             Err(error) => Err(error),
         }
     }
@@ -849,12 +923,32 @@ impl AgentBox {
             Backend::AgentBox => return self.gmi_execute(&sandbox.id, command, seconds).await,
             _ => backend::execute(&self.client, &self.config, sandbox, command, seconds).await?,
         };
+        self.checked(raw, start)
+    }
+
+    fn checked(&self, raw: RawOutput, start: Instant) -> Result<ExecutionResult> {
         // Scan before redaction, which can rewrite a high-entropy token.
         self.scan_output(
             &String::from_utf8_lossy(&raw.stdout),
             &String::from_utf8_lossy(&raw.stderr),
         )?;
         Ok(self.finish(raw, start))
+    }
+
+    /// Uploads and unpacks `archive` on GMI AgentBox. Other backends return it, and the next
+    /// command carries it in its own upload and unpacks it first.
+    async fn stage_workspace(
+        &self,
+        sandbox: &SandboxHandle,
+        archive: Vec<u8>,
+    ) -> Result<Option<Vec<u8>>> {
+        if self.config.backend != Backend::AgentBox {
+            return Ok(Some(archive));
+        }
+        self.upload(sandbox, archive).await?;
+        let extract = self.execute(sandbox, WORKSPACE_SETUP.into(), 30).await?;
+        ensure!(extract.exit_code == 0, "remote workspace extraction failed");
+        Ok(None)
     }
 
     /// Runs `command` and returns raw, unredacted output bytes. Callers that decode structured
@@ -875,23 +969,44 @@ impl AgentBox {
         }
     }
 
+    /// `workspace` is a packed workspace from `stage_workspace` to unpack before `command`.
     async fn execute_in_workspace(
         &self,
         sandbox: &SandboxHandle,
         command: &str,
         seconds: u64,
+        workspace: Option<Vec<u8>>,
     ) -> Result<ExecutionResult> {
-        self.run_archived(sandbox, "airgap-cmd", workspace_script(command), seconds)
-            .await
+        let mut script = workspace_script(command);
+        if let Some(database) = &sandbox.database {
+            script = format!(
+                "export DATABASE_URL={}\n{script}",
+                shell_quote(&database.url)
+            );
+        }
+        if workspace.is_some() {
+            script = unpack_then(&script);
+        }
+        let result = self
+            .run_archived(sandbox, "airgap-cmd", script, seconds, workspace)
+            .await?;
+        ensure!(
+            !unpack_failed(&result),
+            "remote workspace extraction failed on {}",
+            self.config.backend.name()
+        );
+        Ok(result)
     }
 
-    /// Uploads `script` as `/tmp/<name>.sh` inside a gzip archive and runs it.
+    /// Uploads `script` as `/tmp/<name>.sh` inside a gzip archive, with `workspace` beside it
+    /// as `/tmp/airgap-input.tar.gz` when given, and runs it.
     async fn run_archived(
         &self,
         sandbox: &SandboxHandle,
         name: &str,
         script: String,
         seconds: u64,
+        workspace: Option<Vec<u8>>,
     ) -> Result<ExecutionResult> {
         let detached =
             self.config.backend == Backend::AgentBox && seconds > GMI_EXECUTION_LIMIT_SECS;
@@ -908,12 +1023,18 @@ impl AgentBox {
         if detached {
             files.extend(detached_scripts(name));
         }
+        let bundle = pack_bundle(&files, workspace.as_deref())?;
+        if self.config.backend != Backend::AgentBox {
+            let start = Instant::now();
+            let raw = self.upload_and_run(sandbox, name, bundle, seconds).await?;
+            return self.checked(raw, start);
+        }
         self.upload_bytes(
             sandbox,
             &format!("/tmp/{name}.tar.gz"),
             &format!("{name}.tar.gz"),
             "application/gzip",
-            pack_files(&files)?,
+            bundle,
         )
         .await?;
         if !detached {
@@ -926,6 +1047,29 @@ impl AgentBox {
                 .await;
         }
         self.gmi_detached(&sandbox.id, name, seconds).await
+    }
+
+    /// Uploads `bundle` as `/tmp/<name>.tar.gz` and runs `/tmp/<name>.sh` from it, on any
+    /// backend but GMI AgentBox.
+    async fn upload_and_run(
+        &self,
+        sandbox: &SandboxHandle,
+        name: &str,
+        bundle: Vec<u8>,
+        seconds: u64,
+    ) -> Result<RawOutput> {
+        backend::upload_and_execute(
+            &self.client,
+            &self.config,
+            sandbox,
+            &format!("/tmp/{name}.tar.gz"),
+            &format!("{name}.tar.gz"),
+            "application/gzip",
+            bundle,
+            format!("tar -xzf /tmp/{name}.tar.gz -C /tmp && sh /tmp/{name}.sh"),
+            seconds,
+        )
+        .await
     }
 
     /// Uploads `script` as `/tmp/<name>.sh` and runs it without pre-redacting stdout/stderr.
@@ -944,6 +1088,11 @@ impl AgentBox {
             script
         };
         let files = Files::from([(format!("{name}.sh"), script)]);
+        if self.config.backend != Backend::AgentBox {
+            return self
+                .upload_and_run(sandbox, name, pack_files(&files)?, seconds)
+                .await;
+        }
         self.upload_bytes(
             sandbox,
             &format!("/tmp/{name}.tar.gz"),
@@ -1132,6 +1281,7 @@ impl AgentBox {
             &self.config.instabox_key,
             &self.config.maas_key,
             &self.config.github_token,
+            &self.config.neon_key,
         ]
         .into_iter()
         .flatten()
@@ -1174,15 +1324,25 @@ impl AgentBox {
         )
     }
 
-    /// Deletes only the ephemeral task; the deployment template stays warm for reuse.
+    /// Deletes the ephemeral task and its database; the deployment template stays warm for reuse.
     async fn cleanup(&self, sandbox: Option<&SandboxHandle>) -> Result<()> {
         let Some(sandbox) = sandbox else {
             return Ok(());
         };
-        match self.config.backend {
-            Backend::AgentBox => self.delete(&format!("/tasks/{}", sandbox.id)).await,
-            _ => backend::delete(&self.client, &self.config, sandbox).await,
-        }
+        let delete_sandbox = async {
+            match self.config.backend {
+                Backend::AgentBox => self.delete(&format!("/tasks/{}", sandbox.id)).await,
+                _ => backend::delete(&self.client, &self.config, sandbox).await,
+            }
+        };
+        let delete_database = async {
+            match &sandbox.database {
+                Some(database) => neon::delete(&self.client, &self.config, database).await,
+                None => Ok(()),
+            }
+        };
+        let (sandbox, database) = tokio::join!(delete_sandbox, delete_database);
+        sandbox.and(database)
     }
 
     async fn delete(&self, path: &str) -> Result<()> {

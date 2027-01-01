@@ -165,6 +165,7 @@ fn sandbox_request(repeat: Option<u8>, seed: Option<u32>) -> SandboxRequest {
         replay: None,
         setup_command: None,
         lock_network_after_setup: None,
+        database: None,
     }
 }
 
@@ -541,6 +542,7 @@ async fn sandbox_run_with_replay_issues_a_token_for_a_discovered_source() {
         replay: Some(true),
         setup_command: None,
         lock_network_after_setup: None,
+        database: None,
     };
     let previous = std::env::current_dir().unwrap();
     std::env::set_current_dir(temp.path()).unwrap();

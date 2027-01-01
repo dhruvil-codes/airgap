@@ -68,11 +68,25 @@ staged=$(mktemp "$install_dir/.airgap.XXXXXXXX")
 install -m 755 "$tmpdir/airgap" "$staged"
 mv -f "$staged" "$install_dir/airgap"
 staged=''
-if [[ ":$PATH:" != *":$install_dir:"* && "${AIRGAP_NO_PATH_UPDATE:-0}" != 1 ]]; then
+repaired=0
+# Earlier installers created ~/.bash_profile, which makes bash login shells skip ~/.profile.
+if [[ "${AIRGAP_NO_PATH_UPDATE:-0}" != 1 && -e "$HOME/.profile" && -f "$HOME/.bash_profile" && ! -L "$HOME/.bash_profile" ]] \
+  && grep -q '# airgap installer$' "$HOME/.bash_profile" \
+  && ! grep -Evq '^(export PATH=.*# airgap installer)?$' "$HOME/.bash_profile"; then
+  rm -f -- "$HOME/.bash_profile"
+  repaired=1
+fi
+if [[ ( ":$PATH:" != *":$install_dir:"* || "$repaired" == 1 ) && "${AIRGAP_NO_PATH_UPDATE:-0}" != 1 ]]; then
   printf -v path_line 'export PATH=%q:"$PATH" # airgap installer' "$install_dir"
   case "${SHELL:-}" in
     */zsh) profiles=("$HOME/.zshrc") ;;
-    */bash) profiles=("$HOME/.bashrc" "$HOME/.bash_profile") ;;
+    */bash)
+      # A bash login shell reads only the first of these files that exists.
+      login="$HOME/.profile"
+      for candidate in "$HOME/.bash_profile" "$HOME/.bash_login"; do
+        if [[ -e "$candidate" || -L "$candidate" ]]; then login=$candidate; break; fi
+      done
+      profiles=("$HOME/.bashrc" "$login") ;;
     *) profiles=("$HOME/.profile") ;;
   esac
   for profile in "${profiles[@]}"; do

@@ -78,11 +78,12 @@ const CONFIG_EXTENSIONS: [&str; 9] = [
     "properties",
     "env",
 ];
-const PATTERN_KINDS: [&str; 5] = [
+const PATTERN_KINDS: [&str; 6] = [
     "private key",
     "AWS access key",
     "GitHub token",
     "API token",
+    "Neon credential",
     "JWT",
 ];
 

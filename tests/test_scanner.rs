@@ -425,6 +425,108 @@ fn pr_target_parsing_rejects_non_github_and_traversal() {
     assert!(script.contains("https://cache.example.com"));
 }
 
+#[test]
+fn pr_script_installs_python_test_groups_extras_and_pytest() {
+    let script = pr_script_for(&["src/itsdangerous/signer.py", "tests/test_signer.py"]);
+    let install = script
+        .find("elif [ ! -f Cargo.toml ] && [ -f pyproject.toml ]")
+        .expect("python install branch");
+    let run = script.find("exec pytest").unwrap();
+    assert!(install < run);
+    let block = &script[install..run];
+    // PEP 735 groups and project extras named test/tests/testing/dev are read with tomllib.
+    assert!(block.contains("dependency-groups"));
+    assert!(block.contains("include-group"));
+    assert!(block.contains("optional-dependencies"));
+    assert!(block.contains("(\"test\", \"tests\", \"testing\", \"dev\")"));
+    assert!(block.contains("-r /root/tmp/airgap-py-groups.txt"));
+    assert!(block.contains("--only-binary=:all:"));
+
+    use airgap::tools::pr::{build_pr_script, PrTarget};
+    let target = PrTarget {
+        owner: "o".into(),
+        repo: "r".into(),
+        number: 7,
+    };
+    let allowed = build_pr_script(
+        &target,
+        "0123456789abcdef0123456789abcdef01234567",
+        &[],
+        None,
+        None,
+        None,
+        true,
+        None,
+    );
+    assert!(allowed.contains("dependency-groups"));
+    assert!(!allowed.contains("--only-binary"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn default_python_setup_installs_test_dependencies_without_building_the_project() {
+    use std::{fs, process::Command};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("pyproject.toml"),
+        r#"[project]
+name = "sample"
+dependencies = ["click>=8"]
+[project.optional-dependencies]
+tests = ["coverage"]
+docs = ["sphinx"]
+[dependency-groups]
+dev = [{include-group = "shared"}, "ruff"]
+shared = ["pytest>=8"]
+"#,
+    )
+    .unwrap();
+    let script = pr_script_for(&["tests/test_sample.py"]);
+    let setup = script
+        .split_once("elif [ ! -f Cargo.toml ]")
+        .unwrap()
+        .1
+        .split_once("\nfi\n")
+        .unwrap()
+        .0
+        .replace("/root/tmp", root.to_str().unwrap());
+    let output = Command::new("sh")
+        .arg("-ec")
+        .arg(format!(
+            r#"
+python3() {{
+  case "$*" in
+    *"-m pip "*) echo "$*" >> pip-args; return 0 ;;
+    *"-m pytest "*) return 0 ;;
+    *) command python3 "$@" ;;
+  esac
+}}
+if [ ! -f Cargo.toml ]{setup}
+fi"#
+        ))
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let args = fs::read_to_string(root.join("pip-args")).unwrap();
+    assert!(
+        args.lines().all(|line| line.contains("--only-binary=:all:")
+            && !line.contains(" -e ")
+            && !line.contains(" .")),
+        "{args}"
+    );
+    let deps = fs::read_to_string(root.join("airgap-py-groups.txt")).unwrap();
+    for requirement in ["pytest>=8", "ruff", "coverage", "click>=8"] {
+        assert!(deps.lines().any(|line| line == requirement), "{deps}");
+    }
+    assert!(!deps.contains("sphinx"));
+}
+
 fn pr_script_for(files: &[&str]) -> String {
     use airgap::tools::pr::{build_pr_script, PrTarget};
 
