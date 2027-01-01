@@ -71,7 +71,7 @@ esac
             "airgap-v{}-{arch}-{target}.tar.gz",
             env!("CARGO_PKG_VERSION")
         );
-        let run = |mode: &str| {
+        let run_in = |mode: &str, home: &str, skip_path: &str| {
             Command::new("/bin/bash")
                 .arg(format!("{}/scripts/install.sh", env!("CARGO_MANIFEST_DIR")))
                 .current_dir(root)
@@ -84,11 +84,11 @@ esac
                         std::env::var("PATH").unwrap_or_default()
                     ),
                 )
-                .env("HOME", root.join("home"))
+                .env("HOME", root.join(home))
                 .env("SHELL", "/bin/bash")
                 .env("TMPDIR", root)
                 .env("AIRGAP_INSTALL_DIR", root.join("bin"))
-                .env("AIRGAP_NO_PATH_UPDATE", "1")
+                .env("AIRGAP_NO_PATH_UPDATE", skip_path)
                 .env("AIRGAP_TEST_MODE", mode)
                 .env("AIRGAP_TEST_TAG", format!("v{}", env!("CARGO_PKG_VERSION")))
                 .env("AIRGAP_TEST_RECORD", root.join("record"))
@@ -96,6 +96,7 @@ esac
                 .output()
                 .unwrap()
         };
+        let run = |mode: &str| run_in(mode, "home", "1");
         fs::write(root.join("bin/airgap"), "existing-install").unwrap();
         assert!(!run("missing").status.success());
         fixture(&root.join("archive.tar.gz"), false);
@@ -129,6 +130,61 @@ esac
             fs::read_to_string(root.join("record")).unwrap(),
             "setup\nsetup\n"
         );
+
+        // A bash login shell must keep reading the profile the user already had.
+        let line = format!(
+            "\nexport PATH={}:\"$PATH\" # airgap installer\n",
+            root.join("bin").display()
+        );
+        for (name, existing, login) in [
+            ("clean", &[][..], ".profile"),
+            ("debian", &[(".profile", "export MINE=1\n")][..], ".profile"),
+            (
+                "own",
+                &[(".profile", "a=1\n"), (".bash_profile", "export MINE=1\n")][..],
+                ".bash_profile",
+            ),
+            (
+                "login",
+                &[(".bash_login", "export MINE=1\n")][..],
+                ".bash_login",
+            ),
+            (
+                "older-install",
+                &[(".profile", "export MINE=1\n"), (".bash_profile", &line)][..],
+                ".profile",
+            ),
+        ] {
+            let home = root.join(name);
+            fs::create_dir(&home).unwrap();
+            for (file, text) in existing {
+                fs::write(home.join(file), text).unwrap();
+            }
+            for _ in 0..2 {
+                assert!(run_in("good", name, "0").status.success(), "{name}");
+            }
+            let shell = Command::new("/bin/bash")
+                .args(["-lc", "echo \"$MINE:$(command -v airgap)\""])
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .unwrap();
+            let seen = String::from_utf8_lossy(&shell.stdout).trim().to_string();
+            let mine = if name == "clean" { "" } else { "1" };
+            assert_eq!(
+                seen,
+                format!("{mine}:{}", root.join("bin/airgap").display()),
+                "{name}"
+            );
+            let text = fs::read_to_string(home.join(login)).unwrap();
+            assert_eq!(text.matches("# airgap installer").count(), 1, "{name}");
+            assert_eq!(
+                home.join(".bash_profile").exists(),
+                login == ".bash_profile",
+                "{name}"
+            );
+        }
         let installed = fs::read(root.join("bin/airgap")).unwrap();
         fixture(&root.join("archive.tar.gz"), true);
         let hash = Sha256::digest(fs::read(root.join("archive.tar.gz")).unwrap());

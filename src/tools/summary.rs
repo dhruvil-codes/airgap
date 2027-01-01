@@ -309,6 +309,7 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
     let verdict = match status_str {
         "verified" => "✅ VERIFIED",
         "blocked" => "🚨 BLOCKED",
+        "unconfirmed" => "⚠️ NOT CONFIRMED",
         _ => "❌ FAILED",
     };
     let duration_ms = value["duration_ms"].as_u64().unwrap_or(elapsed_ms);
@@ -385,7 +386,7 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
             None => format!(
                 "Command: {}",
                 if value["command_passed"].as_bool() == Some(true) {
-                    "exited 0 (custom command)"
+                    "exited 0 (no recognized test summary)"
                 } else {
                     "failed (no recognized test summary)"
                 }
@@ -409,6 +410,18 @@ fn pr_verify_summary(instance_type: &str, value: &serde_json::Value, elapsed_ms:
                 card.output(&tail, None);
             }
             failure_line(&mut card, value);
+            if let Some(reason) = value["failure_reason"].as_str() {
+                card.bullet(reason);
+            }
+            let base = &value["base_comparison"];
+            if let (Some(sha), Some(base_status)) =
+                (base["base_sha"].as_str(), base["status"].as_str())
+            {
+                card.text(&format!(
+                    "BASE      {} {base_status} with the same command",
+                    &sha[..sha.len().min(7)]
+                ));
+            }
         }
         card.cleanup_warning(execution);
     }

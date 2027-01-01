@@ -4139,6 +4139,47 @@ a:hover > .star-ic {
 .doc-table td :is(code) {
   white-space: nowrap;
 }
+.doc-table th button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: -10px -14px;
+  padding: 10px 14px;
+  border: 0;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.doc-table th button:hover,
+.doc-table th[aria-sort] button {
+  color: var(--ink);
+}
+.doc-table th button:focus-visible {
+  outline-offset: -3px;
+}
+.doc-table th button svg {
+  flex: none;
+  opacity: 0.6;
+}
+.scripts-table td {
+  font-variant-numeric: tabular-nums;
+}
+.scripts-table :is(th, td):not(:last-child) {
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .scripts-table :is(th, td):last-child {
+    white-space: nowrap;
+  }
+}
+.prose .scripts-tool h3 {
+  margin-top: 40px;
+  scroll-margin-top: 96px;
+}
 .prose ul.doc-links {
   list-style: none;
   padding-left: 0;

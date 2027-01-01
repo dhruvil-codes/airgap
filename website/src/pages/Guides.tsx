@@ -127,27 +127,31 @@ export function GuideDetailPage({ slug }: { slug: string }) {
       <PageHero badge={group?.title ?? "Guide"} title={guide.title} lead={guide.summary} back />
       <Body>
         <div className="gd-detail">
-          <div className="gd-cover gd-cover--hero">
-            <span className="gd-fig" aria-hidden="true">
-              {fig(slug)}
-            </span>
-            <GuideCover slug={slug} idp={`${slug}-hero`} />
-          </div>
-          <div className="gd-install" aria-label="Quick install">
-            <span className="gd-install-cmd">
-              <span aria-hidden="true">$</span>
-              <code>{INSTALL[0].command}</code>
-              <CopyButton value={INSTALL[0].command} label="Copy install command" />
-            </span>
-            <span className="gd-install-actions">
-              <a className="btn btn--ghost btn--sm" href={at("/pricing")}>
-                Pricing ($0)
-              </a>
-              <a className="btn btn--ink btn--sm" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
-                <GithubIcon size={14} /> GitHub
-              </a>
-            </span>
-          </div>
+          {!guide.tool && (
+            <>
+              <div className="gd-cover gd-cover--hero">
+                <span className="gd-fig" aria-hidden="true">
+                  {fig(slug)}
+                </span>
+                <GuideCover slug={slug} idp={`${slug}-hero`} />
+              </div>
+              <div className="gd-install" aria-label="Quick install">
+                <span className="gd-install-cmd">
+                  <span aria-hidden="true">$</span>
+                  <code>{INSTALL[0].command}</code>
+                  <CopyButton value={INSTALL[0].command} label="Copy install command" />
+                </span>
+                <span className="gd-install-actions">
+                  <a className="btn btn--ghost btn--sm" href={at("/pricing")}>
+                    Pricing ($0)
+                  </a>
+                  <a className="btn btn--ink btn--sm" href={LINKS.repo} target="_blank" rel="noopener noreferrer">
+                    <GithubIcon size={14} /> GitHub
+                  </a>
+                </span>
+              </div>
+            </>
+          )}
           <article className="prose gd-prose">
             <section className="prose-sec" id={slug}>
               <h2 className="sr-only">{guide.title}</h2>

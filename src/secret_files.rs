@@ -1,6 +1,7 @@
 //! Host files that hold credentials. Agent hooks deny tool calls and shell commands that would
 //! read them, so their contents never reach the model or the session transcript.
 
+use crate::shell::{self, Command};
 use serde_json::Value;
 
 /// Set to `1` in the agent's environment to let the hooks read secret files.
@@ -84,12 +85,26 @@ const READERS: &[&str] = &[
     "tar",
     "gzip",
     "7z",
+    "rev",
+    "fold",
+    "fmt",
+    "paste",
+    "column",
+    "split",
+    "iconv",
+    "perl",
+    "vi",
+    "vim",
+    "nvim",
+    "view",
+    "nano",
+    "emacs",
+    "ed",
+    "ex",
 ];
 
 /// Programs whose last path argument is a destination, which may be a secret file name.
 const COPIERS: &[&str] = &["cp", "copy", "copy-item", "scp", "rsync", "install"];
-
-const SEPARATORS: [char; 9] = ['\n', ';', '|', '&', '`', '(', ')', '{', '}'];
 
 /// The secret file a pre-tool event would read, if any. `home` is the user's home directory.
 pub fn denied_read(event: &Value, home: Option<&str>) -> Option<String> {
@@ -138,6 +153,15 @@ pub fn is_secret_dir(raw: &str) -> bool {
 
 /// The deny reason for a read of `path`, which names only the file's base name.
 pub fn reason(path: &str, client: &str) -> String {
+    if matches!(
+        path,
+        "the full environment" | "credentials across the working tree"
+    ) {
+        return format!("airgap blocked reading {path}: this can expose secrets in the session transcript. Ask for a specific non-secret variable or narrow the search to source files. For logs, use airgap_redact_secrets before sharing. If the user explicitly wants this read, ask them to restart {client} with {ALLOW_VAR}=1.");
+    }
+    if path == shell::TOO_DEEP {
+        return "airgap blocked this command: the nested commands are too deep to check. Run the inner command without the extra layers.".into();
+    }
     let name = path
         .replace('\\', "/")
         .rsplit('/')
@@ -195,6 +219,7 @@ pub fn is_secret_path(raw: &str, home: Option<&str>) -> bool {
     }
     if (parent == Some(".docker") && name == "config.json")
         || (parent == Some(".kube") && name == "config")
+        || (parent == Some("gh") && name == "hosts.yml")
     {
         return true;
     }
@@ -232,70 +257,361 @@ fn in_home(dir: &str, home: Option<&str>) -> bool {
 
 /// The first secret path a shell command reads, prints, copies or uploads.
 pub fn command_reads(command: &str, home: Option<&str>) -> Option<String> {
-    command
-        .split(SEPARATORS)
-        .find_map(|segment| segment_reads(segment, home))
+    list_reads(&shell::parse(command), home, 0)
 }
 
-fn segment_reads(segment: &str, home: Option<&str>) -> Option<String> {
-    let words: Vec<&str> = segment
-        .split_whitespace()
-        .map(|word| word.trim_matches(['"', '\'']))
-        .filter(|word| !word.is_empty())
-        .collect();
-    // `< .env` feeds the file to any program.
-    for (index, word) in words.iter().enumerate() {
-        let target = match word.strip_prefix('<') {
-            Some("") => words.get(index + 1).copied(),
-            Some(rest) if !rest.starts_with('<') => Some(rest),
-            _ => None,
+fn list_reads(commands: &[Command], home: Option<&str>, depth: usize) -> Option<String> {
+    let mut sourced = None;
+    let mut piped_path = None;
+    let secret = |path: &str| is_secret_path(path, home) || is_dotfile_glob(path);
+    for command in commands {
+        if command.depth_exceeded {
+            return Some(shell::TOO_DEEP.into());
+        }
+        if let Some(path) = list_reads(&command.nested, home, depth)
+            .or_else(|| command.reads.iter().find(|s| secret(s)).cloned())
+        {
+            return Some(path);
+        }
+        if !command.piped {
+            piped_path = None;
+        }
+        let Some(first) = command.words.first() else {
+            continue;
         };
-        if let Some(target) = target.filter(|target| is_secret_path(target, home)) {
-            return Some(target.to_string());
+        let first = shell::program(first);
+        let words = shell::unwrap(&command.words);
+        let Some((program, rest)) = words.split_first() else {
+            continue;
+        };
+        let program = shell::program(program);
+        let prints = match program.as_str() {
+            "env" => !rest.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "-i" | "-" | "--ignore-environment" | "--help" | "--version"
+                )
+            }),
+            "printenv" => rest
+                .iter()
+                .all(|w| matches!(w.as_str(), "-0" | "--null" | "--")),
+            "set" | "export" => rest.is_empty() || (program == "export" && rest == ["-p"]),
+            "declare" => rest == ["-p"],
+            "get-childitem" | "gci" | "dir" | "ls" => rest.iter().any(|arg| {
+                arg.trim_end_matches(['/', '\\', '*'])
+                    .eq_ignore_ascii_case("env:")
+            }),
+            _ => false,
+        };
+        if prints || (program == "printenv" && sourced.is_some()) {
+            return sourced.or_else(|| Some("the full environment".into()));
+        }
+        let named = || rest.iter().find(|w| secret(w)).cloned();
+        match program.as_str() {
+            "source" | "." => sourced = sourced.or_else(named),
+            "find" | "fd" => {
+                piped_path = named();
+                for (at, flag) in rest.iter().enumerate() {
+                    if matches!(
+                        flag.as_str(),
+                        "-exec" | "-execdir" | "-ok" | "-x" | "--exec"
+                    ) && shell::unwrap(&rest[at + 1..])
+                        .first()
+                        .is_some_and(|w| READERS.contains(&shell::program(w).as_str()))
+                        && piped_path.is_some()
+                    {
+                        return piped_path;
+                    }
+                }
+            }
+            _ if first == "xargs"
+                && READERS.contains(&program.as_str())
+                && piped_path.is_some() =>
+            {
+                return piped_path
+            }
+            _ => {}
+        }
+        if let Some(path) = segment_reads(command, &program, rest, home, depth) {
+            return Some(path);
         }
     }
-    let start = words.iter().position(|word| !is_prefix_word(word))?;
-    let program = program(words[start]);
-    let rest = &words[start + 1..];
-    if matches!(
-        program.as_str(),
-        "bash" | "sh" | "zsh" | "dash" | "pwsh" | "powershell" | "cmd"
-    ) {
-        let at = rest.iter().position(|word| {
-            matches!(
-                word.to_ascii_lowercase().as_str(),
-                "-c" | "-lc" | "-command" | "/c"
-            )
-        })?;
-        return command_reads(&rest[at + 1..].join(" "), home);
+    None
+}
+
+fn segment_reads(
+    command: &Command,
+    program: &str,
+    rest: &[String],
+    home: Option<&str>,
+    depth: usize,
+) -> Option<String> {
+    let secret = |path: &str| is_secret_path(path, home) || is_dotfile_glob(path);
+    let has = |options: &[&str]| rest.iter().any(|word| options.contains(&word.as_str()));
+    match program {
+        _ if shell::is_shell(program) => {
+            return shell::inspect_script(command, program, rest, |text| {
+                if depth >= shell::MAX_NESTING {
+                    return Some(shell::TOO_DEEP.into());
+                }
+                list_reads(&shell::parse(text), home, depth + 1)
+            });
+        }
+        "git" => {
+            let mut args = rest.iter().map(String::as_str);
+            let sub = loop {
+                match args.next()? {
+                    "-c" | "-C" | "--git-dir" | "--work-tree" => {
+                        args.next();
+                    }
+                    arg if arg.starts_with('-') => {}
+                    arg => break arg,
+                }
+            };
+            let contents = matches!(
+                sub,
+                "show" | "cat-file" | "blame" | "annotate" | "diff" | "grep"
+            ) || (sub == "log" && has(&["-p", "-u", "--patch"]));
+            if contents
+                && (!has(&["--stat", "--name-only", "--name-status"]) || has(&["-p", "--patch"]))
+            {
+                return args
+                    .find(|word| secret(word.rsplit(':').next().unwrap_or(word)))
+                    .map(str::to_owned);
+            }
+        }
+        "security"
+            if has(&["find-generic-password", "find-internet-password"]) && has(&["-w", "-g"]) =>
+        {
+            return Some("Keychain".into())
+        }
+        "gh" if rest.first().is_some_and(|arg| arg == "auth")
+            && rest.get(1).is_some_and(|arg| arg == "token") =>
+        {
+            return Some("hosts.yml".into())
+        }
+        "docker" | "podman" if has(&["env", "printenv"]) => {
+            for (at, arg) in rest.iter().enumerate() {
+                let path = if arg == "--env-file" {
+                    rest.get(at + 1).map(String::as_str)
+                } else {
+                    arg.strip_prefix("--env-file=")
+                };
+                if let Some(path) = path.filter(|path| secret(path)) {
+                    return Some(path.to_owned());
+                }
+            }
+        }
+        _ if program.starts_with("python")
+            || matches!(
+                program,
+                "node" | "ruby" | "php" | "deno" | "bun" | "py" | "perl"
+            ) =>
+        {
+            let code = rest
+                .windows(2)
+                .filter(|pair| {
+                    matches!(
+                        pair[0].as_str(),
+                        "-c" | "-e" | "-p" | "-pe" | "-r" | "--eval" | "--print" | "eval"
+                    )
+                })
+                .map(|pair| &pair[1]);
+            for text in command.stdin.iter().chain(code) {
+                let compact = text.replace(' ', "");
+                let write_only = [",'w'", ",\"w\"", ",'a'", ",\"a\"", ",'x'", ",\"x\""]
+                    .iter()
+                    .any(|mode| compact.contains(mode));
+                if text.contains("read") || (text.contains("open(") && !write_only) {
+                    if let Some(path) = text.split(['\'', '"', '`']).find(|s| secret(s)) {
+                        return Some(path.to_owned());
+                    }
+                }
+            }
+        }
+        _ => {}
     }
-    if !READERS.contains(&program.as_str()) {
+    let reader = READERS.contains(&program);
+    if reader || program.contains("]::read") {
+        if let Some(path) = command
+            .nested
+            .iter()
+            .flat_map(|nested| &nested.words)
+            .find(|word| secret(word))
+        {
+            return Some(path.clone());
+        }
+    }
+    if !reader {
         return None;
     }
-    let mut args = Vec::new();
-    let mut skip_next = false;
-    for word in rest {
-        if std::mem::take(&mut skip_next) {
-            continue;
-        }
-        // Output redirection names a file the command writes, not one it reads.
-        let redirect = word.trim_start_matches(['1', '2', '&']);
-        if let Some(target) = redirect.strip_prefix('>') {
-            skip_next = target.trim_start_matches('>').is_empty();
-            continue;
-        }
-        args.push(argument_path(word));
+    let files = file_arguments(program, rest);
+    if broad_credential_search(program, rest, &files) {
+        return Some("credentials across the working tree".into());
     }
-    if COPIERS.contains(&program.as_str()) {
-        let operands = args.iter().filter(|arg| !arg.starts_with('-')).count();
-        if operands > 1 {
-            let last = args.iter().rposition(|arg| !arg.starts_with('-'))?;
+    files
+        .into_iter()
+        .find(|arg| secret(arg) || is_secret_dir(arg))
+        .map(str::to_owned)
+}
+
+fn broad_credential_search(program: &str, rest: &[String], files: &[&str]) -> bool {
+    let recursive = match program {
+        "grep" | "egrep" | "fgrep" => rest.iter().any(|w| {
+            matches!(w.as_str(), "--recursive" | "--dereference-recursive")
+                || (w.starts_with('-') && !w.starts_with("--") && w.contains(['r', 'R']))
+        }),
+        "rg" => rest
+            .iter()
+            .any(|w| matches!(w.as_str(), "--hidden" | "-uu" | "-uuu")),
+        _ => false,
+    };
+    if !recursive
+        || rest.iter().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--exclude=.env" | "--exclude=.env*" | "!.env" | "!.env*"
+            )
+        })
+    {
+        return false;
+    }
+    let mut paths = files.iter().filter(|arg| !arg.starts_with('-')).peekable();
+    let root = paths.peek().is_none()
+        || paths.any(|path| matches!(*path, "." | "./" | ".\\" | "/" | "~" | "$PWD"));
+    root && rest.iter().any(|w| {
+        w.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| {
+            matches!(
+                part.to_ascii_lowercase().as_str(),
+                "key"
+                    | "apikey"
+                    | "token"
+                    | "secret"
+                    | "secrets"
+                    | "password"
+                    | "passwd"
+                    | "credentials"
+            )
+        })
+    })
+}
+
+fn file_arguments<'a>(program: &str, rest: &'a [String]) -> Vec<&'a str> {
+    let patterns = matches!(
+        program,
+        "grep" | "egrep" | "fgrep" | "rg" | "ag" | "findstr" | "sed" | "awk" | "gawk" | "jq" | "yq"
+    );
+    let mut pattern_left = patterns
+        && !rest.iter().any(|arg| {
+            matches!(arg.as_str(), "-e" | "--regexp" | "-f" | "--files")
+                || arg.starts_with("--regexp=")
+                || arg.starts_with("-e")
+                || (program == "sed" && arg.starts_with('-') && arg.ends_with('e'))
+                || pattern_file(program, arg).is_some()
+        });
+    let searcher = matches!(program, "grep" | "egrep" | "fgrep" | "rg" | "ag");
+    let mut args = Vec::new();
+    let mut words = rest.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        if let Some(file) = pattern_file(program, word) {
+            args.extend(if file.is_empty() {
+                words.next()
+            } else {
+                Some(file)
+            });
+            continue;
+        }
+        match word {
+            "--exclude" => {
+                words.next();
+            }
+            _ if word.starts_with("--exclude=") => {}
+            "-o" | "--output" if matches!(program, "curl" | "wget" | "http") => {
+                words.next();
+            }
+            "-O" if program == "wget" => {
+                words.next();
+            }
+            "-out" | "-keyout" if program == "openssl" => {
+                words.next();
+            }
+            "-e" | "--regexp" if patterns => {
+                words.next();
+            }
+            // Line counts and limits, such as `-m 1` or `--context=2`, are not paths.
+            _ if searcher && takes_count(word) => {
+                if let Some(value) = words.next().filter(|value| !is_count(value)) {
+                    args.push(argument_path(value));
+                }
+            }
+            _ if searcher
+                && word.starts_with('-')
+                && word
+                    .split_once('=')
+                    .is_some_and(|(_, value)| is_count(value)) => {}
+            "-g" | "--glob" if pattern_left => args.extend(words.next().map(argument_path)),
+            _ if !word.starts_with('-') && std::mem::take(&mut pattern_left) => {}
+            _ => args.push(argument_path(word)),
+        }
+    }
+    if COPIERS.contains(&program) {
+        let mut operands = args
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, arg)| !arg.starts_with('-'));
+        if let (Some((last, _)), Some(_)) = (operands.next(), operands.next()) {
             args.remove(last);
         }
     }
-    args.into_iter()
-        .find(|arg| is_secret_path(arg, home) || is_secret_dir(arg))
-        .map(str::to_string)
+    args
+}
+
+/// The file an option that reads patterns or a program from a file names, such as
+/// `grep --file`, `jq --from-file` or `sed -nf`. Empty when the file is the next word.
+fn pattern_file<'a>(program: &str, word: &'a str) -> Option<&'a str> {
+    // Short options that take a value end a bundle of short options, so `f` after one of them
+    // is part of that value.
+    let (long, valued) = match program {
+        "grep" | "egrep" | "fgrep" => ("--file", Some("ABCDdem")),
+        "rg" => ("--file", Some("ABCEMTdegjmrt")),
+        "sed" => ("--file", Some("el")),
+        "awk" | "gawk" => ("--file", Some("Fev")),
+        "jq" => ("--from-file", Some("L")),
+        // yq's `-f` selects front-matter handling.
+        "yq" => ("--from-file", None),
+        _ => return None,
+    };
+    if let Some(value) = word.strip_prefix(long) {
+        return match value.strip_prefix('=') {
+            Some(file) => Some(file),
+            None => value.is_empty().then_some(""),
+        };
+    }
+    let flags = word
+        .strip_prefix('-')
+        .filter(|flags| !flags.starts_with('-'))?;
+    let valued = valued?;
+    let at = flags.find(|c: char| c == 'f' || valued.contains(c))?;
+    flags[at..].strip_prefix('f')
+}
+
+/// Short options and bundles of a search tool that end in a count: `-m`, `-C`, `-rA`.
+fn takes_count(word: &str) -> bool {
+    matches!(
+        word,
+        "--max-count" | "--context" | "--after-context" | "--before-context"
+    ) || (word.starts_with('-') && !word.starts_with("--") && word.ends_with(['A', 'B', 'C', 'm']))
+}
+
+fn is_count(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_dotfile_glob(raw: &str) -> bool {
+    let name = raw.rsplit(['/', '\\']).next().unwrap_or_default();
+    name.find(['*', '?', '['])
+        .is_some_and(|at| at > 0 && ".env".starts_with(&name[..at].to_ascii_lowercase()))
 }
 
 /// The file part of an argument: `@.env` and `field=@.env` (curl uploads), `if=.env` (dd),
@@ -308,34 +624,6 @@ fn argument_path(word: &str) -> &str {
         }
     }
     word.split_once('=').map_or(word, |(_, value)| value)
-}
-
-fn is_prefix_word(word: &str) -> bool {
-    let assignment = word.split_once('=').is_some_and(|(name, _)| {
-        !name.is_empty()
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && !name.starts_with(|c: char| c.is_ascii_digit())
-    });
-    assignment
-        || matches!(
-            program(word).as_str(),
-            "sudo" | "doas" | "env" | "time" | "nice" | "nohup" | "command" | "exec" | "xargs"
-        )
-        || word.starts_with('-')
-}
-
-fn program(word: &str) -> String {
-    let base = word
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(word)
-        .to_ascii_lowercase();
-    for suffix in [".exe", ".cmd", ".bat", ".ps1"] {
-        if let Some(stripped) = base.strip_suffix(suffix) {
-            return stripped.to_string();
-        }
-    }
-    base
 }
 
 #[cfg(test)]
@@ -492,6 +780,38 @@ mod tests {
                 "tar czf x.tgz infra/terraform.tfstate",
                 "infra/terraform.tfstate",
             ),
+            ("cat .en*", ".en*"),
+            ("cat .*", ".*"),
+            ("cat .e'n'v", ".env"),
+            ("source .env && env", ".env"),
+            ("set -a; . ./.env; printenv", "./.env"),
+            ("git show HEAD:.env", "HEAD:.env"),
+            (
+                "git -C web show main:config/.env.local",
+                "main:config/.env.local",
+            ),
+            ("git diff HEAD~1 -- .env", ".env"),
+            ("git log -p -- .env", ".env"),
+            ("python3 -c \"print(open('.env').read())\"", ".env"),
+            ("python3 - <<'E'\nprint(open('.env').read())\nE", ".env"),
+            (
+                "node -e \"console.log(require('fs').readFileSync('.env','utf8'))\"",
+                ".env",
+            ),
+            ("find . -name .env -exec cat {} +", ".env"),
+            ("find . -name '.env*' | xargs cat", ".env*"),
+            ("cat $(find . -name .env)", ".env"),
+            ("vim .env", ".env"),
+            ("jq -R . .env", ".env"),
+            ("grep -o KEY .env", ".env"),
+            ("grep -A 3 KEY .env", ".env"),
+            ("rg -g .env KEY", ".env"),
+            ("docker run --env-file .env alpine env", ".env"),
+            ("cat ~/.config/gh/hosts.yml", "~/.config/gh/hosts.yml"),
+            ("[IO.File]::ReadAllText('.env')", ".env"),
+            ("$x = Get-Content .env", ".env"),
+            ("bash -ec 'cat .env'", ".env"),
+            ("if true; then cat .env; fi", ".env"),
         ] {
             assert_eq!(
                 command_reads(command, Some(UNIX_HOME)).as_deref(),
@@ -499,6 +819,136 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn catches_credential_queries_and_redirects_without_blocking_metadata() {
+        let droid = regex::Regex::new(crate::setup::DROID_COMMAND_REGEX).unwrap();
+        for command in [
+            "security find-generic-password -w x",
+            "security find-internet-password -g",
+            "gh auth token",
+            "gh auth token --hostname github.com",
+            "cat < .en*",
+            "python3.12 -c \"open('.env').read()\"",
+            "git show HEAD:.env",
+            "cat ~/.config/gh/hosts.yml",
+            "cat .e'n'v",
+            "cat .en*",
+            "grep -e KEY .env",
+            "grep -nE 'password' .env",
+            "rg --glob .env KEY",
+            "sed -ne '1p' .env",
+            "cat $(echo .env)",
+            "jq -f .env",
+            "cat \"$(echo .env)\"",
+            "grep --file .env README.md",
+            "grep --file=.env README.md",
+            "grep -rf .env src",
+            "grep -if.env README.md",
+            "rg --file .env src",
+            "jq --from-file .env package.json",
+            "jq -rf .env package.json",
+            "sed -nf .env README.md",
+            "awk --file .env README.md",
+        ] {
+            assert!(command_reads(command, None).is_some(), "{command}");
+            assert!(droid.is_match(command), "{command}");
+        }
+        for command in [
+            "gh auth status",
+            "security find-generic-password -s example",
+            "git status -- .env",
+            "git commit -m 'show' -- .env",
+            "python3 -c \"open('.env', 'w').close()\"",
+            "echo \"$(date)\" > .env",
+            "cat .editor*",
+            "grep --file patterns.txt README.md",
+            "jq -rf filter.jq package.json",
+            "jq --from-file filter.jq package.json",
+        ] {
+            assert_eq!(command_reads(command, None), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn stops_environment_dumps_and_broad_credential_searches() {
+        let filter = regex::Regex::new(crate::setup::DROID_COMMAND_REGEX).unwrap();
+        for command in [
+            "env",
+            "env | sort",
+            "/usr/bin/env -0",
+            "sudo env",
+            "printenv",
+            "printenv --null",
+            "export -p",
+            "set",
+            "Get-ChildItem Env:",
+            "gci env:",
+            "grep -r KEY .",
+            "grep -Rn api_key ./",
+            "grep --recursive -e 'password|token' .",
+            "rg --hidden SECRET .",
+            "rg -uu -i token",
+            "grep -r PASSWORD . --exclude-dir=.git",
+            "rg --hidden -m 1 TOKEN",
+            "rg --hidden --max-count=1 token",
+            "rg --hidden -C 2 secret .",
+            "grep -r -C 2 KEY",
+            "grep -rm 1 password",
+            "grep -r --context 3 api_key",
+        ] {
+            assert!(command_reads(command, None).is_some(), "{command}");
+            assert!(filter.is_match(command), "{command}");
+        }
+        for command in [
+            "printenv PATH",
+            "Get-ChildItem Env:Path",
+            "env -i",
+            "env FOO=1 node server.js",
+            "set -e",
+            "export LANG=C",
+            "command -v env",
+            "env --version",
+            "printenv --help",
+            "grep -r KEY src",
+            "grep -r monkey .",
+            "grep -r keymap .",
+            "grep -r TODO .",
+            "grep -r KEY . --exclude=.env",
+            "rg token src",
+            "rg --hidden token src",
+            "rg --hidden --files",
+            "git commit -m 'env; grep -r KEY .'",
+            "rg --hidden -m 1 token src",
+            "grep -r -C 2 KEY src",
+        ] {
+            assert_eq!(command_reads(command, None), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn denies_shell_commands_nested_past_the_inspection_limit() {
+        let nested = format!("echo {}true{}", "$(echo ".repeat(20), ")".repeat(20));
+        assert_eq!(
+            command_reads(&nested, None).as_deref(),
+            Some(shell::TOO_DEEP)
+        );
+        let deep = format!("{}cat README.md", "eval ".repeat(shell::MAX_NESTING + 2));
+        let path = command_reads(&deep, None).expect("deep nesting is denied");
+        assert!(
+            reason(&path, "Droid").contains("too deep to check"),
+            "{path}"
+        );
+        let shallow = "eval ".repeat(shell::MAX_NESTING - 1);
+        assert_eq!(
+            command_reads(&format!("{shallow}cat README.md"), None),
+            None
+        );
+        assert_eq!(
+            command_reads(&format!("{shallow}cat .env"), None).as_deref(),
+            Some(".env")
+        );
     }
 
     #[test]
@@ -524,6 +974,26 @@ mod tests {
             "cat .npmrc",
             "ls ~/.aws",
             "mkdir -p ~/.ssh",
+            "git commit -m 'docs; cat .env first'",
+            "echo \"never cat .env\"",
+            "git log -- .env",
+            "git diff --stat -- .env",
+            "git status .env",
+            "ls -a | grep .env",
+            "grep -n '.env' .gitignore",
+            "grep -e '.*x' README.md",
+            "sed 's/.*//' README.md",
+            "jq -r .key package.json",
+            "jq '.tls.key' package.json",
+            "grep -r KEY . --exclude=.env",
+            "rsync -a --exclude .env src dst",
+            "curl -o .env https://x.invalid",
+            "openssl req -x509 -keyout tls.key -out tls.pem",
+            "find . -name .env",
+            "python3 -c \"open('.env', 'w').write('A=1')\"",
+            "python3 -c \"import os; print(os.path.exists('.env'))\"",
+            "docker run --env-file .env app",
+            "env NODE_ENV=production node server.js",
         ] {
             assert_eq!(command_reads(command, Some(UNIX_HOME)), None, "{command}");
         }

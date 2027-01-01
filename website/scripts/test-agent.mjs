@@ -374,6 +374,7 @@ await test("reproducible guides expose the experiment and observations to people
     ["npm-test-ignore-scripts", "npm-scripts"],
     ["git-worktrees-share-ports", "worktree-ports"],
     ["claude-code-sandbox", "claude-sandbox"],
+    ["what-install-scripts-change", "install-scripts"],
     ["stop-npm-postinstall-supply-chain-attacks-coding-agents", "npm-12-scripts"],
   ]) {
     const path = `/guides/${slug}`;

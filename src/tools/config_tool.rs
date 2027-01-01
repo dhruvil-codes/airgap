@@ -36,6 +36,7 @@ pub struct KeysPresent {
     pub vercel: bool,
     pub instabox: bool,
     pub github: bool,
+    pub neon: bool,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -86,6 +87,7 @@ pub fn check(
             vercel: config.vercel_token.is_some(),
             instabox: config.instabox_key.is_some(),
             github: config.github_token.is_some(),
+            neon: config.neon_key.is_some(),
         },
         active_model: state.model.clone(),
         timeout_seconds: state.timeout_seconds,
