@@ -606,3 +606,26 @@ fn source_loader_has_no_network_or_provider_dependency() {
     assert_eq!(output["snapshot_total_bytes"], 14);
     assert_eq!(output["snapshot_file_paths"], json!(["file.txt"]));
 }
+
+#[test]
+fn snapshot_limit_errors_say_what_to_do_next() {
+    let temp = tempfile::tempdir().unwrap();
+    for index in 0..2001 {
+        write(temp.path(), &format!("src/file-{index:04}.txt"), "x");
+    }
+    let large = tempfile::tempdir().unwrap();
+    for index in 0..9 {
+        write(
+            large.path(),
+            &format!("file-{index}.txt"),
+            "x".repeat(1024 * 1024),
+        );
+    }
+    for (root, limit) in [(temp.path(), "2000 files"), (large.path(), "8 MiB")] {
+        in_dir(root, || {
+            let error = resolve(None, Some("."), None).err().unwrap().to_string();
+            assert!(error.contains(limit), "{error}");
+            assert!(error.contains("use a smaller folder"), "{error}");
+        });
+    }
+}

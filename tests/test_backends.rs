@@ -1450,6 +1450,11 @@ async fn e2b_two_phase_setup_failure_short_circuits_without_locking_or_running_p
     assert!(!res.execution.passed);
     assert_eq!(res.execution.exit_code, 3);
     assert!(!res.checks.network_locked_for_run);
+    let note = res.execution.sandbox_note.unwrap();
+    assert!(
+        note.starts_with("setup_command failed, so command did not run; ran in an E2B sandbox"),
+        "{note}"
+    );
     agent.shutdown().await;
 }
 
@@ -2353,4 +2358,23 @@ async fn instabox_retries_create_with_one_key_but_never_repeats_a_command() {
         header(&created[1], "idempotency-key")
     );
     assert_eq!(instabox_deletes(&server).await.len(), 1);
+}
+
+#[tokio::test]
+async fn receipts_name_the_provider_that_ran_the_code() {
+    let server = MockServer::start().await;
+    provider(&server).await;
+    let agent = agentbox(e2b_config(&server));
+    let request = serde_json::from_value(json!({
+        "diff": "diff --git a/main.py b/main.py\n--- a/main.py\n+++ b/main.py\n@@ -1 +1 @@\n-print('hi')\n+print('hello')\n",
+        "test_command": "pytest",
+        "files": {"main.py": "print('hi')\n"},
+    }))
+    .unwrap();
+    let result = airgap::tools::sandbox::verify(&agent, request, 30)
+        .await
+        .unwrap();
+    assert_eq!(result.evidence_receipt.provider, "e2b");
+    assert!(result.evidence_receipt.verify().unwrap());
+    agent.shutdown().await;
 }

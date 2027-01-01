@@ -715,6 +715,8 @@ mod tests {
                 "exec-decoded",
             ),
             ("exec(requests.get(url).text)", "exec-remote"),
+            ("eval(await (await fetch(url)).text())", "exec-remote"),
+            ("eval((await axios.get(url)).data)", "exec-remote"),
             ("echo aGVsbG8= | base64 -d | bash", "base64-shell"),
             (
                 "powershell -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBi",

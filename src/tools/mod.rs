@@ -1400,5 +1400,10 @@ mod tests {
             provider.contains("the provider rejected the key"),
             "{provider}"
         );
+        let credit = error_text(&anyhow::anyhow!(
+            "GMI MaaS POST /chat/completions returned HTTP 402"
+        ));
+        assert!(credit.contains("out of credit"), "{credit}");
+        assert!(credit.contains("GMI_MAAS_API_KEY"), "{credit}");
     }
 }

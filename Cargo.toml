@@ -49,6 +49,7 @@ ed25519-dalek = "3"
 rpassword = "8"
 
 [dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 wiremock = "0.6"
 tempfile = "3"
 tokio = { version = "1.40", features = ["process", "io-util"] }
