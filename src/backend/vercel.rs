@@ -584,7 +584,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
         &creds,
     )
     .query(&[("project", creds.project_id.as_str()), ("limit", "1")])
-    .timeout(Duration::from_secs(3))
+    .timeout(super::CHECK_TIMEOUT)
     .send()
     .await
     .is_ok_and(|response| response.status().is_success())

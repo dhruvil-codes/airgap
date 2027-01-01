@@ -208,13 +208,14 @@ fn align(old: &[Value], new: &[Value]) -> Vec<Option<usize>> {
 }
 
 fn similar(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Object(a), Value::Object(b)) => a
-            .iter()
-            .any(|(key, value)| b.get(key).is_some_and(|other| similar(value, other))),
-        (Value::Array(a), Value::Array(b)) => a.iter().any(|x| b.iter().any(|y| similar(x, y))),
-        _ => a == b,
-    }
+    a == b
+        || match (a, b) {
+            (Value::Object(a), Value::Object(b)) => a
+                .iter()
+                .any(|(key, value)| b.get(key).is_some_and(|other| similar(value, other))),
+            (Value::Array(a), Value::Array(b)) => a.iter().any(|x| b.iter().any(|y| similar(x, y))),
+            _ => false,
+        }
 }
 
 fn skip_space(text: &str, from: usize) -> usize {
@@ -329,6 +330,10 @@ mod tests {
             edit(text, |value| value["list"] =
                 json!([{"m": "x", "h": [2]}, 7, 8])),
             "{\"list\": [{\"m\": \"x\", \"h\": [2]}, 7, 8]}"
+        );
+        assert_eq!(
+            edit("[[{ }]]", |value| *value = json!([[{}, 1]])),
+            "[[{ }, 1]]"
         );
         assert_eq!(
             edit("[1, 2]", |value| *value = json!([0, 1, 2])),

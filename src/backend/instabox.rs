@@ -732,7 +732,7 @@ pub async fn reachable(client: &Client, config: &Config) -> bool {
     let Ok(request) = request(client, config, Method::GET, "/v1/machines?limit=1") else {
         return false;
     };
-    send_once(request.timeout(Duration::from_secs(5)))
+    send_once(request.timeout(super::CHECK_TIMEOUT))
         .await
         .is_ok()
 }

@@ -15,7 +15,7 @@ pub mod runloop;
 pub mod ssh;
 pub mod vercel;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::{bail, ensure, Result};
 use reqwest::Client;
@@ -28,6 +28,9 @@ use crate::{
 
 /// Per-stream output kept from a command; the rest is drained and dropped.
 pub const MAX_STREAM_BYTES: usize = 1024 * 1024;
+
+/// Limit for one connection check. A first connection can take several seconds on a slow network.
+pub(crate) const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 const AGENTBOX_IN_ORCHESTRATOR: &str = "GMI AgentBox sandbox steps run in gmi::agentbox";
 
