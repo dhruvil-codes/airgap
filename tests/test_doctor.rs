@@ -117,7 +117,7 @@ async fn diagnostic_timeouts_run_concurrently_instead_of_waiting_twice() {
     Mock::given(method("GET"))
         .respond_with(
             ResponseTemplate::new(200)
-                .set_delay(Duration::from_secs(6))
+                .set_delay(Duration::from_secs(30))
                 .set_body_json(json!({})),
         )
         .expect(2)
@@ -127,8 +127,8 @@ async fn diagnostic_timeouts_run_concurrently_instead_of_waiting_twice() {
     let report = doctor::check(&config(&server), &http_client().unwrap()).await;
     assert!(!report.maas_ok && !report.compute_ok);
     assert!(
-        start.elapsed() < Duration::from_secs(5),
-        "three-second requests must run concurrently"
+        start.elapsed() < Duration::from_secs(15),
+        "ten-second timeouts must run concurrently"
     );
 }
 
