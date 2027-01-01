@@ -21,10 +21,10 @@ Changes are recorded here before each release.
 
 ### Fixed
 
-- airgap works on company networks. It trusts the certificates your computer trusts, and `SSL_CERT_FILE`, and it uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Before, it ignored all of them and failed with "network request failed".
+- airgap works on company networks. It trusts the certificates your computer trusts, and `SSL_CERT_FILE`, and it uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Before, it ignored all of them and failed with "network request failed". `npx` downloads airgap with Node.js, which needs [its own settings](docs/setup.md#company-proxies-and-certificates).
 - Hooks now distinguish quoted examples from commands, catch more wrapped installs, tests and secret reads, and stop downloaded scripts piped to a shell. Rerun `airgap setup droid` to update Droid's command filter.
 - Hooks and `airgap_redact_secrets` recognize more credentials, including registry tokens and webhook URLs. The redactor leaves common variable references, lockfile integrity hashes and build paths intact.
-- Clearer errors: `airgap setup` names the word it does not know, a failed `setup_command` is named as the step that failed, and a folder over the upload limit or an account out of credit comes with what to do next.
+- Clearer errors: `airgap setup` names the word it does not know, a failed `setup_command` is named as the step that failed, and a folder over the upload limit comes with what to do next. Your agent is also told what to do when an account is out of credit or a network request fails.
 - The Linux and macOS installer created `~/.bash_profile` when it was missing, which made Bash login shells skip `~/.profile`. It now adds its line to the file your shell already reads. Running it again repairs a computer where that happened.
 - The agent hooks blocked `npx -y airgap-mcp exec -- "npm ci && npm test"` as if it ran on your computer. They now allow it, also after `cd folder &&`.
 

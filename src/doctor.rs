@@ -47,10 +47,7 @@ async fn compute_ok(config: &Config, client: &Client) -> bool {
 }
 
 fn client() -> Result<Client> {
-    Ok(gmi::client_builder()?
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(3))
-        .build()?)
+    gmi::client(Duration::from_secs(3), Duration::from_secs(3))
 }
 
 /// Checks the selected provider alone, for setup to run before it saves a key.

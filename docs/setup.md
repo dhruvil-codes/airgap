@@ -130,9 +130,11 @@ Non-default model, region, instance type and provider URLs are carried into edit
 
 airgap trusts the certificates your computer trusts, plus a built-in public list for machines without one. If your company inspects HTTPS traffic and its certificate is installed on your computer, airgap needs no setup. Otherwise set `SSL_CERT_FILE` to the certificate's PEM file.
 
-To send airgap's requests through a proxy, set `HTTPS_PROXY`, for example `http://proxy.example.com:8080`. `ALL_PROXY` works too, and `NO_PROXY` lists the hosts to reach directly. HTTP, HTTPS and SOCKS proxies work.
+To send airgap's requests through a proxy, set `HTTPS_PROXY`, for example `http://proxy.example.com:8080`. `ALL_PROXY` works too, and `NO_PROXY` lists the hosts to reach directly. HTTP, HTTPS and SOCKS proxies work. If the address is not valid, airgap warns you and makes no HTTPS requests. Local backends and scanners still work.
 
-Your editor starts airgap, so set these in the system environment or in the `env` block of the `airgap` entry in your editor's settings. airgap ignores them in a workspace `.env` file. They apply to airgap's own requests, not to commands inside a sandbox.
+Your editor starts airgap, so set these in the system environment or in the `env` block of the `airgap` entry in your editor's settings. airgap ignores them in a workspace `.env` file. Terminal commands such as `airgap run` and `airgap doctor` do not read them from your editor's settings, so set them in your shell or system environment too. They apply to airgap's own requests, not to commands inside a sandbox.
+
+`npx -y airgap-mcp` first downloads airgap with Node.js, which has its own settings. Behind a proxy, set `NODE_USE_ENV_PROXY=1` as well as `HTTPS_PROXY` (Node.js 22.21 or 24 and newer). For a company certificate, set `NODE_EXTRA_CA_CERTS` to its PEM file. Or download airgap another way and set `AIRGAP_BINARY` to its path.
 
 ## Routing instructions
 

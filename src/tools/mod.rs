@@ -1000,6 +1000,8 @@ fn next_step(message: &str) -> Option<&'static str> {
             "pass exactly one of files, dir or git_ref."
         } else if has("http 402") {
             "the provider account is out of credit, so ask the user to add some. If GMI MaaS returned this, removing GMI_MAAS_API_KEY makes PR checks use the local prompt-injection rules instead."
+        } else if has("network request failed") {
+            "check the internet connection. Behind a company proxy, check HTTPS_PROXY and SSL_CERT_FILE in this MCP server's env."
         } else if has("deadline") || (has("exceeded") && has("second")) {
             "raise timeout_secs (max 1800) or run a narrower command."
         } else if has("expected a unified git diff") {
