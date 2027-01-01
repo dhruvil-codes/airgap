@@ -16,7 +16,8 @@ const TOOLS: Record<string, { name: string; docs?: string; note: ReactNode; warn
       <>
         This is our installer, and it has the most to clean up. It runs {c("airgap setup")}. That found no editor on the
         test machine, so it wrote settings for its default five, plus rules files in the folder where we ran it. It opened
-        the {c(".env")} file in that folder too. There is no uninstall command yet.
+        the {c(".env")} file in that folder too. We tested 0.4.1, which had no uninstall
+        command. Version 0.5.0 adds {c("airgap uninstall")}.
       </>
     ),
     warn: (

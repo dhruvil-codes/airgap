@@ -16,7 +16,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: dhruvil-codes/airgap@v0.4.1
+      - uses: dhruvil-codes/airgap@v0.5.0
         with:
           sarif: true
 ```
@@ -38,7 +38,7 @@ The Docker mode starts containers with no host mounts, all capabilities dropped 
 To use a microVM, store the key as a repository secret and pass it:
 
 ```yaml
-      - uses: dhruvil-codes/airgap@v0.4.1
+      - uses: dhruvil-codes/airgap@v0.5.0
         with:
           agentbox-api-key: ${{ secrets.GMI_AGENTBOX_API_KEY }}
           maas-api-key: ${{ secrets.GMI_MAAS_API_KEY }}

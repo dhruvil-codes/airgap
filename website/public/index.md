@@ -1,7 +1,7 @@
 ---
 title: airgap
 description: Run coding agent commands on a selected backend. Verify PRs, check dependencies and redact logs with dedicated MCP tools.
-version: 0.4.1
+version: 0.5.0
 license: MIT OR Apache-2.0
 repository: https://github.com/dhruvil-codes/airgap
 url: https://www.useairgap.dev/
@@ -49,10 +49,10 @@ If you use npx, write `npx -y airgap-mcp` instead of `airgap` in every command o
 
 `airgap setup` writes routing blocks into AGENTS.md, CLAUDE.md and .cursorrules (and .github/copilot-instructions.md for VS Code). It also installs hooks for Claude Code and Factory Droid that block host installs, builds and tests (`--no-hook` skips them) and writes a honeytoken to `~/.airgap/honeytokens` (`--no-honeypot` skips it).
 
-To run one command on the configured backend straight from the terminal:
+To run one command on the current folder from the terminal:
 
 ```sh
-airgap exec --dir . -- npm test
+airgap run npm test
 ```
 
 For other MCP clients, such as Windsurf:
@@ -104,6 +104,15 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 | `airgap_audit_repo` | Defensive security review (six static phases) | sandbox, GMI MaaS |
 | `airgap_configure` | Change default model or request timeout | local |
 | `airgap_config_check` | Check the version, backend, which keys are set and honeytoken status | local |
+
+## What's new in 0.5.0
+
+- **`airgap run npm test`** runs a command on the current folder in a sandbox. `airgap setup cursor docker` works without dashes too.
+- **PR checks explain failures.** They give the reason and the last error lines, and run the base commit to show whether the tests were already failing. The new `unconfirmed` status means the tests exited 0 but no summary showed a pass.
+- **Works on company networks.** airgap trusts the certificates your computer trusts and uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Behind a proxy, the first `npx` download needs [two Node.js settings](https://www.useairgap.dev/docs/setup.md#company-proxies-and-certificates).
+- **Temporary Postgres databases.** `database: "neon"` or `airgap run --neon` gives a new sandbox an empty Neon database and deletes it with the sandbox.
+- **`airgap uninstall`** removes what setup added and keeps your other settings.
+- **Hooks catch more** installs, tests and secret reads, and block fewer harmless commands. Rerun `airgap setup droid` if you use Factory Droid.
 
 ## What's new in 0.4.1
 

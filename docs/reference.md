@@ -127,7 +127,7 @@ Repository audit uses six phases: recon, control inventory, candidate identifica
 
 ## Terminal: `airgap run`
 
-Newer than 0.4.1. The short way to run a command on your project:
+New in 0.5.0. The short way to run a command on your project:
 
 ```sh
 airgap run npm test

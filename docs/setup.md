@@ -19,7 +19,7 @@ airgap doctor --offline
 airgap doctor --offline --verbose
 ```
 
-In versions after 0.4.1, editor and provider names also work without dashes, in any order:
+From 0.5.0, editor and provider names also work without dashes, in any order:
 
 ```sh
 airgap setup cursor

@@ -26,7 +26,7 @@ export const DEFAULT_BACKEND = "none";
 export const SITE = {
   name: "airgap",
   origin: "https://www.useairgap.dev",
-  version: "0.4.1",
+  version: "0.5.0",
   license: "MIT OR Apache-2.0",
   repo: "https://github.com/dhruvil-codes/airgap",
   author: { name: "Dhruvil Mistry", url: "https://github.com/dhruvil-codes" },
