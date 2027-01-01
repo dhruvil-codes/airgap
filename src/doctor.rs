@@ -16,6 +16,9 @@ use crate::{
     setup,
 };
 
+/// A first connection can take several seconds on a slow network.
+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
+
 #[derive(Debug)]
 pub struct Report {
     pub maas_ok: bool,
@@ -33,7 +36,7 @@ async fn compute_ok(config: &Config, client: &Client) -> bool {
         let response = client
             .get(format!("{}/eligibility", config.agentbox_base_url))
             .bearer_auth(key)
-            .timeout(Duration::from_secs(3))
+            .timeout(PROVIDER_TIMEOUT)
             .send()
             .await
             .ok()?;
@@ -47,7 +50,7 @@ async fn compute_ok(config: &Config, client: &Client) -> bool {
 }
 
 fn client() -> Result<Client> {
-    gmi::client(Duration::from_secs(3), Duration::from_secs(3))
+    gmi::client(PROVIDER_TIMEOUT, PROVIDER_TIMEOUT)
 }
 
 /// Checks the selected provider alone, for setup to run before it saves a key.
@@ -68,7 +71,7 @@ pub async fn check(config: &Config, client: &Client) -> Report {
         let response = client
             .get(format!("{}/models", config.maas_base_url))
             .bearer_auth(key)
-            .timeout(Duration::from_secs(3))
+            .timeout(PROVIDER_TIMEOUT)
             .send()
             .await
             .ok()?;

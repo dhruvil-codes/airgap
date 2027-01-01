@@ -2,7 +2,7 @@ pub mod agentbox;
 pub mod maas;
 
 use anyhow::{bail, Context, Result};
-use reqwest::{Client, NoProxy, Proxy, Response};
+use reqwest::{Client, NoProxy, Proxy, Response, StatusCode};
 use serde_json::Value;
 use std::{sync::Once, time::Duration};
 
@@ -65,7 +65,10 @@ fn proxy_from_env() -> Option<Proxy> {
 pub async fn response_json(mut response: Response, operation: &str) -> Result<Value> {
     let status = response.status();
     if !status.is_success() {
-        let detail = error_detail(response).await;
+        let mut detail = error_detail(response).await;
+        if status == StatusCode::PAYMENT_REQUIRED || names_missing_credit(&detail) {
+            detail.push_str(": the provider account is out of credit, so add some and try again");
+        }
         bail!("{operation} returned HTTP {}{detail}", status.as_u16());
     }
     let mut body = Vec::new();
@@ -113,7 +116,7 @@ async fn error_detail(mut response: Response) -> String {
             "blocked by the provider's Cloudflare gateway before reaching the sandbox".to_owned(),
         );
     }
-    for key in ["code", "request_id", "trace_id"] {
+    for key in ["error", "code", "upstream_code", "request_id", "trace_id"] {
         if let Some(value) = json
             .as_ref()
             .and_then(|json| json.get(key))
@@ -131,6 +134,22 @@ async fn error_detail(mut response: Response) -> String {
     } else {
         format!(" ({})", parts.join(", "))
     }
+}
+
+/// GMI answers HTTP 422 with `Billing.InsufficientBalance` instead of HTTP 402.
+fn names_missing_credit(detail: &str) -> bool {
+    let words: String = detail
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    [
+        "insufficientbalance",
+        "insufficientcredit",
+        "insufficientfunds",
+    ]
+    .iter()
+    .any(|code| words.contains(code))
 }
 
 /// HTTP status of an error message built by `response_json`. Reads only the leading digits,

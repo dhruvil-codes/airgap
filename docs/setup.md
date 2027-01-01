@@ -112,7 +112,7 @@ When `airgap setup` configures Cursor (`--cursor`), Codex CLI (`--codex`) or Gem
 `airgap setup --yolo-safe` enables hooks, the secret-file deny list, `PostToolUse` high-confidence secret redaction and honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI) and prints every active protection and changed file. It refuses `--no-hook`, `--no-honeypot`, `--rules-only`, or a selection with no hook-capable client.
 See the [VS Code reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration), [Cursor guide](https://cursor.com/guides/coding-agent-mcp), and [Claude Code scopes](https://code.claude.com/docs/en/mcp).
 
-Setup updates owned launch fields and discovered environment values. It retains unrelated root keys, other servers, custom airgap fields, and unrelated environment variables. Existing editor credentials survive when no replacement is discovered. Identical entries retain their original bytes and formatting.
+Setup updates owned launch fields and discovered environment values. It retains unrelated root keys, other servers, custom airgap fields, and unrelated environment variables. Existing editor credentials survive when no replacement is discovered. Setup changes only its own lines in a JSON file: the order, indentation and line endings of the rest stay as you wrote them.
 
 When converting an existing airgap entry to stdio, stale remote-only URL, header and OAuth fields are removed so they cannot override the local command.
 
@@ -146,7 +146,7 @@ Rules cannot disable other tools, approve a server or guarantee agent behavior. 
 
 ## Doctor
 
-`airgap doctor` checks the selected backend, including one that setup saved in your editor settings, and, when a MaaS key is set, the MaaS model catalog, with a three-second timeout per request. It lists the editors that have airgap registered; having none is not a failure, because the command line works without one. Failures return a nonzero exit code without raw provider error bodies or credential values.
+`airgap doctor` checks the selected backend, including one that setup saved in your editor settings, and, when a MaaS key is set, the MaaS model catalog, with a ten-second timeout per request. It lists the editors that have airgap registered; having none is not a failure, because the command line works without one. Failures return a nonzero exit code without raw provider error bodies or credential values.
 
 When every check passes, doctor prints a two-line summary. Failed checks are always printed with a suggested fix. `--verbose` or `-v` lists every check and registered config path. In a terminal, a spinner runs on stderr while the network checks are in flight.
 
@@ -163,7 +163,7 @@ airgap uninstall --yes       # do not ask
 airgap uninstall --project   # clean only this folder and keep airgap installed
 ```
 
-It removes the `airgap` entries, hooks and `mcp__airgap__*` rule from the editor settings listed above, the airgap block from `CLAUDE.md`, `AGENTS.md`, `.cursorrules` and `.github/copilot-instructions.md`, the honeytokens, the installer's PATH line and the program itself. The rest of each file stays. A file is deleted only when nothing else is left in it. API keys saved in the `airgap` entries are deleted with them.
+It removes the `airgap` entries, hooks and `mcp__airgap__*` rule from the editor settings listed above, the airgap block from `CLAUDE.md`, `AGENTS.md`, `.cursorrules` and `.github/copilot-instructions.md`, the honeytokens, the installer's PATH line and the program itself. The rest of each file stays as you wrote it, including its formatting. A file is deleted only when nothing else is left in it. API keys saved in the `airgap` entries are deleted with them.
 
 - Project files are cleaned in the current folder and your home folder. If you ran setup in other projects, run `airgap uninstall --project` in each one first.
 - A file it cannot edit safely, such as JSON with comments, is listed for you to edit by hand. The program then stays until you fix that file and run the command again, because a leftover hook that points at a missing program can block commands in your editor.

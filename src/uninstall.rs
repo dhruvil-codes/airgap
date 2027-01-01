@@ -119,7 +119,7 @@ fn strip_json(text: &str) -> Result<String> {
     if document.as_object().is_some_and(Map::is_empty) {
         return Ok(String::new());
     }
-    Ok(serde_json::to_string_pretty(&document)? + "\n")
+    crate::json_edit::rewrite(text, &original, &document)
 }
 
 fn without_codex_server(table: &mut toml::Table) {
@@ -308,9 +308,14 @@ fn edit(path: &Path, strip: Strip) -> Result<Option<Change>> {
     if after == text {
         return Ok(None);
     }
+    let mut bytes = Vec::new();
+    if !after.is_empty() {
+        bytes.extend_from_slice(setup::byte_order_mark(&before, text));
+        bytes.extend_from_slice(after.as_bytes());
+    }
     Ok(Some(Change {
         path: path.into(),
-        after: after.into_bytes(),
+        after: bytes,
         before: Some(before),
         private: false,
     }))
