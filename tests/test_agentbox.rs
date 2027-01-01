@@ -817,6 +817,51 @@ async fn json_provider_error_reports_support_ids_but_not_remote_prose() {
 }
 
 #[tokio::test]
+async fn an_account_without_credit_is_named_instead_of_a_bare_http_422() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/deployments"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items": []})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/deployments"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug": "t", "template_build_status": "ready"})),
+        )
+        .mount(&server)
+        .await;
+    // Recorded from the live API.
+    Mock::given(method("POST"))
+        .and(path("/deployments/t/tasks"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "error": "upstream_invalid_request",
+            "message": "Insufficient balance. Please top up your account before creating resources.",
+            "upstream_code": "Billing.InsufficientBalance"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let agent = AgentBox::new(http_client().unwrap(), config(&server));
+    let error = agent
+        .run("true".into(), Files::new(), None, 10)
+        .await
+        .unwrap_err();
+    let message = format!("{error:#}");
+    for expected in [
+        "returned HTTP 422",
+        "error=upstream_invalid_request",
+        "upstream_code=Billing.InsufficientBalance",
+        "out of credit",
+    ] {
+        assert!(message.contains(expected), "{message}");
+    }
+    assert!(!message.contains("Please top up"), "{message}");
+    agent.shutdown().await;
+}
+
+#[tokio::test]
 async fn runs_longer_than_the_gmi_execution_limit_are_detached_and_polled() {
     let server = MockServer::start().await;
     lifecycle(&server).await;
