@@ -38,12 +38,8 @@ Changes are recorded here before each release.
 
 ### Fixed
 
-<<<<<<< HEAD
-- airgap works on company networks. It trusts the certificates your computer trusts, and `SSL_CERT_FILE`, and it uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Before, it ignored all of them and failed with "network request failed".
-- PR checks count passing tests in pnpm, uvu and Node spec output. They reported some passing suites as failed.
-=======
 - airgap works on company networks. It trusts the certificates your computer trusts, and `SSL_CERT_FILE`, and it uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Before, it ignored all of them and failed with "network request failed". `npx` downloads airgap with Node.js, which needs [its own settings](docs/setup.md#company-proxies-and-certificates).
->>>>>>> agent/certs-proxy-receipts
+- PR checks count passing tests in pnpm, uvu and Node spec output. They reported some passing suites as failed.
 - Hooks now distinguish quoted examples from commands, catch more wrapped installs, tests and secret reads, and stop downloaded scripts piped to a shell. Rerun `airgap setup droid` to update Droid's command filter.
 - Hooks and `airgap_redact_secrets` recognize more credentials, including registry tokens and webhook URLs. The redactor leaves common variable references, lockfile integrity hashes and build paths intact.
 - Clearer errors: `airgap setup` names the word it does not know, a failed `setup_command` is named as the step that failed, and a folder over the upload limit comes with what to do next. Your agent is also told what to do when an account is out of credit or a network request fails.
