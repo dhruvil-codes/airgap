@@ -2,35 +2,61 @@ pub mod agentbox;
 pub mod maas;
 
 use anyhow::{bail, Context, Result};
-use reqwest::{Client, ClientBuilder, NoProxy, Proxy, Response};
+use reqwest::{Client, NoProxy, Proxy, Response};
 use serde_json::Value;
-use std::time::Duration;
+use std::{sync::Once, time::Duration};
 
 pub fn http_client() -> Result<Client> {
-    Ok(client_builder()?
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .build()?)
+    client(Duration::from_secs(10), Duration::from_secs(30))
 }
 
-/// Settings every outgoing request shares. Only HTTPS goes through a proxy: it is tunnelled,
-/// so the proxy cannot read API keys unless this computer trusts its certificate.
-pub(crate) fn client_builder() -> Result<ClientBuilder> {
-    let builder = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("airgap/", env!("CARGO_PKG_VERSION")))
-        .no_proxy();
-    let proxy = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-        .into_iter()
-        .find_map(|name| Some((name, std::env::var(name).ok().filter(|v| !v.is_empty())?)));
-    let Some((name, url)) = proxy else {
-        return Ok(builder);
+/// Builds the client for every outgoing request. Only HTTPS goes through a proxy: it is
+/// tunnelled, so the proxy cannot read API keys unless this computer trusts its certificate.
+pub(crate) fn client(connect_timeout: Duration, timeout: Duration) -> Result<Client> {
+    let proxy = proxy_from_env();
+    let build = |system_certificates: bool| {
+        let mut builder = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("airgap/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(connect_timeout)
+            .timeout(timeout)
+            .tls_built_in_native_certs(system_certificates)
+            .no_proxy();
+        if let Some(proxy) = &proxy {
+            builder = builder.proxy(proxy.clone());
+        }
+        builder.build()
     };
-    // The source error can quote the URL, which may hold a password.
-    let proxy = Proxy::https(url).map_err(|_| {
-        anyhow::anyhow!("{name} is not a valid proxy URL, such as http://host:8080")
+    // reqwest refuses a certificate store in which every certificate is unusable.
+    build(true).or_else(|_| {
+        static WARNED: Once = Once::new();
+        WARNED.call_once(|| {
+            eprintln!("airgap: warning: this computer's certificates, or the file in SSL_CERT_FILE, could not be used; only the built-in public certificates are trusted");
+        });
+        Ok(build(false)?)
+    })
+}
+
+/// A proxy that cannot be used must not stop local backends and scanners, and must not send
+/// requests around the proxy either. It is replaced by an address that refuses connections.
+fn proxy_from_env() -> Option<Proxy> {
+    let (name, url) = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .into_iter()
+        .find_map(|name| Some((name, std::env::var(name).ok().filter(|v| !v.is_empty())?)))?;
+    // reqwest accepts any scheme and then connects directly when it does not know it.
+    let known = url.split_once("://").is_none_or(|(scheme, _)| {
+        ["http", "https", "socks4", "socks4a", "socks5", "socks5h"]
+            .contains(&scheme.to_ascii_lowercase().as_str())
+    });
+    let proxy = known.then(|| Proxy::https(url).ok()).flatten().or_else(|| {
+        static WARNED: Once = Once::new();
+        // The URL may hold a password, so only the variable is named.
+        WARNED.call_once(|| {
+            eprintln!("airgap: warning: {name} is not a valid proxy URL, such as http://host:8080; internet requests will fail until you fix or unset it");
+        });
+        Proxy::https("http://127.0.0.1:0").ok()
     })?;
-    Ok(builder.proxy(proxy.no_proxy(NoProxy::from_env())))
+    Some(proxy.no_proxy(NoProxy::from_env()))
 }
 
 /// Reads a JSON response. `operation` names the provider and a sanitized endpoint, such as

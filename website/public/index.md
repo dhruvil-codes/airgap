@@ -109,7 +109,7 @@ Then ask in plain words: `use airgap to verify acme/api#142`, `use airgap and ru
 
 - **`airgap run npm test`** runs a command on the current folder in a sandbox. `airgap setup cursor docker` works without dashes too.
 - **PR checks explain failures.** They give the reason and the last error lines, and run the base commit to show whether the tests were already failing. The new `unconfirmed` status means the tests exited 0 but no summary showed a pass.
-- **Works on company networks.** airgap trusts the certificates your computer trusts and uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`.
+- **Works on company networks.** airgap trusts the certificates your computer trusts and uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Behind a proxy, the first `npx` download needs [two Node.js settings](https://www.useairgap.dev/docs/setup.md#company-proxies-and-certificates).
 - **Temporary Postgres databases.** `database: "neon"` or `airgap run --neon` gives a new sandbox an empty Neon database and deletes it with the sandbox.
 - **`airgap uninstall`** removes what setup added and keeps your other settings.
 - **Hooks catch more** installs, tests and secret reads, and block fewer harmless commands. Rerun `airgap setup droid` if you use Factory Droid.

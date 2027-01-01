@@ -62,6 +62,8 @@ After `npm i -g airgap-mcp`, the same commands work as `airgap`.
 | `AIRGAP_BINARY` | Path to an airgap executable you already have. Skips the download. |
 | `AIRGAP_MCP_CACHE` | Where downloaded binaries are kept. Defaults to `%LOCALAPPDATA%\airgap-mcp`, `~/Library/Caches/airgap-mcp` or `$XDG_CACHE_HOME/airgap-mcp` (`~/.cache/airgap-mcp`). |
 
+Behind a company proxy, set `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1` (Node.js 22.21 or 24 and newer) for the download. For a company certificate, set `NODE_EXTRA_CA_CERTS` to its PEM file.
+
 Supported platforms: Linux, macOS and Windows on x64 or arm64. Node.js 18 or newer.
 
 ## Links

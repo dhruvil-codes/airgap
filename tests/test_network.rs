@@ -129,14 +129,52 @@ fn no_proxy_hosts_and_workspace_env_files_do_not_reach_a_proxy() {
 }
 
 #[test]
-fn a_malformed_proxy_is_named_without_printing_its_password() {
+fn an_unusable_proxy_is_named_and_nothing_goes_around_it() {
+    for proxy in [
+        "http://user:hunter2@proxy:port",
+        "htps://user:hunter2@proxy:8080",
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (port, received) = first_connection(first_line);
+        let output = doctor(
+            home.path(),
+            &format!("https://127.0.0.1:{port}/v1"),
+            &[("HTTPS_PROXY", proxy)],
+        );
+        let shown =
+            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        assert!(
+            shown.contains("HTTPS_PROXY is not a valid proxy URL"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("MaaS gateway"),
+            "doctor stopped early: {shown}"
+        );
+        assert!(!shown.contains("hunter2"), "{shown}");
+        assert!(received.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+}
+
+#[test]
+fn an_unusable_certificate_file_does_not_stop_airgap() {
     let home = tempfile::tempdir().unwrap();
+    let bundle = home.path().join("broken.pem");
+    std::fs::write(
+        &bundle,
+        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+    let (port, received) = first_connection(first_line);
     let output = doctor(
         home.path(),
         "https://models.invalid/v1",
-        &[("HTTPS_PROXY", "http://user:hunter2@[broken")],
+        &[
+            ("SSL_CERT_FILE", bundle.to_str().unwrap()),
+            ("HTTPS_PROXY", &format!("http://127.0.0.1:{port}")),
+        ],
     );
     let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("HTTPS_PROXY"), "{error}");
-    assert!(!error.contains("hunter2"), "{error}");
+    assert!(error.contains("SSL_CERT_FILE"), "{error}");
+    assert!(received.recv_timeout(Duration::from_secs(10)).is_ok());
 }
