@@ -182,6 +182,7 @@ pub async fn audit(
     }
     let report = super::secrets::redact(&report).sanitized_text;
     let receipt = Receipt::new(
+        "gmi",
         &files,
         &json!({"report": report, "findings": confirmed, "rejected": rejected}),
         start.elapsed().as_millis() as u64,

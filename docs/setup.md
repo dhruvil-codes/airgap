@@ -126,6 +126,16 @@ Discovered AgentBox, MaaS, E2B, Daytona, Runloop, Blaxel, Vercel and InstaBox ke
 
 Non-default model, region, instance type and provider URLs are carried into editor configuration. Setup writes `AIRGAP_SANDBOX_BACKEND` when you have chosen a backend. If you have not, it says so and keeps any backend already in the file. If you choose no provider, setup prints a warning and still configures the editors. Local redaction and manifest scanning need no keys.
 
+## Company proxies and certificates
+
+airgap trusts the certificates your computer trusts, plus a built-in public list for machines without one. If your company inspects HTTPS traffic and its certificate is installed on your computer, airgap needs no setup. Otherwise set `SSL_CERT_FILE` to the certificate's PEM file.
+
+To send airgap's requests through a proxy, set `HTTPS_PROXY`, for example `http://proxy.example.com:8080`. `ALL_PROXY` works too, and `NO_PROXY` lists the hosts to reach directly. HTTP, HTTPS and SOCKS proxies work. If the address is not valid, airgap warns you and makes no HTTPS requests. Local backends and scanners still work.
+
+Your editor starts airgap, so set these in the system environment or in the `env` block of the `airgap` entry in your editor's settings. airgap ignores them in a workspace `.env` file. Terminal commands such as `airgap run` and `airgap doctor` do not read them from your editor's settings, so set them in your shell or system environment too. They apply to airgap's own requests, not to commands inside a sandbox.
+
+`npx -y airgap-mcp` first downloads airgap with Node.js, which has its own settings. Behind a proxy, set `NODE_USE_ENV_PROXY=1` as well as `HTTPS_PROXY` (Node.js 22.21 or 24 and newer). For a company certificate, set `NODE_EXTRA_CA_CERTS` to its PEM file. Or download airgap another way and set `AIRGAP_BINARY` to its path.
+
 ## Routing instructions
 
 Setup manages a delimited block in `.cursorrules`, `CLAUDE.md` and `AGENTS.md` (read by Factory Droid and other agents). VS Code setup also updates `.github/copilot-instructions.md`. Text outside that block is preserved. Incomplete or duplicate blocks fail preflight.
@@ -136,7 +146,7 @@ Rules cannot disable other tools, approve a server or guarantee agent behavior. 
 
 ## Doctor
 
-`airgap doctor` checks the selected backend, including one that setup saved in your editor settings, and, when a MaaS key is set, the MaaS model catalog, with a three-second timeout per request. It looks for editor registrations. Failures return a nonzero exit code without raw provider error bodies or credential values.
+`airgap doctor` checks the selected backend, including one that setup saved in your editor settings, and, when a MaaS key is set, the MaaS model catalog, with a three-second timeout per request. It lists the editors that have airgap registered; having none is not a failure, because the command line works without one. Failures return a nonzero exit code without raw provider error bodies or credential values.
 
 When every check passes, doctor prints a two-line summary. Failed checks are always printed with a suggested fix. `--verbose` or `-v` lists every check and registered config path. In a terminal, a spinner runs on stderr while the network checks are in flight.
 

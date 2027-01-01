@@ -979,8 +979,14 @@ fn insecure_or_credential_bearing_provider_urls_are_rejected() {
 
 #[test]
 fn receipt_detects_changed_evidence() {
-    let mut receipt =
-        Receipt::new(&json!({"diff":"abc"}), &json!({"exit_code":0}), 42, None).unwrap();
+    let mut receipt = Receipt::new(
+        "docker",
+        &json!({"diff":"abc"}),
+        &json!({"exit_code":0}),
+        42,
+        None,
+    )
+    .unwrap();
     assert!(receipt.verify().unwrap());
     receipt.duration_ms = 43;
     assert!(!receipt.verify().unwrap());

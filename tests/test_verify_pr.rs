@@ -98,6 +98,7 @@ async fn pr_verify_blocks_on_malicious_injection_before_launching_sandbox() {
     assert!(res.execution.is_none());
     assert_eq!(res.injection_scan.threat_level, ThreatLevel::Malicious);
     assert!(res.evidence_receipt.verify().unwrap());
+    assert_eq!(res.evidence_receipt.provider, "none");
     agent.shutdown().await;
 }
 
@@ -332,6 +333,7 @@ async fn pr_verify_runs_single_script_and_parses_vitest_summary() {
     assert_eq!(res.tests_failed, Some(0));
     assert_eq!(res.image, airgap::config::DEFAULT_NODE_IMAGE);
     assert!(res.evidence_receipt.verify().unwrap());
+    assert_eq!(res.evidence_receipt.provider, "agentbox");
 
     let requests = server.received_requests().await.unwrap();
     let upload = requests

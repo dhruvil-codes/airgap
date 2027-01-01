@@ -14,6 +14,9 @@ use super::{AgentBox, ExecutionResult};
 
 pub type Files = BTreeMap<String, String>;
 pub const MAX_FILES_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const TOO_MANY_FILES: &str = "maximum 2000 files per snapshot; use a smaller folder or send only the files the command needs";
+pub(crate) const TOO_LARGE: &str =
+    "snapshot exceeds 8 MiB limit; use a smaller folder or send only the files the command needs";
 
 // /tmp is a 1 GiB tmpfs; package managers need the 20 GiB root disk.
 pub(super) const WORKSPACE_SETUP: &str = "mkdir -p /workspace /root/tmp && export TMPDIR=/root/tmp && tar -xzf /tmp/airgap-input.tar.gz -C /workspace && (corepack enable 2>/dev/null || true)";
@@ -212,7 +215,7 @@ pub fn shell_quote(value: &str) -> String {
 }
 
 pub fn validate_files(files: &Files) -> Result<()> {
-    ensure!(files.len() <= 2000, "maximum 2000 files per snapshot");
+    ensure!(files.len() <= 2000, TOO_MANY_FILES);
     let mut total = 0usize;
     for (path, content) in files {
         ensure!(
@@ -232,7 +235,7 @@ pub fn validate_files(files: &Files) -> Result<()> {
         total = total
             .checked_add(path.len() + content.len())
             .context("snapshot size overflow")?;
-        ensure!(total <= MAX_FILES_BYTES, "snapshot exceeds 8 MiB limit");
+        ensure!(total <= MAX_FILES_BYTES, TOO_LARGE);
     }
     Ok(())
 }
@@ -279,7 +282,7 @@ fn pack_with_binary(files: &Files, binary: &BTreeMap<String, Vec<u8>>) -> Result
         .map(|(path, text)| path.len() + text.len())
         .sum::<usize>()
         + binary.values().map(Vec::len).sum::<usize>();
-    ensure!(total <= MAX_FILES_BYTES, "snapshot exceeds 8 MiB limit");
+    ensure!(total <= MAX_FILES_BYTES, TOO_LARGE);
     pack_entries(files.iter().map(|(path, content)| {
         let content = binary.get(path).map_or(content.as_bytes(), Vec::as_slice);
         (path.as_str(), content)

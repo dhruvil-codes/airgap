@@ -29,7 +29,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "http2"
 http = "1"
 tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "process", "signal", "time", "sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "socks", "multipart", "http2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
@@ -49,6 +49,7 @@ ed25519-dalek = "3"
 rpassword = "8"
 
 [dev-dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 wiremock = "0.6"
 tempfile = "3"
 tokio = { version = "1.40", features = ["process", "io-util"] }

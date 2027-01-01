@@ -657,3 +657,39 @@ fn command_with_stdin(cwd: &std::path::Path, home: &std::path::Path) -> Command 
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     command
 }
+
+#[test]
+fn setup_names_the_word_it_does_not_know_but_never_something_like_a_key() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let error = |word: &str| {
+        let output = command(cwd.path(), home.path())
+            .args(["setup", word])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    assert!(error("emacs").contains("unknown setup option 'emacs'"));
+    assert!(error("--dry-run").contains("unknown setup option '--dry-run'"));
+    let key = "ib_A1b2C3d4E5f6";
+    let message = error(key);
+    assert!(message.contains("unknown setup option"), "{message}");
+    assert!(!message.contains(key), "{message}");
+}
+
+#[test]
+fn doctor_does_not_fail_only_because_no_editor_is_registered() {
+    let cwd = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let output = command(cwd.path(), home.path())
+        .args(["doctor", "--offline"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("no airgap registration found"), "{stdout}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("1 check failed"),
+        "only the missing sandbox provider counts: {stdout}"
+    );
+}
