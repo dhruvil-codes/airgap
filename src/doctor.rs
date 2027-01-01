@@ -47,10 +47,7 @@ async fn compute_ok(config: &Config, client: &Client) -> bool {
 }
 
 fn client() -> Result<Client> {
-    Ok(Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .user_agent(concat!("airgap/", env!("CARGO_PKG_VERSION")))
+    Ok(gmi::client_builder()?
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(3))
         .build()?)
@@ -418,14 +415,6 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         detail: path.display().to_string(),
         remedy: "",
     }));
-    if paths.is_empty() {
-        checks.push(Check {
-            ok: false,
-            label: "Editor config".into(),
-            detail: "no airgap registration found".into(),
-            remedy: "run airgap setup",
-        });
-    }
     let failed = checks.iter().filter(|check| !check.ok).count();
 
     let width = report::width();
@@ -527,7 +516,7 @@ pub fn run(verbose: bool, offline: bool) -> Result<()> {
         "Editors",
         "Clients",
         &if paths.is_empty() {
-            format!("{BAD} none -> run airgap setup")
+            format!("\x1b[33mnone -> run airgap setup to connect one{RESET}")
         } else {
             format!(
                 "{OK} {} {DIM}({}){RESET}",

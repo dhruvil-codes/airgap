@@ -10,7 +10,7 @@ use ignore::WalkBuilder;
 use serde::Serialize;
 
 use crate::{
-    gmi::agentbox::{validate_files, Files, MAX_FILES_BYTES},
+    gmi::agentbox::{validate_files, Files, MAX_FILES_BYTES, TOO_LARGE, TOO_MANY_FILES},
     tools::sandbox::SnapshotManifest,
 };
 
@@ -74,10 +74,7 @@ impl Snapshot {
                 return Ok(());
             }
         };
-        ensure!(
-            self.files.len() < MAX_FILES,
-            "maximum 2000 files per snapshot"
-        );
+        ensure!(self.files.len() < MAX_FILES, TOO_MANY_FILES);
         *total = checked_snapshot_size(*total, &path, size)?;
         ensure!(
             self.files.insert(path, content).is_none(),
@@ -321,7 +318,7 @@ fn load_git_ref(git_ref: &str, include_binary: bool) -> Result<Snapshot> {
         if mandatory_excluded(Path::new(&path)) {
             continue;
         }
-        ensure!(blobs.len() < MAX_FILES, "maximum 2000 files per snapshot");
+        ensure!(blobs.len() < MAX_FILES, TOO_MANY_FILES);
         blobs.push((fields[2].to_vec(), path));
     }
     let mut snapshot = read_git_blobs(&blobs, include_binary)?;
@@ -427,7 +424,7 @@ fn checked_snapshot_size(total: usize, path: &str, size: usize) -> Result<usize>
     let total = total
         .checked_add(path.len() + size)
         .context("snapshot size overflow")?;
-    ensure!(total <= MAX_FILES_BYTES, "snapshot exceeds 8 MiB limit");
+    ensure!(total <= MAX_FILES_BYTES, TOO_LARGE);
     Ok(total)
 }
 

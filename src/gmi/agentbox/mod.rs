@@ -49,6 +49,7 @@ pub use upload::{
     validate_files, Files, CLEAN_PNPM_STORE, LOCAL_PNPM_STORE, MAX_FILES_BYTES,
     PREWARMED_CARGO_HOME, PREWARMED_PNPM_STORE,
 };
+pub(crate) use upload::{TOO_LARGE, TOO_MANY_FILES};
 
 const CLEANUP_WARNING: &str =
     "remote cleanup failed; inspect AgentBox resources (sandbox lifetime is bounded)";
@@ -119,8 +120,8 @@ pub struct ExecutionResult {
     pub stderr_truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_warning: Option<String>,
-    /// Set when the configured backend changes what the request asked for, e.g. E2B
-    /// running its template instead of the requested image.
+    /// Set when the run differs from what the request asked for, e.g. E2B running its
+    /// template instead of the requested image, or a failed setup_command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_note: Option<String>,
     /// Estimated provider cost of the sandbox for this run, from `crate::cost`.
@@ -541,6 +542,10 @@ impl AgentBox {
         self.config.cache_base_url.as_deref()
     }
 
+    pub fn backend_name(&self) -> &'static str {
+        self.config.backend.name()
+    }
+
     pub fn osv_api_url(&self) -> &str {
         &self.config.osv_api_url
     }
@@ -600,7 +605,7 @@ impl AgentBox {
                 let setup_label = format!("Running setup command in {backend_name} sandbox");
                 self.report_progress(setup_label.clone()).await;
                 let setup_started = Instant::now();
-                let setup_res = {
+                let mut setup_res = {
                     let _heartbeat = self
                         .progress
                         .spawn_heartbeat(setup_label, HEARTBEAT_INTERVAL);
@@ -608,6 +613,8 @@ impl AgentBox {
                         .await?
                 };
                 if !setup_res.passed {
+                    setup_res.sandbox_note =
+                        Some("setup_command failed, so command did not run".into());
                     return Ok(setup_res);
                 }
                 remaining = remaining
@@ -783,13 +790,16 @@ impl AgentBox {
         mut execution: ExecutionResult,
         sandbox: Option<&SandboxHandle>,
     ) -> ExecutionResult {
-        execution.sandbox_note = backend::note(&self.config);
-        if sandbox.is_some_and(|sandbox| sandbox.database.is_some()) {
-            execution.sandbox_note = Some(match execution.sandbox_note {
-                Some(note) => format!("{note}; {}", neon::NOTE),
-                None => neon::NOTE.into(),
-            });
-        }
+        let database = sandbox.is_some_and(|sandbox| sandbox.database.is_some());
+        let notes: Vec<String> = [
+            execution.sandbox_note.take(),
+            backend::note(&self.config),
+            database.then(|| neon::NOTE.into()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        execution.sandbox_note = (!notes.is_empty()).then(|| notes.join("; "));
         execution
     }
 

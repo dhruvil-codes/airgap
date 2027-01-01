@@ -753,13 +753,19 @@ pub async fn verify(
             (passed, failed, verified, checks)
         }
     };
-    let receipt = Receipt::from_input_hash(input_hash, &execution, execution.duration_ms, None)?
-        .with_outcome(Outcome {
-            failure_id: checks.failure_id.clone(),
-            flaky: checks.flaky,
-            verdict: checks.verdict.map(|verdict| verdict.as_str().to_owned()),
-        })?
-        .with_cost(execution.est_cost_usd)?;
+    let receipt = Receipt::from_input_hash(
+        agentbox.backend_name(),
+        input_hash,
+        &execution,
+        execution.duration_ms,
+        None,
+    )?
+    .with_outcome(Outcome {
+        failure_id: checks.failure_id.clone(),
+        flaky: checks.flaky,
+        verdict: checks.verdict.map(|verdict| verdict.as_str().to_owned()),
+    })?
+    .with_cost(execution.est_cost_usd)?;
     let output_compacted = pre_compacted || compact_execution(&mut execution, limit);
     Ok(VerifyResult {
         verified,

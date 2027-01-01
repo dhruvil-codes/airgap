@@ -199,7 +199,15 @@ impl Options {
                         );
                         options.provider = Some(backend);
                     } else {
-                        bail!("unknown setup option; run airgap setup --help");
+                        // A pasted API key must not be echoed; keys have digits or capitals.
+                        let word = name.len() <= 32
+                            && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+                        let quoted = if word {
+                            format!(" '{name}'")
+                        } else {
+                            String::new()
+                        };
+                        bail!("unknown setup option{quoted}; run airgap setup --help");
                     }
                 }
             }

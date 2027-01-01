@@ -24,6 +24,8 @@ pub fn fingerprint(value: &impl Serialize) -> Result<String> {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Receipt {
     pub schema_version: u8,
+    /// What did the work: the sandbox backend, `gmi` for a model review, or `none` when a
+    /// check stopped before any sandbox started. Receipts from before 0.5.0 always say `gmi`.
     pub provider: String,
     pub created_at: String,
     pub input_sha256: String,
@@ -61,15 +63,17 @@ pub struct Outcome {
 
 impl Receipt {
     pub fn new(
+        provider: &str,
         input: &impl Serialize,
         output: &impl Serialize,
         duration_ms: u64,
         usage: Option<serde_json::Value>,
     ) -> Result<Self> {
-        Self::from_input_hash(fingerprint(input)?, output, duration_ms, usage)
+        Self::from_input_hash(provider, fingerprint(input)?, output, duration_ms, usage)
     }
 
     pub fn from_input_hash(
+        provider: &str,
         input_sha256: String,
         output: &impl Serialize,
         duration_ms: u64,
@@ -81,7 +85,7 @@ impl Receipt {
         );
         let mut receipt = Self {
             schema_version: 1,
-            provider: "gmi".into(),
+            provider: provider.into(),
             created_at: chrono::Utc::now().to_rfc3339(),
             input_sha256,
             output_sha256: fingerprint(output)?,

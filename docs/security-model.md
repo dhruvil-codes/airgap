@@ -2,9 +2,9 @@
 
 ## Intended boundary
 
-airgap separates caller-submitted command execution from the machine hosting the MCP server. Commands and snapshots go to GMI AgentBox. The server has no API that executes a submitted command on the local host. Sandbox execution and patch verification read local source only when a local stdio caller selects `dir` or `git_ref`. Remote HTTP tenants cannot use these sources; they must supply explicit files.
+airgap separates caller-submitted command execution from the machine hosting the MCP server. Commands and snapshots go to the sandbox backend you choose: a cloud provider, a container on your computer, or your own server over SSH. Isolation depends on that choice. Docker and Podman containers normally share your computer's kernel, and SSH direct mode has no isolation at all. See [sandbox backends](reference.md#sandbox-backends). Apart from SSH direct mode, which you must point at a machine yourself, no submitted command runs outside a sandbox. Sandbox execution and patch verification read local source only when a local stdio caller selects `dir` or `git_ref`. Remote HTTP tenants cannot use these sources; they must supply explicit files.
 
-GMI sandboxes have outbound internet. This project does not implement an offline environment, certify microVM isolation, prove a CVE mitigation, or enforce the AI client's other tool permissions.
+Sandboxes have outbound internet unless you set a `network` policy, and some backends cannot restrict it. This project does not implement an offline environment, certify microVM isolation, prove a CVE mitigation, or enforce the AI client's other tool permissions.
 
 ## What leaves the machine
 
@@ -28,7 +28,7 @@ The explicit `setup`/`init` commands write local editor configuration and routin
 - A `git_ref` must resolve to one committed tree through `git rev-parse --verify`. `git cat-file --batch` reads raw blobs from that tree, not dirty or untracked files. Git attributes cannot omit or rewrite committed files. A non-repository, missing or ambiguous revision fails before upload. Any symlink or submodule in the tree fails the snapshot.
 - Discovered snapshots exclude `.git`, `.airgap`, `.env`, `.env.*`, common private keys, credential stores and Terraform state, plus `node_modules` and `target`. They skip binary, non-UTF-8 and over-1-MiB files in directories. A Git tree with a symlink, submodule or oversized file is rejected. Mandatory exclusions are checked before reading file contents.
 - Snapshot size, file count, command length, scanner input and provider response size are bounded.
-- Provider configuration requires HTTPS. Redirects and automatic proxies are disabled.
+- Provider configuration requires HTTPS and redirects are disabled. A proxy is used only when `HTTPS_PROXY` or `ALL_PROXY` is in the process environment; workspace `.env` files cannot set one. HTTPS stays encrypted through the proxy unless your computer trusts the proxy's own certificate.
 - Cloud requests and executions have deadlines. Sandbox lifetimes are explicit, caller cancellation aborts execution immediately, and cleanup is awaited.
 - Provider errors omit raw response bodies. Returned logs receive heuristic redaction and exact replacement of configured provider keys.
 - Contradictory classifier output, missing exit codes and invalid model JSON cannot become successful verification.

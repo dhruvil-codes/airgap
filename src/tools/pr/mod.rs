@@ -537,6 +537,7 @@ pub async fn verify_pr_with_api_base(
     if let Some(reason) = blocked_reason {
         let duration_ms = started.elapsed().as_millis() as u64;
         let receipt = Receipt::from_input_hash(
+            "none",
             input_hash,
             &serde_json::json!({
                 "status": "blocked",
@@ -678,12 +679,18 @@ pub async fn verify_pr_with_api_base(
     if let Some(base) = &base_comparison {
         evidence["base_comparison"] = serde_json::to_value(base)?;
     }
-    let receipt = Receipt::from_input_hash(input_hash, &evidence, duration_ms, None)?
-        .with_outcome(Outcome {
-            failure_id: failure_id.clone(),
-            ..Default::default()
-        })?
-        .with_cost(cost)?;
+    let receipt = Receipt::from_input_hash(
+        agentbox.backend_name(),
+        input_hash,
+        &evidence,
+        duration_ms,
+        None,
+    )?
+    .with_outcome(Outcome {
+        failure_id: failure_id.clone(),
+        ..Default::default()
+    })?
+    .with_cost(cost)?;
     let output_compacted = sandbox::compact_execution(&mut execution, output_limit);
 
     Ok(with_comment(PrVerifyResult {

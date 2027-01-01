@@ -13,10 +13,18 @@ Changes are recorded here before each release.
 - Neon passwords and API keys are redacted from output.
 - `airgap uninstall` removes what setup and the installer added and keeps your other settings. `--dry-run` lists it first and `--project` cleans only the current folder.
 
+### Changed
+
+- Receipts name the backend that ran the code in `provider`, such as `docker` or `e2b`. Before, every receipt said `gmi`. Receipts for a PR that was blocked before a sandbox started say `none`. Old receipts still verify.
+- `airgap doctor` no longer fails only because no editor has airgap registered.
+- Downloaded code that is awaited inside `eval`, such as `eval(await (await fetch(url)).text())`, is now a high-severity finding, so it blocks a PR check or a patch check.
+
 ### Fixed
 
+- airgap works on company networks. It trusts the certificates your computer trusts, and `SSL_CERT_FILE`, and it uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Before, it ignored all of them and failed with "network request failed".
 - Hooks now distinguish quoted examples from commands, catch more wrapped installs, tests and secret reads, and stop downloaded scripts piped to a shell. Rerun `airgap setup droid` to update Droid's command filter.
 - Hooks and `airgap_redact_secrets` recognize more credentials, including registry tokens and webhook URLs. The redactor leaves common variable references, lockfile integrity hashes and build paths intact.
+- Clearer errors: `airgap setup` names the word it does not know, a failed `setup_command` is named as the step that failed, and a folder over the upload limit or an account out of credit comes with what to do next.
 - The Linux and macOS installer created `~/.bash_profile` when it was missing, which made Bash login shells skip `~/.profile`. It now adds its line to the file your shell already reads. Running it again repairs a computer where that happened.
 - The agent hooks blocked `npx -y airgap-mcp exec -- "npm ci && npm test"` as if it ran on your computer. They now allow it, also after `cd folder &&`.
 

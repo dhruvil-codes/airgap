@@ -545,7 +545,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             High,
             "downloaded content passed straight to eval/exec",
             false,
-            r"(?i)(?:^|[^\w.$])(?:eval|exec)\s*\(\s*(?:await\s+)?(?:requests\.get|urllib\.request\.urlopen|urlopen|fetch|httpx\.get|https?\.get|axios\.get)\s*\(",
+            r"(?i)(?:^|[^\w.$])(?:eval|exec)\s*\(\s*(?:\(\s*|await\s+)*(?:requests\.get|urllib\.request\.urlopen|urlopen|fetch|httpx\.get|https?\.get|axios\.get)\s*\(",
         ),
         rule(
             "dynamic-code",

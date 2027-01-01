@@ -998,8 +998,8 @@ fn next_step(message: &str) -> Option<&'static str> {
             "pass the needed files in `files` instead of dir or git_ref."
         } else if has("choose exactly one snapshot source") || has("use only one of") {
             "pass exactly one of files, dir or git_ref."
-        } else if has("snapshot exceeds") || has("maximum 2000 files") {
-            "upload a smaller dir or only the files the command needs."
+        } else if has("http 402") {
+            "the provider account is out of credit, so ask the user to add some. If GMI MaaS returned this, removing GMI_MAAS_API_KEY makes PR checks use the local prompt-injection rules instead."
         } else if has("deadline") || (has("exceeded") && has("second")) {
             "raise timeout_secs (max 1800) or run a narrower command."
         } else if has("expected a unified git diff") {
@@ -1128,7 +1128,7 @@ mod output_schema_tests {
             sandbox::resolve(Some([("a.txt".into(), "hello".into())].into()), None, None)
                 .unwrap()
                 .manifest();
-        let receipt = Receipt::new(&"in", &"out", 12, None).expect("receipt");
+        let receipt = Receipt::new("docker", &"in", &"out", 12, None).expect("receipt");
 
         let run_plain = sandbox::RunResult {
             execution: exec.clone(),
