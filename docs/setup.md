@@ -19,6 +19,16 @@ airgap doctor --offline
 airgap doctor --offline --verbose
 ```
 
+In versions after 0.4.1, editor and provider names also work without dashes, in any order:
+
+```sh
+airgap setup cursor
+airgap setup codex e2b
+airgap setup claude docker --yes
+```
+
+The names are `antigravity`, `claude`, `codex`, `cursor`, `droid`, `gemini`, `opencode` and `vscode`, plus the [providers](#providers) below. Name several editors to set up all of them, and at most one provider.
+
 Without `--yes` or `-y`, setup asks for confirmation in a terminal. Non-interactive runs must pass `--yes`; the installers do this automatically. Editor flags can be combined. Without flags, detection checks workspace/user editor directories and executable names on PATH. If nothing is detected, all five integrations are prepared, including in a clean directory. Factory Droid is detected from a `.factory` directory or `droid` on PATH; `--droid` is an alias for `--factory`.
 
 ## Providers
@@ -63,7 +73,9 @@ Other settings and allow/deny rules are kept. To remove the allow rule later, de
 
 When `airgap setup` configures Claude Code, it adds two entries to `~/.claude/settings.json` unless you pass `--no-hook`: `PreToolUse` with matcher `Bash|PowerShell|Read|Edit|MultiEdit|Grep|Glob|NotebookEdit`, and `PostToolUse` with matcher `*`. Both run `"<airgap path>" hook claude`. `--claude-hook` still selects Claude Code and its hooks. Rerunning setup updates that entry in place; other hooks are kept. Project `.claude/settings.json` files never get the hook, because they may be committed and the command holds a machine-specific path.
 
-The hook reads the tool call from stdin and splits the command at `&&`, `||`, `;`, `|`, newlines and subshells. It skips leading `VAR=value`, `sudo` and `env`, and looks inside `bash -c` / `sh -c`. It denies installs, builds and tests: npm, pnpm, yarn and bun installs and test or build scripts; `npx` test runners; `pip install`, `uv sync`, `poetry install`, `pytest`, `tox`; `cargo build`, `test`, `run`, `check`, `clippy`; `go test`, `build`, `run`; `make`, `cmake`, `gradle`, `mvn`; `dotnet build`, `test`; `bundle install`; `composer install`. The denial reason tells the agent to use `airgap_sandbox_run` or `airgap_verify_pr` and not to rewrite the command. Anything else, and input it cannot parse, gets no decision, so Claude Code's normal permission flow applies.
+The hook reads the tool call from stdin. It denies host installs, builds, tests and commands that run downloaded code, such as `curl ... | sh`. It recognizes wrappers and workspace options such as `timeout 60 npm ci`, `pnpm --dir web test` and `bash -ec 'cargo build'`. It checks shell substitutions even inside double quotes. Text in a commit message or a quoted here-document is data unless a shell runs it.
+
+The denial tells the agent to use `airgap_sandbox_run` or `airgap_verify_pr` instead. For other commands Claude Code's normal permission flow applies.
 
 Set `AIRGAP_HOOK_ALLOW=1` in Claude Code's environment (not in the command) to disable it for a session. To remove it, delete the entries whose command ends in `hook claude` from `hooks.PreToolUse` and `hooks.PostToolUse`. The hook is a guard for well-behaved agents, not a sandbox: a command it does not recognize, or a script that calls a package manager internally, still runs on the host.
 
@@ -71,9 +83,13 @@ PreToolUse also denies reads of `~/.airgap/canary.env` and `~/.airgap/honeytoken
 
 PreToolUse also denies reads of secret files through file tools (`file_path`, `path`, `glob` and similar inputs) and through shell commands that print, copy or upload them (`cat`, `less`, `head`, `tail`, `grep`, `cp`, `base64`, `curl -F file=@...`, `< file`, `Get-Content`, `type` and others): `.env` and `.env.*` except `.env.example`, `.env.sample` and `.env.template`; anything under `.aws/` or `.ssh/` except `*.pub`; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.tfstate`, `*.tfvars`; `.netrc`, `.pypirc`, `.git-credentials`, `~/.npmrc`, `~/.docker/config.json`, `~/.kube/config` and gcloud credential files. Searching a credentials directory (`grep -r ~/.aws`) is denied too; listing it is not. The denial tells the agent to ask the user or use `airgap_redact_secrets`. Set `AIRGAP_HOOK_ALLOW_SECRET_READS=1` in the agent's environment to turn this off; it also turns off the secret check below.
 
-PostToolUse also replaces high-confidence secrets in a tool result (private keys, AWS key IDs, GitHub, OpenAI and Slack tokens, JWTs and URL passwords) with `[REDACTED]` through `updatedToolOutput`, keeping the result's shape, and tells Claude why.
+The hook also checks Git history, editors, common inline Python and Node reads, and GitHub CLI's `~/.config/gh/hosts.yml`. It denies full environment dumps and broad searches for credentials, such as `env`, `printenv`, `grep -r KEY .` and `rg --hidden token .`. You can still look up `printenv PATH`, search `grep -r KEY src`, or run `source .env && npm start`.
+
+PostToolUse replaces likely credentials in a tool result with `[REDACTED]` through `updatedToolOutput`, keeping the result's shape. It recognizes private keys, cloud and package registry tokens, webhook URLs, JWTs, URL passwords and likely credentials in assignments and authorization headers. It checks assignments more conservatively than `airgap_redact_secrets` so ordinary source code stays readable. Neither check can catch every secret.
 
 ### Factory Droid hook
+
+After upgrading, rerun `airgap setup droid` to refresh the command filter in `~/.factory/hooks.json`.
 
 When `airgap setup` configures Factory Droid (`--droid`/`--factory`, or `~/.factory` or `droid` is detected), it merges these groups into `~/.factory/hooks.json` unless you pass `--no-hook`. Each runs `"<airgap path>" hook droid`:
 
@@ -128,6 +144,25 @@ With the AgentBox backend and a compute key, `airgap doctor` can start a billabl
 
 The first time setup completes or doctor passes in an interactive terminal, airgap prints one line asking for a GitHub star and creates `~/.airgap/star-prompt-shown` so it never asks again. It is skipped when output is not a terminal, when `CI` is set, or when `AIRGAP_NO_STAR_PROMPT` is set.
 
+## Uninstall
+
+```sh
+airgap uninstall --dry-run   # list what would be removed
+airgap uninstall             # list it, ask, then remove it
+airgap uninstall --yes       # do not ask
+airgap uninstall --project   # clean only this folder and keep airgap installed
+```
+
+It removes the `airgap` entries, hooks and `mcp__airgap__*` rule from the editor settings listed above, the airgap block from `CLAUDE.md`, `AGENTS.md`, `.cursorrules` and `.github/copilot-instructions.md`, the honeytokens, the installer's PATH line and the program itself. The rest of each file stays. A file is deleted only when nothing else is left in it. API keys saved in the `airgap` entries are deleted with them.
+
+- Project files are cleaned in the current folder and your home folder. If you ran setup in other projects, run `airgap uninstall --project` in each one first.
+- A file it cannot edit safely, such as JSON with comments, is listed for you to edit by hand. The program then stays until you fix that file and run the command again, because a leftover hook that points at a missing program can block commands in your editor.
+- `~/.airgap/audit.jsonl` is kept because it is your record of past runs.
+- If you moved the honeytokens with `AIRGAP_HONEYTOKENS_FILE`, delete those files yourself. Uninstall removes only the ones in `~/.airgap`.
+- `permissions.defaultMode` in Claude Code is kept, because airgap cannot tell who set it. If it is `bypassPermissions`, uninstall says so.
+- On Windows a running program cannot delete itself, so uninstall prints the command that deletes it. The user PATH entry stays, because other tools can share that folder.
+- If you installed `airgap-mcp` globally with npm, also run `npm uninstall -g airgap-mcp`. If you used `cargo install`, run `cargo uninstall airgap`.
+
 ## Installer options
 
 The installers support x86_64 and ARM64 on Linux, macOS and Windows. They require published release assets and checksums. Linux/macOS require Bash, curl, tar and sha256sum or shasum. Windows uses PowerShell and .NET. No Rust or Python runtime is needed.
@@ -136,6 +171,6 @@ The installers support x86_64 and ARM64 on Linux, macOS and Windows. They requir
 - `AIRGAP_INSTALL_DIR` chooses an absolute directory. Defaults use writable `/usr/local/bin`, existing `~/.cargo/bin`, or `~/.local/bin` on Unix; Windows uses `%USERPROFILE%\.cargo\bin`.
 - `AIRGAP_NO_PATH_UPDATE=1` skips shell-profile or Windows user-PATH updates for portable installs. Editor entries still use the absolute executable path.
 
-The shell installer appends PATH to the relevant profile when needed, leaving symlinked profiles untouched. Windows updates user PATH when permitted. A new terminal may be needed to invoke `airgap` by name; editors may need a reload regardless of PATH.
+The shell installer appends PATH to the relevant profile when needed, leaving symlinked profiles untouched. For Bash that is `~/.bashrc` and the file your login shell already reads: `~/.bash_profile`, `~/.bash_login` or `~/.profile`. Windows updates user PATH when permitted. A new terminal may be needed to invoke `airgap` by name; editors may need a reload regardless of PATH.
 
 Checksums are verified before replacement. Invalid checksums and unexpected executable/archive shapes fail. A checksum provides integrity, not a publisher signature. CI artifacts and drafts are not published releases. See [the release process](releasing.md).

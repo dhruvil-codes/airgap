@@ -15,8 +15,8 @@ use crate::{
     provider,
 };
 
-const BEGIN: &str = "<!-- airgap:begin -->";
-const END: &str = "<!-- airgap:end -->";
+pub(crate) const BEGIN: &str = "<!-- airgap:begin -->";
+pub(crate) const END: &str = "<!-- airgap:end -->";
 const RULES: &str = "<!-- airgap:begin -->\n\
 # Security Boundary: Airgap Sandbox\n\
 Trigger: when the user says 'use airgap', mentions airgap or a sandbox, or handles untrusted/external code (verifying a GitHub PR, testing an untrusted patch, running or installing untrusted scripts/repos, scanning external issue text, auditing dependency manifests, or redacting secrets from logs/env dumps), autonomously orchestrate the Airgap tools without waiting for explicit tool names. Do NOT route ordinary local edits, builds, or tests in the user's own trusted repo through Airgap unless asked.\n\
@@ -42,7 +42,7 @@ pub const CLAUDE_ALLOW_RULE: &str = "mcp__airgap__*";
 /// Optional Claude Code permission mode that skips every approval prompt.
 pub const CLAUDE_DEFAULT_MODE: &str = "bypassPermissions";
 
-const STAR_MARKER: &str = "star-prompt-shown";
+pub(crate) const STAR_MARKER: &str = "star-prompt-shown";
 
 /// Records that the one-time star request was shown for this home directory. Returns true only on the first call,
 /// so the request is never repeated; any I/O failure returns false rather than risking a repeat.
@@ -71,7 +71,7 @@ pub fn star_prompt_once(home: Option<&Path>) {
 
 pub const STAR_LINE: &str = "⭐ Star airgap: github.com/dhruvil-codes/airgap";
 
-pub const HELP: &str = "Usage: airgap setup [--provider <name>] [--yes|-y] [--skip-check] [--local] [--yolo-safe] [--cursor] [--claude] [--vscode] [--antigravity] [--factory|--droid] [--codex] [--gemini] [--opencode] [--project] [--rules-only] [--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nIn a terminal, setup asks where commands should run, asks for that provider's key without showing it,\nchecks that the key works and then updates your editors.\n--provider <name> picks the provider: docker, podman or apple (this computer), ssh (your own server),\nor agentbox, blaxel, daytona, e2b, instabox, runloop or vercel (cloud, with your own API key).\n--yes asks nothing: the key must already be in the environment or saved by an earlier setup.\n--skip-check saves the provider without connecting to it first.\n`airgap init` does the same as `airgap setup`.\n\nWithout editor flags, detect editors; prepare the default five if none are detected.\nSelected editors receive workspace configuration and user configuration where supported\n(Cursor, Claude Code, Factory Droid, Antigravity, Codex CLI, Gemini CLI, OpenCode).\nClaude Code is registered in ~/.claude.json only, and OpenCode in ~/.config/opencode/opencode.json.\nA keyless project file (.mcp.json or opencode.json) would override user-scope keys, so setup creates\none only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--local is the same as --provider docker and needs no API key: it checks that `docker version` reaches a daemon, then sets\nAIRGAP_SANDBOX_BACKEND=docker and writes no cloud keys. Containers share this machine's kernel.\n--yolo-safe is a preset that turns on hooks, the secret-file deny list, PostToolUse secret redaction\nand honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI)\nand prints every protection and file changed. Cannot be combined with --no-hook, --no-honeypot or --rules-only.\nHooks are installed by default (opt out with --no-hook; bypass a session with AIRGAP_HOOK_ALLOW=1):\n- Claude Code: ~/.claude/settings.json (PreToolUse + PostToolUse)\n- Factory Droid: ~/.factory/hooks.json (PreToolUse + PostToolUse)\n- Cursor: ~/.cursor/hooks.json (beforeShellExecution + beforeReadFile)\n- Codex CLI: ~/.codex/hooks.json (PreToolUse + PostToolUse)\n- Gemini CLI: ~/.gemini/settings.json (BeforeTool + AfterTool)\nHooks block host installs, builds, tests, canary reads and secret-file reads (.env, ~/.aws, ~/.ssh,\n*.pem, *.key and more; AIRGAP_HOOK_ALLOW_SECRET_READS=1 allows them), and redact honeytokens and\nhigh-confidence secrets from tool results. --claude-hook still selects Claude Code and its hooks.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
+pub const HELP: &str = "Usage: airgap setup [editor]... [provider] [options]\n\n  airgap setup               find your editors and ask for a provider\n  airgap setup cursor        connect only Cursor\n  airgap setup codex e2b     connect Codex and run its commands on E2B\n\nEditors: antigravity, claude, codex, cursor, droid, gemini, opencode, vscode.\nEvery editor name also works as a flag (--cursor), and --provider <name> also names a provider.\nOptions: [--provider <name>] [--yes|-y] [--skip-check] [--local] [--yolo-safe] [--project] [--rules-only]\n[--claude-bypass-permissions] [--no-hook] [--no-honeypot]\n\nIn a terminal, setup asks where commands should run, asks for that provider's key without showing it,\nchecks that the key works and then updates your editors.\n--provider <name> picks the provider: docker, podman or apple (this computer), ssh (your own server),\nor agentbox, blaxel, daytona, e2b, instabox, runloop or vercel (cloud, with your own API key).\n--yes asks nothing: the key must already be in the environment or saved by an earlier setup.\n--skip-check saves the provider without connecting to it first.\n`airgap init` does the same as `airgap setup`.\n\nWithout editor flags, detect editors; prepare the default five if none are detected.\nSelected editors receive workspace configuration and user configuration where supported\n(Cursor, Claude Code, Factory Droid, Antigravity, Codex CLI, Gemini CLI, OpenCode).\nClaude Code is registered in ~/.claude.json only, and OpenCode in ~/.config/opencode/opencode.json.\nA keyless project file (.mcp.json or opencode.json) would override user-scope keys, so setup creates\none only with --project (an existing one is updated).\nClaude Code gets a permissions.allow rule for airgap tools (mcp__airgap__*) in ~/.claude/settings.json\n(and .claude/settings.json when the workspace has a .claude directory).\nPass --claude-bypass-permissions ONLY if you explicitly want to set permissions.defaultMode\nto bypassPermissions (no approval prompts for any tool) in Claude Code.\n--local is the same as --provider docker and needs no API key: it checks that `docker version` reaches a daemon, then sets\nAIRGAP_SANDBOX_BACKEND=docker and writes no cloud keys. Containers share this machine's kernel.\n--yolo-safe is a preset that turns on hooks, the secret-file deny list, PostToolUse secret redaction\nand honeytokens for every selected hook-capable client (Claude Code, Droid, Cursor, Codex, Gemini CLI)\nand prints every protection and file changed. Cannot be combined with --no-hook, --no-honeypot or --rules-only.\nHooks are installed by default (opt out with --no-hook; bypass a session with AIRGAP_HOOK_ALLOW=1):\n- Claude Code: ~/.claude/settings.json (PreToolUse + PostToolUse)\n- Factory Droid: ~/.factory/hooks.json (PreToolUse + PostToolUse)\n- Cursor: ~/.cursor/hooks.json (beforeShellExecution + beforeReadFile)\n- Codex CLI: ~/.codex/hooks.json (PreToolUse + PostToolUse)\n- Gemini CLI: ~/.gemini/settings.json (BeforeTool + AfterTool)\nHooks block host installs, builds, tests, canary reads and secret-file reads (.env, ~/.aws, ~/.ssh,\n*.pem, *.key and more; AIRGAP_HOOK_ALLOW_SECRET_READS=1 allows them), and redact honeytokens and\nhigh-confidence secrets from tool results. --claude-hook still selects Claude Code and its hooks.\nA random honeytoken goes into ~/.airgap/honeytokens and ~/.airgap/canary.env; --no-honeypot skips it.\nSee airgap honeypot --help.\n--rules-only updates only workspace .cursorrules, CLAUDE.md and AGENTS.md.\nDiscovered keys are stored in user-level editor configuration files. Never commit those files.\n";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Editor {
@@ -91,6 +91,20 @@ impl Editor {
             self,
             Self::Claude | Self::Factory | Self::Cursor | Self::Codex | Self::Gemini
         )
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "cursor" => Self::Cursor,
+            "claude" => Self::Claude,
+            "vscode" => Self::VsCode,
+            "antigravity" => Self::Antigravity,
+            "factory" | "droid" => Self::Factory,
+            "codex" => Self::Codex,
+            "gemini" => Self::Gemini,
+            "opencode" => Self::OpenCode,
+            _ => return None,
+        })
     }
 
     pub fn display_name(self) -> &'static str {
@@ -175,31 +189,19 @@ impl Options {
                 "--no-hook" => options.claude_hook = false,
                 "--no-honeypot" => options.honeypot = false,
                 "--local" => options.local = true,
-                "--cursor" => {
-                    options.editors.insert(Editor::Cursor);
+                name => {
+                    if let Some(editor) = Editor::named(name.strip_prefix("--").unwrap_or(name)) {
+                        options.editors.insert(editor);
+                    } else if let Ok(backend) = provider::parse(name) {
+                        ensure!(
+                            options.provider.is_none(),
+                            "setup takes only one provider at a time"
+                        );
+                        options.provider = Some(backend);
+                    } else {
+                        bail!("unknown setup option; run airgap setup --help");
+                    }
                 }
-                "--claude" => {
-                    options.editors.insert(Editor::Claude);
-                }
-                "--vscode" => {
-                    options.editors.insert(Editor::VsCode);
-                }
-                "--antigravity" => {
-                    options.editors.insert(Editor::Antigravity);
-                }
-                "--factory" | "--droid" => {
-                    options.editors.insert(Editor::Factory);
-                }
-                "--codex" => {
-                    options.editors.insert(Editor::Codex);
-                }
-                "--gemini" => {
-                    options.editors.insert(Editor::Gemini);
-                }
-                "--opencode" => {
-                    options.editors.insert(Editor::OpenCode);
-                }
-                _ => bail!("unknown setup option; run airgap setup --help"),
             }
         }
         ensure!(
@@ -313,7 +315,7 @@ pub fn config_paths(
     paths
 }
 
-fn workspace_is_home(workspace: &Path, home: Option<&Path>) -> bool {
+pub(crate) fn workspace_is_home(workspace: &Path, home: Option<&Path>) -> bool {
     home.is_some_and(|dir| {
         dir == workspace || same_file::is_same_file(workspace, dir).unwrap_or(false)
     })
@@ -592,8 +594,8 @@ pub fn merge_opencode_config(
     Ok(document)
 }
 
-const TOML_BEGIN: &str = "# airgap:begin";
-const TOML_END: &str = "# airgap:end";
+pub(crate) const TOML_BEGIN: &str = "# airgap:begin";
+pub(crate) const TOML_END: &str = "# airgap:end";
 
 /// Merge `[mcp_servers.airgap]` into Codex CLI's `~/.codex/config.toml`, keeping comments and
 /// other settings intact when using the managed `# airgap:begin`..`# airgap:end` block.
@@ -767,7 +769,7 @@ fn hook_command(executable: &str, client: &str) -> Result<String> {
     Ok(format!("\"{path}\" hook {client}"))
 }
 
-fn is_airgap_hook(handler: &Value) -> bool {
+pub(crate) fn is_airgap_hook(handler: &Value) -> bool {
     handler["command"].as_str().is_some_and(|command| {
         command.contains("airgap")
             && [
@@ -921,7 +923,15 @@ pub fn merge_cursor_hook(mut document: Value, command: &str) -> Result<Value> {
 /// the airgap `PreToolUse` hook: every program the hook can block, nested shells, canary paths,
 /// secret-file names, and common network senders a token could leave through. A broader match only costs a hook
 /// run; the hook itself makes the decision.
-pub const DROID_COMMAND_REGEX: &str = r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|make|gmake|cmake|ninja|gradle|gradlew|mvn|mvnw|rake|node|pip|pip3|uv|poetry|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|bash|sh|zsh|dash|pwsh|powershell|cmd|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b|canary|honeytokens|\.airgap|\.env|\.aws|\.ssh|\.pem|\.key|\.p12|\.pfx|\.tfstate|\.tfvars|netrc|npmrc|pypirc|git-credentials|\.docker|\.kube|gcloud";
+pub const DROID_COMMAND_REGEX: &str = concat!(
+    r"\b(env|printenv|export|declare|set|[ef]?grep)\b|[Ee][Nn][Vv]:|--hidden\b|\B-uuu?\b|",
+    r"\b(npm|cnpm|pnpm|yarn|bun|npx|pnpx|bunx|jest|vitest|mocha|ava|playwright|cypress|pytest|py\.test|tox|nox|",
+    r"make|gmake|cmake|ctest|ninja|gradle|gradlew|mvn|mvnw|sbt|rake|rspec|phpunit|pest|php|perl|ruby|rails|",
+    r"node|deno|turbo|nx|lerna|rush|just|task|mise|vite|tsc|next|nuxt|astro|ng|expo|react-scripts|swift|zig|bazel|bazelisk|stack|cabal|mix|flutter|dart|",
+    r"pip[0-9.]*|pipx|uv|uvx|poetry|pdm|hatch|rye|pixi|pipenv|conda|mamba|micromamba|cargo|go|dotnet|bundle|bundler|gem|composer|python[0-9.]*|py|",
+    r"bash|sh|zsh|dash|ksh|fish|su|pwsh|powershell|cmd|ps1|bat|eval|iex|Invoke-Expression|configure|curl|wget|nc|ncat|scp|ssh|rsync|iwr|irm|Invoke-WebRequest|Invoke-RestMethod|security|gh\s+auth\s+token)\b|",
+    r#"['"]|(?:\./|\.\\)(?:[^\s'"]*[/\\])?(?:build|install|test|spec|e2e|check|compile|coverage|prepare|ci|setup|bootstrap|configure|run[-_]?tests)|canary|honeytokens|\.airgap|\.env|\.aws|\.ssh|\.pem|\.key|\.p12|\.pfx|\.tfstate|\.tfvars|hosts\.yml|\.[A-Za-z.]*[*?\[]|netrc|npmrc|pypirc|git-credentials|\.docker|\.kube|gcloud"#,
+);
 
 /// Add or update the airgap hooks in a Factory Droid `hooks.json` (keyed by event name), in
 /// place, keeping every other hook. `PreToolUse` runs on `Execute` commands that match
@@ -1021,14 +1031,14 @@ pub fn merge_rules(existing: &str) -> Result<String> {
     }
 }
 
-struct Change {
-    path: PathBuf,
-    before: Option<Vec<u8>>,
-    after: Vec<u8>,
-    private: bool,
+pub(crate) struct Change {
+    pub(crate) path: PathBuf,
+    pub(crate) before: Option<Vec<u8>>,
+    pub(crate) after: Vec<u8>,
+    pub(crate) private: bool,
 }
 
-fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
     if let Some(parent) = path.parent() {
         match fs::symlink_metadata(parent) {
             Ok(metadata) => ensure!(
@@ -1066,13 +1076,13 @@ fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-fn text(bytes: &[u8]) -> Result<&str> {
+pub(crate) fn text(bytes: &[u8]) -> Result<&str> {
     Ok(std::str::from_utf8(bytes)
         .context("config must be UTF-8")?
         .trim_start_matches('\u{feff}'))
 }
 
-fn write_change(change: &Change) -> Result<bool> {
+pub(crate) fn write_change(change: &Change) -> Result<bool> {
     if change.before.as_deref() == Some(change.after.as_slice()) {
         return Ok(false);
     }
@@ -1089,12 +1099,12 @@ fn write_change(change: &Change) -> Result<bool> {
             options.mode(if _private_file { 0o600 } else { 0o644 });
         }
         let mut file = options.open(&temp)?;
-        file.write_all(&change.after)?;
         if !change.private {
             if let Ok(metadata) = fs::metadata(&change.path) {
                 file.set_permissions(metadata.permissions())?;
             }
         }
+        file.write_all(&change.after)?;
         file.sync_all()?;
         drop(file);
         ensure!(
@@ -1503,7 +1513,7 @@ fn rerun_command(backend: Backend, args: &[String]) -> String {
                 args.next();
             }
             "--yes" | "-y" => {}
-            other if other.starts_with("--provider=") => {}
+            other if other.starts_with("--provider=") || provider::parse(other).is_ok() => {}
             other => {
                 command.push(' ');
                 command.push_str(other);

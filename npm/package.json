@@ -10,7 +10,7 @@
   "repository": { "type": "git", "url": "git+https://github.com/dhruvil-codes/airgap.git", "directory": "npm" },
   "license": "MIT OR Apache-2.0",
   "author": "Dhruvil Mistry (https://github.com/dhruvil-codes)",
-  "bin": { "airgap-mcp": "bin/airgap-mcp.js" },
+  "bin": { "airgap-mcp": "bin/airgap-mcp.js", "airgap": "bin/airgap-mcp.js" },
   "main": "lib/launcher.js",
   "files": ["bin/", "lib/", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
   "engines": { "node": ">=18" },

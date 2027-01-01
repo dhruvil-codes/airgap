@@ -9,6 +9,7 @@ pub mod gmi;
 pub mod honeypot;
 pub mod hook;
 pub mod local;
+pub mod neon;
 pub mod network;
 pub mod policy;
 pub mod provider;
@@ -21,8 +22,10 @@ pub mod secret_files;
 pub mod selftest;
 pub mod serve;
 pub mod setup;
+mod shell;
 pub mod tenant;
 pub mod tools;
+pub mod uninstall;
 
 /// One-column brand mark: a plate on a plate, after the stacked layers in `favicon.svg`.
 pub const MARK: &str = "◈";

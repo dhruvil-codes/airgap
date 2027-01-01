@@ -123,6 +123,7 @@ pub async fn create(
             .and_then(Value::as_str)
             .map(str::to_owned),
         endpoint: None,
+        database: None,
     })
 }
 

@@ -46,6 +46,7 @@ export const config = {
     "/guides/git-worktrees-share-ports",
     "/guides/claude-code-sandbox",
     "/guides/free-cloud-sandboxes-ai-agents",
+    "/guides/what-install-scripts-change",
     "/about",
     "/contact",
     "/privacy",

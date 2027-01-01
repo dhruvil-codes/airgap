@@ -77,6 +77,7 @@ fn query_path(request: &Request) -> String {
 /// recently uploaded command script.
 fn process_reply(request: &Request, script: &str) -> ResponseTemplate {
     let mut command = command_of(request);
+    let setup = command.contains("airgap-input.tar.gz");
     if command == RUN_COMMAND_SCRIPT {
         command = script.to_owned();
     }
@@ -84,7 +85,7 @@ fn process_reply(request: &Request, script: &str) -> ResponseTemplate {
     let tail = if command.contains("stream-error") {
         end_stream(json!({"error": {"code": "internal", "message": "remote text"}}))
     } else {
-        if !command.contains("tar -xzf") {
+        if !setup {
             body.extend(e2b::frame(
                 &json!({"event": {"data": {"stdout": STANDARD.encode("hello\n")}}}),
             ));
@@ -186,29 +187,33 @@ async fn e2b_run_uploads_executes_as_root_and_deletes() {
     }
 
     let uploads = requests(&server, "POST", "/files").await;
-    assert_eq!(uploads.len(), 2, "archive, then the command script");
-    for (upload, expected) in uploads
-        .iter()
-        .zip(["/tmp/airgap-input.tar.gz", COMMAND_ARCHIVE])
-    {
-        let query: BTreeMap<_, _> = upload.url.query_pairs().into_owned().collect();
-        assert_eq!(query["path"], expected);
-        assert_eq!(query["username"], "root");
-        assert_eq!(header(upload, "x-access-token"), "envd-token");
-        assert_eq!(header(upload, "e2b-sandbox-id"), "e2b-box");
-    }
-    let script = archived_script(&uploads[1]);
+    assert_eq!(
+        uploads.len(),
+        1,
+        "one archive holds the workspace and the command"
+    );
+    let query: BTreeMap<_, _> = uploads[0].url.query_pairs().into_owned().collect();
+    assert_eq!(query["path"], COMMAND_ARCHIVE);
+    assert_eq!(query["username"], "root");
+    assert_eq!(header(&uploads[0], "x-access-token"), "envd-token");
+    assert_eq!(header(&uploads[0], "e2b-sandbox-id"), "e2b-box");
+    let script = archived_script(&uploads[0]);
+    assert!(script.starts_with("mkdir -p /workspace"), "{script}");
     assert!(script.contains("cd /workspace") && script.contains("python main.py"));
 
     let processes = requests(&server, "POST", "/process.Process/Start").await;
-    assert_eq!(processes.len(), 2, "workspace setup, then the command");
-    for process in &processes {
-        assert_eq!(header(process, "authorization"), "Basic cm9vdDo=");
-        assert_eq!(header(process, "content-type"), "application/connect+json");
-        assert_eq!(header(process, "x-access-token"), "envd-token");
-    }
-    assert!(command_of(&processes[0]).contains("tar -xzf /tmp/airgap-input.tar.gz"));
-    assert_eq!(command_of(&processes[1]), RUN_COMMAND_SCRIPT);
+    assert_eq!(
+        processes.len(),
+        1,
+        "the command unpacks the workspace itself"
+    );
+    assert_eq!(header(&processes[0], "authorization"), "Basic cm9vdDo=");
+    assert_eq!(
+        header(&processes[0], "content-type"),
+        "application/connect+json"
+    );
+    assert_eq!(header(&processes[0], "x-access-token"), "envd-token");
+    assert_eq!(command_of(&processes[0]), RUN_COMMAND_SCRIPT);
     assert_eq!(
         requests(&server, "DELETE", "/sandboxes/e2b-box")
             .await
@@ -519,13 +524,18 @@ async fn daytona_provider(server: &MockServer) {
         .respond_with(move |request: &Request| {
             let body: Value = request.body_json().unwrap();
             let mut command = body["command"].as_str().unwrap().to_owned();
+            let setup = command.contains("airgap-input.tar.gz");
             if command == RUN_COMMAND_SCRIPT {
                 command = script.lock().unwrap().clone();
             }
             if command.contains("fail-run") {
                 ResponseTemplate::new(200)
                     .set_body_json(json!({"exitCode": 3, "result": "daytona failed\n"}))
-            } else if command.contains("tar -xzf") {
+            } else if command.contains("broken-archive") {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "exitCode": 1, "result": "tar: invalid gzip\nairgap: workspace extraction failed\n"
+                }))
+            } else if setup {
                 ResponseTemplate::new(200).set_body_json(json!({"exitCode": 0, "result": ""}))
             } else {
                 ResponseTemplate::new(200)
@@ -589,16 +599,37 @@ async fn daytona_run_polls_readiness_uploads_executes_and_deletes_with_retry() {
         "/custom-toolbox/daytona-box/files/upload-v2",
     )
     .await;
-    assert_eq!(uploads.len(), 2);
+    assert_eq!(uploads.len(), 1);
     assert_eq!(
         header(&uploads[0], "authorization"),
         "Bearer daytona-test-key"
     );
-    let script = archived_script(&uploads[1]);
+    let script = archived_script(&uploads[0]);
     assert!(script.contains("cd /workspace") && script.contains("python main.py"));
 
     let deletes = requests(&server, "DELETE", "/sandbox/daytona-box").await;
     assert_eq!(deletes.len(), 2, "retried once after 503");
+}
+
+#[tokio::test]
+async fn daytona_combined_output_extraction_failure_does_not_keep_the_box() {
+    let server = MockServer::start().await;
+    daytona_provider(&server).await;
+    let sandbox = agentbox(daytona_config(&server));
+    let result = sandbox
+        .start_kept("broken-archive".into(), files(), None, 30, 120)
+        .await;
+    let error = result.expect_err("must not return a kept sandbox");
+    assert!(
+        error.to_string().contains("workspace extraction failed"),
+        "{error}"
+    );
+    assert_eq!(
+        requests(&server, "DELETE", "/sandbox/daytona-box")
+            .await
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -727,11 +758,12 @@ async fn runloop_provider(server: &MockServer) {
         .respond_with(move |request: &Request| {
             let body: Value = request.body_json().unwrap();
             let mut cmd = body["command"].as_str().unwrap().to_owned();
+            let setup = cmd.contains("airgap-input.tar.gz");
             if cmd == RUN_COMMAND_SCRIPT {
                 cmd = script_for_exec.lock().unwrap().clone();
             }
             *last_cmd_write.lock().unwrap() = cmd.clone();
-            if cmd.contains("tar -xzf") {
+            if setup {
                 ResponseTemplate::new(200).set_body_json(json!({
                     "devbox_id": "dbx-1",
                     "execution_id": "exec-setup",
@@ -954,11 +986,12 @@ async fn blaxel_provider(server: &MockServer) {
         .respond_with(move |request: &Request| {
             let body: Value = request.body_json().unwrap();
             let mut cmd = body["command"].as_str().unwrap().to_owned();
+            let setup = cmd.contains("airgap-input.tar.gz");
             if cmd == RUN_COMMAND_SCRIPT {
                 cmd = script_for_exec.lock().unwrap().clone();
             }
             *last_cmd_write.lock().unwrap() = cmd.clone();
-            if cmd.contains("tar -xzf") {
+            if setup {
                 ResponseTemplate::new(200).set_body_json(json!({
                     "name": "proc-setup",
                     "status": "completed",
@@ -1174,10 +1207,11 @@ async fn vercel_provider(server: &MockServer) {
             assert_eq!(body["command"], "sh");
             assert_eq!(body["sudo"], true);
             let mut cmd = body["args"][1].as_str().unwrap().to_owned();
+            let setup = cmd.contains("airgap-input.tar.gz");
             if cmd == RUN_COMMAND_SCRIPT {
                 cmd = script_for_exec.lock().unwrap().clone();
             }
-            let ndjson = if cmd.contains("tar -xzf") {
+            let ndjson = if setup {
                 format!(
                     "{}\n{}\n",
                     json!({"command": {"id": "cmd_setup", "exitCode": null}}),
@@ -1274,7 +1308,7 @@ async fn vercel_run_polls_session_writes_tar_streams_ndjson_and_stops() {
         "/v2/sandboxes/sessions/sbx_sess_1/fs/write",
     )
     .await;
-    assert_eq!(uploads.len(), 2);
+    assert_eq!(uploads.len(), 1);
     assert_eq!(header(&uploads[0], "x-cwd"), "/");
     assert_eq!(
         requests(&server, "GET", "/v2/sandboxes/sessions/sbx_sess_1")
@@ -1342,6 +1376,7 @@ fn two_phase_request(
         replay: None,
         setup_command: setup_command.map(str::to_owned),
         lock_network_after_setup: lock_network,
+        database: None,
     }
 }
 
@@ -1386,12 +1421,13 @@ async fn e2b_two_phase_network_lock_disconnects_outbound_between_setup_and_run()
         .filter(|(_, r)| r.method.as_str() == "POST" && r.url.path() == "/process.Process/Start")
         .map(|(i, _)| i)
         .collect();
-    assert!(
-        proc_positions.len() >= 3,
-        "expected at least 3 process starts, got {proc_positions:?}"
+    assert_eq!(
+        proc_positions.len(),
+        2,
+        "the setup command, then the main command: {proc_positions:?}"
     );
-    assert!(proc_positions[proc_positions.len() - 2] < lock_pos);
-    assert!(*proc_positions.last().unwrap() > lock_pos);
+    assert!(proc_positions[0] < lock_pos);
+    assert!(proc_positions[1] > lock_pos);
     agent.shutdown().await;
 }
 
@@ -1657,6 +1693,12 @@ fn instabox_exec_reply(
         done(0, "", "")
     } else if script.contains("fail-run") {
         done(3, "", "instabox failed\n")
+    } else if script.contains("broken-archive") {
+        done(
+            1,
+            "",
+            "tar: invalid gzip\nairgap: workspace extraction failed\n",
+        )
     } else if script.contains("hang-run") {
         json!({"exitCode": 124, "stdout": "", "stderr": "", "timedOut": true, "truncated": false})
     } else if script.contains("late-error") {
@@ -1743,6 +1785,22 @@ fn instabox_error(status: u16, code: &str) -> ResponseTemplate {
     }}))
 }
 
+/// Every entry of a gzip tar archive, by name.
+fn tar_entries(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    archive
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let mut entry = entry.unwrap();
+            let name = entry.path().unwrap().to_string_lossy().into_owned();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).unwrap();
+            (name, data)
+        })
+        .collect()
+}
+
 async fn instabox_deletes(server: &MockServer) -> Vec<Request> {
     requests(server, "DELETE", &box_path("")).await
 }
@@ -1801,20 +1859,36 @@ async fn instabox_run_waits_uploads_executes_as_root_and_deletes() {
     );
 
     let uploads = requests(&server, "PUT", &box_path("/files")).await;
-    assert_eq!(uploads.len(), 2, "archive, then the command script");
-    for (upload, expected) in uploads
-        .iter()
-        .zip(["/tmp/airgap-input.tar.gz", COMMAND_ARCHIVE])
-    {
-        let query: BTreeMap<_, _> = upload.url.query_pairs().into_owned().collect();
-        assert_eq!(query["path"], expected);
-        assert_eq!(header(upload, "x-api-key"), "instabox-test-key");
-        assert_eq!(header(upload, "content-type"), "application/octet-stream");
-    }
+    assert_eq!(
+        uploads.len(),
+        1,
+        "one archive holds the workspace and the command"
+    );
+    assert_eq!(query_path(&uploads[0]), COMMAND_ARCHIVE);
+    assert_eq!(header(&uploads[0], "x-api-key"), "instabox-test-key");
+    assert_eq!(
+        header(&uploads[0], "content-type"),
+        "application/octet-stream"
+    );
+    let bundle = tar_entries(&uploads[0].body);
+    assert_eq!(
+        bundle.keys().collect::<Vec<_>>(),
+        ["airgap-cmd.sh", "airgap-input.tar.gz"]
+    );
+    let script = String::from_utf8(bundle["airgap-cmd.sh"].clone()).unwrap();
+    let unpack = script.find("tar -xzf /tmp/airgap-input.tar.gz -C /workspace");
+    assert!(
+        unpack.is_some_and(|at| at < script.find("cd /workspace").unwrap()),
+        "{script}"
+    );
+    assert_eq!(
+        tar_entries(&bundle["airgap-input.tar.gz"])["main.py"],
+        b"print('hi')\n"
+    );
 
     let execs = requests(&server, "POST", &box_path("/exec")).await;
-    assert_eq!(execs.len(), 2, "workspace setup, then the command");
-    let body: Value = execs[1].body_json().unwrap();
+    assert_eq!(execs.len(), 1, "the command unpacks the workspace itself");
+    let body: Value = execs[0].body_json().unwrap();
     assert_eq!(body["timeoutSeconds"], 30);
     let command = body["cmd"].as_str().unwrap();
     assert!(command.starts_with("exec sudo -n "), "{command}");
@@ -1907,6 +1981,51 @@ async fn instabox_kept_box_reuses_and_closes() {
 }
 
 #[tokio::test]
+async fn instabox_kept_box_reuse_with_files_uploads_once_and_runs_once() {
+    let server = MockServer::start().await;
+    instabox_provider(&server).await;
+    let sandbox = agentbox(instabox_config(&server));
+    let (_, kept) = sandbox
+        .start_kept("echo one".into(), files(), None, 30, 120)
+        .await
+        .unwrap();
+    let uploads = requests(&server, "PUT", &box_path("/files")).await.len();
+    let execs = instabox_commands(&server).await.len();
+
+    let (again, _) = sandbox
+        .reuse_kept(&kept.sandbox_id, "echo two".into(), files(), None, 30, None)
+        .await
+        .unwrap();
+    assert_eq!(again.stdout, "hello from instabox\n");
+    let reuse_uploads = requests(&server, "PUT", &box_path("/files")).await;
+    assert_eq!(reuse_uploads.len(), uploads + 1);
+    let bundle = tar_entries(&reuse_uploads[uploads].body);
+    assert!(bundle.contains_key("airgap-input.tar.gz"));
+    let script = String::from_utf8(bundle["airgap-cmd.sh"].clone()).unwrap();
+    assert!(script.contains("echo two"), "{script}");
+    assert_eq!(instabox_commands(&server).await.len(), execs + 1);
+
+    sandbox.close_kept(&kept.sandbox_id).await.unwrap();
+}
+
+#[tokio::test]
+async fn instabox_workspace_that_fails_to_unpack_is_an_error_and_the_box_is_deleted() {
+    let server = MockServer::start().await;
+    instabox_provider(&server).await;
+    let error = agentbox(instabox_config(&server))
+        .run("broken-archive".into(), files(), None, 30)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("remote workspace extraction failed on instabox"),
+        "{error}"
+    );
+    assert_eq!(instabox_commands(&server).await.len(), 1);
+    assert_eq!(instabox_deletes(&server).await.len(), 1);
+}
+
+#[tokio::test]
 async fn instabox_without_key_fails_before_any_request() {
     let server = MockServer::start().await;
     let mut config = instabox_config(&server);
@@ -1980,7 +2099,7 @@ async fn instabox_two_phase_network_lock_runs_between_setup_and_command() {
         .filter(|r| r.url.path() == box_path("/exec") || r.method.as_str() == "PATCH")
         .map(|r| r.method.to_string())
         .collect();
-    assert_eq!(order, ["POST", "POST", "PATCH", "POST"]);
+    assert_eq!(order, ["POST", "PATCH", "POST"]);
     agent.shutdown().await;
 }
 
@@ -2007,8 +2126,8 @@ async fn instabox_refused_network_lock_never_runs_the_command() {
     assert!(error.contains("PATCH /v1/machines/..."), "{error}");
     assert_eq!(
         instabox_commands(&server).await.len(),
-        2,
-        "workspace setup and the setup command only"
+        1,
+        "the setup command only"
     );
     assert_eq!(instabox_deletes(&server).await.len(), 1);
     agent.shutdown().await;
@@ -2028,7 +2147,6 @@ async fn instabox_long_command_runs_detached_and_reports_its_own_exit_code() {
 
     let commands = instabox_commands(&server).await;
     let expected = [
-        "airgap-input.tar.gz",
         "setsid",
         "echo running",
         "echo running",

@@ -185,6 +185,7 @@ pub async fn create(
             token: None,
             // Track any ephemeral network policy ID for cleanup in `delete`.
             endpoint: policy_id,
+            database: None,
         }),
         Err(error) => {
             if let Some(id) = &policy_id {
