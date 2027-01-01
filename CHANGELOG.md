@@ -4,6 +4,10 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+## [0.5.1] - 2027-01-01
+
+Setup and uninstall leave the rest of your editor settings exactly as you wrote them, and airgap tells you when a provider account has no credit.
+
 ### Fixed
 
 - `airgap setup` and `airgap uninstall` change only airgap's own lines in your editors' JSON settings. Before, they reformatted the whole file and sorted its keys.

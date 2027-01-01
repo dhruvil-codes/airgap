@@ -6,7 +6,7 @@ airgap is an open-source Rust MCP server. It runs your AI coding agent's install
 
 This package is a small launcher. On first run it downloads the prebuilt airgap binary for your platform from [GitHub Releases](https://github.com/dhruvil-codes/airgap/releases), checks its SHA-256 checksum and version, and caches it.
 
-The npm package and airgap binary are versioned separately. This release of the launcher installs airgap 0.5.0, as recorded in `airgapVersion` in `package.json`.
+The npm package and airgap binary are versioned separately. This release of the launcher installs airgap 0.5.1, as recorded in `airgapVersion` in `package.json`.
 
 ## Set it up
 
