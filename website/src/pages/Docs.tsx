@@ -126,10 +126,11 @@ const SECTIONS: DocSection[] = [
     body: (
       <>
         <p>
-          {c("airgap exec")} runs one command on the configured backend without an MCP client. It prints the redacted output and
-          exits with the remote exit code. Ctrl-C deletes the sandbox.
+          {c("airgap run")} runs one command on the current folder in the configured sandbox, without an MCP client.{" "}
+          {c("airgap exec")} does the same but lets you choose what to upload. Both print the redacted output and
+          exit with the remote exit code. Ctrl-C deletes the sandbox.
         </p>
-        <Cmd>{`airgap exec --dir . -- npm test\nairgap exec --git-ref HEAD --image node:20-bookworm --timeout 300 -- npm ci\nairgap exec --file Cargo.toml --file src/lib.rs -- cargo test --quiet`}</Cmd>
+        <Cmd>{`airgap run npm test\nairgap exec --git-ref HEAD --image node:20-bookworm --timeout 300 -- npm ci\nairgap exec --file Cargo.toml --file src/lib.rs -- cargo test --quiet`}</Cmd>
         <p>
           Pass files with {c("--file PATH")} (repeatable), {c("--dir DIR")} or {c("--git-ref REF")}. {c("--dir")} honors{" "}
           {c(".gitignore")} and skips {c(".env*")}, keys, credentials, {c(".git/")}, {c("node_modules/")} and{" "}

@@ -74,7 +74,7 @@ Set up airgap for me. airgap is an MCP server that runs code in a separate sandb
 **Or do it yourself.** Start Docker, then run this in your project folder:
 
 ```sh
-npx -y airgap-mcp setup --local
+npx -y airgap-mcp setup docker
 ```
 
 Setup finds your editors and asks before it changes their settings. It also adds [hooks](#guard-your-agents-own-terminal) that stop your agent from running installs, builds and tests directly on your computer. Add `--no-hook` if you don't want them.
@@ -214,17 +214,17 @@ To skip the list, name the provider:
 
 | Provider | Command | What you need first |
 | --- | --- | --- |
-| Apple container | `npx -y airgap-mcp setup --provider apple` | A Mac with Apple's `container` tool. Run `container system start`. |
-| Blaxel | `npx -y airgap-mcp setup --provider blaxel` | A key from the [Blaxel console](https://app.blaxel.ai) |
-| Daytona | `npx -y airgap-mcp setup --provider daytona` | A key from the [Daytona dashboard](https://app.daytona.io/dashboard/keys) |
-| Docker | `npx -y airgap-mcp setup --provider docker` | Docker running |
-| E2B | `npx -y airgap-mcp setup --provider e2b` | A key from the [E2B dashboard](https://e2b.dev/dashboard?tab=keys) |
-| GMI AgentBox | `npx -y airgap-mcp setup --provider agentbox` | A compute key from the [GMI console](https://console.gmicloud.ai). A key made only for model calls may not work. |
-| InstaBox | `npx -y airgap-mcp setup --provider instabox` | A key from [instabox.sh](https://instabox.sh) with the `machines:write` and `machines:delete` scopes. Signing in to the InstaBox CLI isn't enough. |
-| Podman | `npx -y airgap-mcp setup --provider podman` | Podman running. On macOS and Windows, run `podman machine start`. |
-| Runloop | `npx -y airgap-mcp setup --provider runloop` | A key from the [Runloop platform](https://platform.runloop.ai) |
-| Vercel Sandbox | `npx -y airgap-mcp setup --provider vercel` | A token from your [Vercel account settings](https://vercel.com/account/tokens), and your team and project IDs |
-| Your own server | `npx -y airgap-mcp setup --provider ssh` | Docker on the server and SSH login with a key. Use a server that holds nothing else you care about. |
+| Apple container | `npx -y airgap-mcp setup apple` | A Mac with Apple's `container` tool. Run `container system start`. |
+| Blaxel | `npx -y airgap-mcp setup blaxel` | A key from the [Blaxel console](https://app.blaxel.ai) |
+| Daytona | `npx -y airgap-mcp setup daytona` | A key from the [Daytona dashboard](https://app.daytona.io/dashboard/keys) |
+| Docker | `npx -y airgap-mcp setup docker` | Docker running |
+| E2B | `npx -y airgap-mcp setup e2b` | A key from the [E2B dashboard](https://e2b.dev/dashboard?tab=keys) |
+| GMI AgentBox | `npx -y airgap-mcp setup agentbox` | A compute key from the [GMI console](https://console.gmicloud.ai). A key made only for model calls may not work. |
+| InstaBox | `npx -y airgap-mcp setup instabox` | A key from [instabox.sh](https://instabox.sh) with the `machines:write` and `machines:delete` scopes. Signing in to the InstaBox CLI isn't enough. |
+| Podman | `npx -y airgap-mcp setup podman` | Podman running. On macOS and Windows, run `podman machine start`. |
+| Runloop | `npx -y airgap-mcp setup runloop` | A key from the [Runloop platform](https://platform.runloop.ai) |
+| Vercel Sandbox | `npx -y airgap-mcp setup vercel` | A token from your [Vercel account settings](https://vercel.com/account/tokens), and your team and project IDs |
+| Your own server | `npx -y airgap-mcp setup ssh` | Docker on the server and SSH login with a key. Use a server that holds nothing else you care about. |
 
 To switch, run the command for the new provider. You can go back later without entering your key again.
 
@@ -254,15 +254,15 @@ If you don't choose a provider, airgap uses the one provider whose key it finds.
 
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Editor or agent | Command | Terminal hooks |
 | :---: | --- | --- | :---: |
-| <img src="docs/assets/logos/antigravity.png" alt="Antigravity logo" width="32" height="32"> | **Antigravity** | `npx -y airgap-mcp setup --antigravity` | No |
-| <img src="docs/assets/logos/claude-code.png" alt="Claude Code logo" width="32" height="32"> | **Claude Code** | `npx -y airgap-mcp setup --claude` | Yes |
-| <img src="docs/assets/logos/codex.png" alt="Codex CLI logo" width="32" height="32"> | **Codex CLI** | `npx -y airgap-mcp setup --codex` | Yes |
-| <img src="docs/assets/logos/cursor.png" alt="Cursor logo" width="32" height="32"> | **Cursor** | `npx -y airgap-mcp setup --cursor` | Yes |
-| <img src="docs/assets/logos/factory.png" alt="Factory Droid logo" width="32" height="32"> | **Factory Droid** | `npx -y airgap-mcp setup --factory` | Yes |
-| <img src="docs/assets/logos/opencode.png" alt="OpenCode logo" width="32" height="32"> | **OpenCode** | `npx -y airgap-mcp setup --opencode` | No |
-| <img src="docs/assets/logos/vscode.png" alt="VS Code logo" width="32" height="32"> | **VS Code** | `npx -y airgap-mcp setup --vscode` | No |
+| <img src="docs/assets/logos/antigravity.png" alt="Antigravity logo" width="32" height="32"> | **Antigravity** | `npx -y airgap-mcp setup antigravity` | No |
+| <img src="docs/assets/logos/claude-code.png" alt="Claude Code logo" width="32" height="32"> | **Claude Code** | `npx -y airgap-mcp setup claude` | Yes |
+| <img src="docs/assets/logos/codex.png" alt="Codex CLI logo" width="32" height="32"> | **Codex CLI** | `npx -y airgap-mcp setup codex` | Yes |
+| <img src="docs/assets/logos/cursor.png" alt="Cursor logo" width="32" height="32"> | **Cursor** | `npx -y airgap-mcp setup cursor` | Yes |
+| <img src="docs/assets/logos/factory.png" alt="Factory Droid logo" width="32" height="32"> | **Factory Droid** | `npx -y airgap-mcp setup droid` | Yes |
+| <img src="docs/assets/logos/opencode.png" alt="OpenCode logo" width="32" height="32"> | **OpenCode** | `npx -y airgap-mcp setup opencode` | No |
+| <img src="docs/assets/logos/vscode.png" alt="VS Code logo" width="32" height="32"> | **VS Code** | `npx -y airgap-mcp setup vscode` | No |
 
-Add `--provider <name>` to any of these to choose the provider at the same time. Any other client that can start an MCP server works with this config:
+Add a provider's short name to choose it at the same time, such as `setup cursor docker`. Any other client that can start an MCP server works with this config:
 
 ```json
 {
@@ -358,9 +358,10 @@ Put `npx -y airgap-mcp` in front of each command. If you installed the [standalo
 | --- | --- |
 | `selftest` | Tests the scanners on built-in samples |
 | `scan .` | Checks a project for unsafe agent rules, risky packages and exposed secrets |
-| `setup` | Connects a provider and your editors. Add `--provider <name>` to skip the list. |
+| `setup` | Connects a provider and your editors. Name them to skip the list, such as `setup cursor docker`. |
 | `doctor` | Checks your provider, keys and editors. Add `--offline` to skip the test that can cost money. |
-| `exec` | Runs a command in a sandbox |
+| `run` | Runs a command on the current folder in a sandbox |
+| `exec` | Same as `run`, but you choose what to upload |
 | `verify-pr` | Verifies a GitHub pull request |
 | `replay` | Repeats an earlier run in a fresh sandbox |
 | `usage` | Shows this month's runs and estimated cost |
@@ -369,17 +370,18 @@ Put `npx -y airgap-mcp` in front of each command. If you installed the [standalo
 | `verify-receipt` | Checks that a receipt wasn't changed |
 | `audit-log` | Checks or exports the local log |
 | `serve` | Offers the tools over HTTP |
+| `uninstall` | Removes airgap and what setup added. Add `--dry-run` to see the list first. |
 
 For example, this runs a Node.js project's tests in the sandbox you chose:
 
 ```sh
-npx -y airgap-mcp exec --dir . -- "npm ci && npm test"
+npx -y airgap-mcp run "npm ci && npm test"
 ```
 
 To see which files would be sent, without sending them:
 
 ```sh
-npx -y airgap-mcp exec --dry-run --dir .
+npx -y airgap-mcp run --dry-run
 ```
 
 airgap leaves out `.env` files, private keys, `node_modules` and anything in `.gitignore`.
@@ -399,7 +401,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: dhruvil-codes/airgap@v0.4.1
+      - uses: dhruvil-codes/airgap@v0.5.0
 ```
 
 No secrets are required for the default setup: the action runs Docker on the runner and checks PR text with local rules. Pass `maas-api-key` for model-based prompt-injection checks, or `agentbox-api-key` / `e2b-api-key` for a cloud microVM. [All action options](docs/github-action.md)
@@ -469,7 +471,11 @@ npx -y airgap-mcp doctor --offline
 
 ### How do I remove it?
 
-Delete the `airgap` entry from your editor's MCP settings, then delete the airgap hooks from its hook settings. The [setup guide](docs/setup.md#files-and-schemas) lists each file.
+```sh
+npx -y airgap-mcp uninstall
+```
+
+It lists what it will remove and asks first. Your other settings stay. If you used setup in several projects, run `npx -y airgap-mcp uninstall --project` in each of them first. [What it removes](docs/setup.md#uninstall)
 
 ## Get help
 

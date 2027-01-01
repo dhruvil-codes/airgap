@@ -4,6 +4,20 @@ Changes are recorded here before each release.
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+`airgap run npm test` runs a command on your project in a sandbox, with no flags. PR checks explain a failure and test the base commit too, airgap works behind company proxies, and `airgap uninstall` removes what setup added.
+
+### Upgrading from 0.4.1
+
+- Rerun `airgap setup droid` if you use Factory Droid, to update its command filter.
+- PR checks have a new `status`, `unconfirmed`: the tests exited 0, but no summary showed that any passed. It is not a pass, so the command line and the GitHub Action still fail by default.
+- A failed PR check can start a second sandbox on the base commit. That can double its time and cost.
+- `airgap verify-pr` exits 2 when it could not run the check, for example for a PR that does not exist. It exits 1 when the PR is not verified.
+- airgap now uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` if they are set. It ignored them before.
+- `provider` in a receipt is no longer always `gmi`. Update any script that checks for it.
+- The upload now counts against the first command's timeout. Raise `timeout_secs` if a large folder leaves too little time.
+
 ### Added
 
 - `airgap run "npm ci && npm test"` runs a command on the current folder. It is `airgap exec --dir . --` in fewer words, and it refuses to upload your home folder unless you name it with `--dir`.
@@ -11,17 +25,21 @@ Changes are recorded here before each release.
 - `npm i -g airgap-mcp` also installs the command as `airgap`.
 - Temporary Neon databases: `database: "neon"` on `airgap_sandbox_run`, or `airgap run --neon`, gives a new sandbox its own empty Postgres database in `DATABASE_URL` and deletes it with the sandbox. It uses an anonymous Claimable Neon project, or a separate project in your account when `NEON_API_KEY` is set.
 - Neon passwords and API keys are redacted from output.
+- A PR check that is not verified says why, with the last error lines. After a failure it also runs the base commit, so you can see whether the PR broke the tests or they were already failing.
 - `airgap uninstall` removes what setup and the installer added and keeps your other settings. `--dry-run` lists it first and `--project` cleans only the current folder.
 
 ### Changed
 
 - Receipts name the backend that ran the code in `provider`, such as `docker` or `e2b`. Before, every receipt said `gmi`. Receipts for a PR that was blocked before a sandbox started say `none`. Old receipts still verify.
+- Docker runs are faster, because the files travel with the first command. Median time fell 20 to 35% in our Docker tests. We measured no median speedup on InstaBox.
+- PR checks use the Node version the repository asks for, and install Python test dependencies from `pyproject.toml`.
 - `airgap doctor` no longer fails only because no editor has airgap registered.
 - Downloaded code that is awaited inside `eval`, such as `eval(await (await fetch(url)).text())`, is now a high-severity finding, so it blocks a PR check or a patch check.
 
 ### Fixed
 
 - airgap works on company networks. It trusts the certificates your computer trusts, and `SSL_CERT_FILE`, and it uses `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. Before, it ignored all of them and failed with "network request failed".
+- PR checks count passing tests in pnpm, uvu and Node spec output. They reported some passing suites as failed.
 - Hooks now distinguish quoted examples from commands, catch more wrapped installs, tests and secret reads, and stop downloaded scripts piped to a shell. Rerun `airgap setup droid` to update Droid's command filter.
 - Hooks and `airgap_redact_secrets` recognize more credentials, including registry tokens and webhook URLs. The redactor leaves common variable references, lockfile integrity hashes and build paths intact.
 - Clearer errors: `airgap setup` names the word it does not know, a failed `setup_command` is named as the step that failed, and a folder over the upload limit or an account out of credit comes with what to do next.

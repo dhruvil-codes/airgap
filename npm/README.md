@@ -6,7 +6,7 @@ airgap is an open-source Rust MCP server. It runs your AI coding agent's install
 
 This package is a small launcher. On first run it downloads the prebuilt airgap binary for your platform from [GitHub Releases](https://github.com/dhruvil-codes/airgap/releases), checks its SHA-256 checksum and version, and caches it.
 
-The npm package and airgap binary are versioned separately. This release of the launcher installs airgap 0.4.1, as recorded in `airgapVersion` in `package.json`.
+The npm package and airgap binary are versioned separately. This release of the launcher installs airgap 0.5.0, as recorded in `airgapVersion` in `package.json`.
 
 ## Set it up
 
@@ -19,7 +19,7 @@ Set up airgap for me. airgap is an MCP server that runs code in a separate sandb
 Or run setup yourself. It finds your editors and connects them:
 
 ```sh
-npx -y airgap-mcp setup --local   # Docker on your computer, no account
+npx -y airgap-mcp setup docker    # Docker on your computer, no account
 npx -y airgap-mcp setup           # another provider
 ```
 
@@ -46,10 +46,14 @@ This example uses Docker on your computer and needs no account. For a cloud prov
 With no arguments the launcher runs `airgap --mcp` when either stdin or stdout is redirected. In a terminal it starts `airgap` directly so builds with OpenTUI can show the command menu. Explicit arguments pass through unchanged:
 
 ```sh
-npx -y airgap-mcp setup --claude --yes   # register airgap with Claude Code
+npx -y airgap-mcp setup claude           # register airgap with Claude Code
+npx -y airgap-mcp run npm test           # run a command on this folder in a sandbox
 npx -y airgap-mcp doctor --offline       # skip the billable AgentBox probe
 npx -y airgap-mcp --version
+npx -y airgap-mcp uninstall              # remove what setup added
 ```
+
+After `npm i -g airgap-mcp`, the same commands work as `airgap`.
 
 ## Options
 
